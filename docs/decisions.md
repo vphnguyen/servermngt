@@ -5,6 +5,7 @@ Mới nhất ở trên. Quyết định đánh dấu **(cần duyệt)** là Cla
 
 | Ngày | Quyết định | Lý do |
 |---|---|---|
+| 2026-12-02 | Dùng graphify (knowledge graph của repo) cho Claude Code. `graphify-out/` không commit (mỗi máy tự build); hook Claude để ở `.claude/settings.local.json` vì chứa đường dẫn tuyệt đối của máy; git hook tự `graphify update` sau commit. | Giúp Claude tra cứu code/đặc tả nhanh hơn mà không đưa file sinh tự động và cấu hình riêng máy vào repo. |
 | 2026-12-02 | Bỏ cột `servers.name` (migration 0003). 14 server đang có tên (hostname như `hcm02-nvme-n01`) được chuyển vào đầu ghi chú dạng `Tên: <tên>` để không mất dữ liệu. | Yêu cầu của chủ dự án: không cần cột tên. |
 | 2026-12-02 | Đổi "template" thành **model** ở cả giao diện, code và DB (migration 0003): `server_models`, `server_model_ports`, `switch_models`, `model_id`, `model_port_id`. Migration dựng lại bảng `servers` với `foreign_keys=OFF` và kiểm `foreign_key_check` trước khi commit. | Yêu cầu của chủ dự án. Tắt khóa ngoại để `DROP TABLE servers` không kích hoạt `ON DELETE CASCADE` xóa dây. |
 | 2026-12-02 | Danh sách server: cột theo thứ tự STT, Nhóm, Vị trí, Serial, Model, Port, IP, IP MGMT, Công suất, Ghi chú. Các port gộp vào **một cột** (mỗi port một dòng: tên port, port switch, tên switch). Thay cho quyết định "mỗi port một cột" cùng ngày. | Yêu cầu của chủ dự án: bảng gọn hơn. |
