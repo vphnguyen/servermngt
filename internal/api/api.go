@@ -1,0 +1,187 @@
+// Package api: handler JSON /api/... Kiểm quyền ở đây (không chỉ ở UI); nghiệp vụ gọi domain.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"mime"
+	"net/http"
+
+	"github.com/vphnguyen/servermngt/internal/auth"
+	"github.com/vphnguyen/servermngt/internal/db"
+	"github.com/vphnguyen/servermngt/internal/domain"
+)
+
+// CookieName là tên cookie phiên.
+const CookieName = "servermngt_session"
+
+// API giữ các phụ thuộc của handler.
+type API struct {
+	DB           *db.DB
+	Auth         *auth.Service
+	SecureCookie bool // true khi chạy sau HTTPS (Traefik)
+	Log          *slog.Logger
+}
+
+// Register gắn các route vào mux.
+func (a *API) Register(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/login", a.login)
+	mux.HandleFunc("POST /api/logout", a.logout)
+	mux.Handle("GET /api/me", a.require(auth.RoleViewer, a.me))
+	mux.Handle("GET /api/servers", a.require(auth.RoleViewer, a.servers))
+	mux.Handle("GET /api/switches", a.require(auth.RoleViewer, a.switches))
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "Không tìm thấy")
+	})
+	mux.HandleFunc("GET /healthz", a.healthz)
+}
+
+type ctxKey struct{}
+
+// UserFrom lấy người dùng đã xác thực từ context.
+func UserFrom(ctx context.Context) (auth.User, bool) {
+	u, ok := ctx.Value(ctxKey{}).(auth.User)
+	return u, ok
+}
+
+// require bọc handler: bắt buộc đăng nhập và role tối thiểu.
+func (a *API) require(min auth.Role, h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(CookieName)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "Chưa đăng nhập")
+			return
+		}
+		u, err := a.Auth.Authenticate(r.Context(), c.Value)
+		if errors.Is(err, auth.ErrNoSession) {
+			a.clearCookie(w)
+			writeError(w, http.StatusUnauthorized, "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại")
+			return
+		}
+		if err != nil {
+			a.internal(w, r, err)
+			return
+		}
+		if !u.Role.AtLeast(min) {
+			writeError(w, http.StatusForbidden, "Bạn không có quyền thực hiện thao tác này")
+			return
+		}
+		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+	})
+}
+
+// isJSON: các request ghi phải gửi Content-Type JSON. Trình duyệt không cho
+// form của trang khác gửi kiểu này mà không qua CORS, nên đây là lớp chống CSRF
+// (cùng với cookie SameSite=Lax).
+func isJSON(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mt == "application/json"
+}
+
+func (a *API) login(w http.ResponseWriter, r *http.Request) {
+	if !isJSON(r) {
+		writeError(w, http.StatusUnsupportedMediaType, "Yêu cầu phải là JSON")
+		return
+	}
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Dữ liệu gửi lên không hợp lệ")
+		return
+	}
+	u, token, exp, err := a.Auth.Login(r.Context(), body.Username, body.Password)
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		a.Log.Info("đăng nhập thất bại", "username", body.Username, "ip", r.RemoteAddr)
+		writeError(w, http.StatusUnauthorized, "Sai tên đăng nhập hoặc mật khẩu")
+		return
+	}
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     CookieName,
+		Value:    token,
+		Path:     "/",
+		Expires:  exp,
+		HttpOnly: true,
+		Secure:   a.SecureCookie,
+		SameSite: http.SameSiteLaxMode,
+	})
+	a.Log.Info("đăng nhập", "username", u.Username)
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (a *API) logout(w http.ResponseWriter, r *http.Request) {
+	if !isJSON(r) {
+		writeError(w, http.StatusUnsupportedMediaType, "Yêu cầu phải là JSON")
+		return
+	}
+	if c, err := r.Cookie(CookieName); err == nil {
+		if err := a.Auth.Logout(r.Context(), c.Value); err != nil {
+			a.internal(w, r, err)
+			return
+		}
+	}
+	a.clearCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) clearCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: CookieName, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: a.SecureCookie, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (a *API) me(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFrom(r.Context())
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (a *API) servers(w http.ResponseWriter, r *http.Request) {
+	rows, err := domain.ListServers(r.Context(), a.DB.R)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (a *API) switches(w http.ResponseWriter, r *http.Request) {
+	rows, err := domain.ListSwitches(r.Context(), a.DB.R)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (a *API) healthz(w http.ResponseWriter, r *http.Request) {
+	if err := a.DB.R.PingContext(r.Context()); err != nil {
+		http.Error(w, "db", http.StatusServiceUnavailable)
+		return
+	}
+	w.Write([]byte("ok"))
+}
+
+func (a *API) internal(w http.ResponseWriter, r *http.Request, err error) {
+	a.Log.Error("lỗi xử lý request", "method", r.Method, "path", r.URL.Path, "err", err)
+	writeError(w, http.StatusInternalServerError, "Lỗi hệ thống, vui lòng thử lại")
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}

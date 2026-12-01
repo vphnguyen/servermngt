@@ -5,7 +5,7 @@ Người dùng phần lớn không làm kỹ thuật → giao diện đơn giả
 Đặc tả đầy đủ: `docs/spec.md` (bản gốc là Claude Doc "Đặc tả: Website quản lý Server & IP").
 
 ## Stack
-- Backend: Go (1.22+), `net/http` (ServeMux có pattern), SQLite qua `modernc.org/sqlite` (pure Go, không CGO).
+- Backend: Go (1.26+, do thư viện yêu cầu), `net/http` (ServeMux có pattern), SQLite qua `modernc.org/sqlite` (pure Go, không CGO).
 - Frontend: Svelte 5 + Vite, build tĩnh ra `web/dist`, nhúng vào binary bằng `go:embed`.
 - Một binary duy nhất. Chạy trên K8s: **1 replica**, PVC, strategy `Recreate`, sau Traefik ingress.
 - Backup: CronJob đẩy file SQLite lên S3 hằng ngày, kèm checksum.
@@ -15,6 +15,10 @@ Người dùng phần lớn không làm kỹ thuật → giao diện đơn giả
 - `make test` — `go test ./...` + `npm test` trong `web/`
 - `make build` — build web rồi build binary `bin/servermngt`
 - `make import XLSX=...` — nạp Excel đã chuẩn hóa vào DB (`tools/import_xlsx.py`)
+- Máy dev chưa cài Go/Node → chạy qua Docker: `make docker-test`, `make docker-build`, `make docker-run`
+  (hoặc lệnh `docker run ... golang:1.26-alpine go test ./...` tương đương trong Makefile).
+- Tạo tài khoản: `servermngt adduser -username NAME -role "Quản trị"` (mật khẩu nhập tay hoặc `SERVERMNGT_PASSWORD`).
+- DB thật: `data/servermngt.db` (bị .gitignore). Test dùng `internal/dbtest` (DB tạm + dữ liệu mẫu).
 
 ## Cấu trúc
 ```

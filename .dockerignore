@@ -1,0 +1,13 @@
+.git
+.claude
+bin
+data
+web/node_modules
+web/dist
+*.db
+*.db-wal
+*.db-shm
+*.xlsx
+.env
+.env.*
+graphify-out
