@@ -1,0 +1,70 @@
+# ServerMNGT — Website quản lý Server & IP
+
+Website nội bộ thay file Excel: quản lý server, rack, switch, đấu nối, range IP, IP và công suất rack.
+Người dùng phần lớn không làm kỹ thuật → giao diện đơn giản, trực quan, tiếng Việt.
+Đặc tả đầy đủ: `docs/spec.md` (bản gốc là Claude Doc "Đặc tả: Website quản lý Server & IP").
+
+## Stack
+- Backend: Go (1.22+), `net/http` (ServeMux có pattern), SQLite qua `modernc.org/sqlite` (pure Go, không CGO).
+- Frontend: Svelte 5 + Vite, build tĩnh ra `web/dist`, nhúng vào binary bằng `go:embed`.
+- Một binary duy nhất. Chạy trên K8s: **1 replica**, PVC, strategy `Recreate`, sau Traefik ingress.
+- Backup: CronJob đẩy file SQLite lên S3 hằng ngày, kèm checksum.
+
+## Lệnh
+- `make dev` — chạy backend (:8080) + Vite dev server (proxy /api)
+- `make test` — `go test ./...` + `npm test` trong `web/`
+- `make build` — build web rồi build binary `bin/servermngt`
+- `make import XLSX=...` — nạp Excel đã chuẩn hóa vào DB (`tools/import_xlsx.py`)
+
+## Cấu trúc
+```
+cmd/servermngt/        main.go: config, mở DB, migrate, chạy HTTP
+internal/db/           mở SQLite (WAL, foreign_keys=ON), migrations nhúng
+internal/domain/       QUY TẮC NGHIỆP VỤ (thuần Go, không HTTP, có unit test)
+internal/api/          handler JSON /api/..., chỉ gọi domain
+internal/auth/         đăng nhập, session cookie, bcrypt, 3 role
+internal/audit/        ghi bảng history cho MỌI thao tác ghi
+internal/export/       CSV (UTF-8 BOM, dấu phân cách mặc định ';')
+migrations/            0001_init.sql = db/schema.sql
+web/                   Svelte app
+deploy/                Dockerfile, k8s manifests, cronjob backup
+tools/                 script import Excel
+```
+
+## Mô hình dữ liệu (tóm tắt)
+- Vị trí: Site (điện áp, mặc định 230V) → Building → DC/Hall (`L03_01`) → Rack (`F12`, ngưỡng 4500W) → Unit.
+- Hiển thị vị trí: `L03_01.F12.U4_7` hoặc `L03_01.F12.U4(4)`; lưu tách trường.
+- Switch thuộc cụm (L03, L04, MGMT); switch có member; lỗ cắm `{member}/0/{n}`.
+  Tiền tố `xe-`/`et-`/`ge-` hiển thị theo tốc độ port server đang cắm.
+- Server: khóa = serial (bắt buộc, có thể là serial tạm `TMP-...`); tên tùy chọn; nhóm; ghi chú; template.
+- Template server: port data (số lượng, tốc độ), 1 port mgmt, số U, số PSU, W/PSU, hệ số tải.
+- Range: CIDR, dải mẹ (cây), loại Data/Mgmt, zone, gắn với cụm switch | chưa gắn | Anycast | dải mẹ.
+- IP chỉ có 2 loại: Data (gồm public) và Mgmt, lấy theo loại range.
+
+## Quy tắc bất biến (phải có test trong internal/domain)
+1. Chỉ gán IP cho server khi server đang cắm vào switch thuộc cụm mà range của IP đó gắn vào.
+2. Range giữ chỗ network, gateway, broadcast. Range Unlinked/Anycast/Parent không cấp IP.
+3. Gán IP: gợi ý IP trống đầu tiên; cho phép cấp N IP một lần.
+4. Rút dây / port bị xóa do sửa template: IP giữ lại + gắn cờ cảnh báo.
+5. Gỡ/thu hẹp range còn IP đang dùng: CHẶN.
+6. Chuyển server: xóa toàn bộ IP (kể cả mgmt), ghi lịch sử.
+7. Thu hồi: ghi lịch sử danh sách IP → xóa IP → gỡ mọi dây → giải phóng U, không tính công suất
+   → chuyển sang danh sách "Server thu hồi"; khôi phục được (phải khai báo lại vị trí, dây, IP).
+8. Sửa template server: cho phép, áp dụng mọi server; hiện tác động trước khi lưu
+   (số server, số dây bị gỡ, rack vượt ngưỡng). Chỉ role Quản trị.
+9. Sửa switch ảnh hưởng lỗ đang có dây: CHẶN. "Không dùng" chỉ đặt cho lỗ trống.
+10. Không cắm 2 dây vào 1 lỗ; không chồng U trong rack.
+11. Công suất server = PSU × W × hệ số tải (không sửa riêng từng server). Rack = tổng.
+    Tính bằng W; hiển thị kW và A (A = W / điện áp site). Vượt ngưỡng → glow khung rack.
+12. Mọi thao tác ghi đều ghi `history` (ai, lúc nào, đối tượng, cũ → mới), trong cùng transaction.
+
+## Quy ước
+- UI tiếng Việt, có nút sáng/tối. Chưa cần mobile.
+- Role: Xem / Vận hành / Quản trị. Kiểm quyền ở API, không chỉ ở UI.
+- Mật khẩu: bcrypt. KHÔNG dùng MD5. Không lưu mật khẩu thiết bị trong DB.
+- SQLite: một kết nối ghi, `PRAGMA journal_mode=WAL; foreign_keys=ON; busy_timeout=5000`.
+- Thay đổi schema = thêm file migration mới, không sửa file cũ.
+- Tiền tệ/đơn vị: W, kW, A; IP dạng chuỗi chuẩn hóa.
+
+## Không làm (giai đoạn 1)
+AD/LDAP, IPv6, PDU/feed A/B, Redfish, quản lý VM riêng, export .xlsx, mobile, trang cảnh báo tổng.

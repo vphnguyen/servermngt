@@ -38,8 +38,29 @@ __pycache__/
 .venv/
 venv/
 
-# === Node ===
+# === Node / frontend ===
 node_modules/
+web/dist/
+
+# === Go build ===
+bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# === SQLite (dữ liệu thật, không commit) ===
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+
+# === File Excel nguồn (có thể chứa dữ liệu nội bộ) ===
+*.xlsx
+*.xls
+~$*
 
 # === Claude Code (cấu hình cá nhân) ===
 .claude/settings.local.json
