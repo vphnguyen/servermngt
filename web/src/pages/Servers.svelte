@@ -18,7 +18,8 @@
       const data = await api('/api/servers');
       rows = data.map((r) => ({
         ...r,
-        portByName: Object.fromEntries(r.ports.map((p) => [p.name, p])),
+        dataPorts: r.ports.filter((p) => p.kind !== 'Mgmt'),
+        mgmtPorts: r.ports.filter((p) => p.kind === 'Mgmt'),
         dataIPs: r.ips.filter((i) => i.kind === 'Data'),
         mgmtIPs: r.ips.filter((i) => i.kind === 'Mgmt'),
         ipText: r.ips.map((i) => i.address).join(' '),
@@ -42,7 +43,7 @@
       .sort((a, b) => naturalCompare(a.location, b.location) || naturalCompare(a.serial, b.serial)),
   );
 
-  const COL_COUNT = 10;
+  const COL_COUNT = 11;
 
   const totalPower = $derived(visible.reduce((sum, r) => sum + (r.powerW ?? 0), 0));
   const missingPower = $derived(visible.filter((r) => !r.retired && r.powerW == null).length);
@@ -88,6 +89,20 @@
   {/each}
 {/snippet}
 
+{#snippet portList(list, showName)}
+  {#each list as p (p.modelPortId)}
+    <div class="port-line">
+      {#if showName}<span class="pname">{p.name}</span>{/if}
+      {#if p.switchPort}
+        <span class="mono">{p.switchPort}</span>
+        <span class="sub">{p.switch}</span>
+      {:else}
+        <span class="muted" title="Chưa cắm dây">—</span>
+      {/if}
+    </div>
+  {/each}
+{/snippet}
+
 {#if error}
   <div class="error-box" role="alert">{error}</div>
 {:else}
@@ -100,7 +115,8 @@
           <th>Vị trí</th>
           <th>Serial</th>
           <th>Model</th>
-          <th>Port</th>
+          <th>Port data</th>
+          <th>Port MGMT</th>
           <th>IP</th>
           <th>IP MGMT</th>
           <th class="num">Công suất</th>
@@ -125,19 +141,8 @@
                 {#if s.serialIsTemp}<span class="badge warn" title="Serial tạm, cần cập nhật serial thật">tạm</span>{/if}
               </td>
               <td>{s.model}</td>
-              <td class="ports">
-                {#each s.ports as p (p.modelPortId)}
-                  <div class="port-line">
-                    <span class="pname">{p.name}</span>
-                    {#if p.switchPort}
-                      <span class="mono">{p.switchPort}</span>
-                      <span class="sub">{p.switch}</span>
-                    {:else}
-                      <span class="muted" title="Chưa cắm dây">—</span>
-                    {/if}
-                  </div>
-                {/each}
-              </td>
+              <td class="ports">{@render portList(s.dataPorts, true)}</td>
+              <td class="ports">{@render portList(s.mgmtPorts, false)}</td>
               <td>{@render ipList(s.dataIPs)}</td>
               <td>{@render ipList(s.mgmtIPs)}</td>
               <td class="num">
