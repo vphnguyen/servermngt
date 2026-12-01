@@ -60,7 +60,7 @@
           <th>Loại</th>
           <th>Template</th>
           <th>Vị trí</th>
-          <th>Lỗ đã cắm</th>
+          <th>Port đã cắm</th>
           <th class="num">Không dùng</th>
         </tr>
       </thead>
