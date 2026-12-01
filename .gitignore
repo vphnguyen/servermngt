@@ -40,7 +40,9 @@ venv/
 
 # === Node / frontend ===
 node_modules/
-web/dist/
+# web/dist do Vite build; giữ .gitkeep để go:embed không lỗi khi chưa build
+web/dist/*
+!web/dist/.gitkeep
 
 # === Go build ===
 bin/

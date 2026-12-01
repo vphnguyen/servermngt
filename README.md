@@ -2,7 +2,7 @@
 
 Website nội bộ thay file Excel: quản lý server, rack, switch, đấu nối, range IP, IP và công suất rack.
 
-- Backend: Go 1.22+, `net/http`, SQLite (`modernc.org/sqlite`, không CGO)
+- Backend: Go 1.26+, `net/http`, SQLite (`modernc.org/sqlite`, không CGO)
 - Frontend: Svelte 5 + Vite, nhúng vào binary bằng `go:embed`
 - Triển khai: một binary, K8s 1 replica + PVC, backup SQLite lên S3 hằng ngày
 
@@ -41,9 +41,40 @@ servermngt/
 | `make build` | Build web rồi build `bin/servermngt` |
 | `make import XLSX=...` | Nạp file Excel đã chuẩn hóa vào DB |
 
-## Hướng dẫn sử dụng
+## Chạy bằng Docker (không cần cài Go/Node)
 
-_Sẽ cập nhật._
+Đặt file DB vào `data/servermngt.db`, rồi từ thư mục gốc repo:
+
+```powershell
+# 1. Build image
+docker build -f deploy/Dockerfile -t servermngt .
+
+# 2. Tạo tài khoản quản trị đầu tiên (nhập mật khẩu 2 lần, tối thiểu 8 ký tự)
+docker run --rm -it -v "${PWD}/data:/data" servermngt adduser -username admin -role admin
+
+# 3. Chạy, mở http://localhost:8080
+docker run --rm -p 8080:8080 -v "${PWD}/data:/data" servermngt
+```
+
+Lần chạy đầu, app tự thêm bảng `schema_migrations` và `sessions` vào DB. Nên sao lưu DB trước.
+
+Role khi tạo tài khoản: `viewer` (Xem), `operator` (Vận hành), `admin` (Quản trị).
+
+Biến môi trường:
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `SERVERMNGT_ADDR` | `:8080` | Địa chỉ lắng nghe |
+| `SERVERMNGT_DB` | `data/servermngt.db` (`/data/servermngt.db` trong image) | File SQLite |
+| `SERVERMNGT_SECURE_COOKIE` | (trống) | Đặt `1` khi chạy sau HTTPS |
+| `SERVERMNGT_PASSWORD` | (trống) | Mật khẩu cho `adduser` khi không nhập tay được |
+
+Chạy test trong container:
+
+```powershell
+docker run --rm -v "${PWD}:/src" -w /src golang:1.26-alpine go test ./...
+docker run --rm -v "${PWD}/web:/web" -v servermngt-node-modules:/web/node_modules -w /web node:22-alpine sh -c "npm ci && npm test"
+```
 
 ## Quy ước
 
