@@ -92,10 +92,10 @@
 {#snippet portList(list, showName)}
   {#each list as p (p.modelPortId)}
     <div class="port-line">
-      {#if showName}<span class="pname">{p.name}</span>{/if}
+      {#if showName}<span class="pname">{p.name}</span><span class="sep">—</span>{/if}
       {#if p.switchPort}
-        <span class="mono">{p.switchPort}</span>
         <span class="sub">{p.switch}</span>
+        <span class="mono">{p.switchPort}</span>
       {:else}
         <span class="muted" title="Chưa cắm dây">—</span>
       {/if}
@@ -182,6 +182,10 @@
     min-width: 42px;
     font-weight: 600;
     font-size: 12px;
+  }
+
+  .sep {
+    color: var(--text-muted);
   }
 
   .sub {
