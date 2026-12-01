@@ -13,7 +13,7 @@
   let actionError = $state('');
   let notice = $state('');
   let busy = $state(false);
-  let connecting = $state(null); // templatePortId đang mở form cắm dây
+  let connecting = $state(null); // modelPortId đang mở form cắm dây
   let assigning = $state(false);
 
   const canEdit = $derived(canOperate(user) && srv && !srv.retired);
@@ -60,7 +60,7 @@
         'IP của server được giữ lại. Nếu server không còn cắm vào cụm của range, IP sẽ bị gắn cờ cảnh báo.',
     );
     if (!ok) return;
-    run(() => api(`/api/servers/${id}/connections/${p.templatePortId}`, { method: 'DELETE' }), `Đã rút dây ${p.name}`);
+    run(() => api(`/api/servers/${id}/connections/${p.modelPortId}`, { method: 'DELETE' }), `Đã rút dây ${p.name}`);
   }
 
   function release(ip) {
@@ -82,16 +82,15 @@
       {#if srv.serialIsTemp}<span class="badge warn" title="Serial tạm, cần cập nhật serial thật">Serial tạm</span>{/if}
       {#if srv.retired}<span class="badge danger">Thu hồi</span>{/if}
     </h1>
-    {#if srv.name}<div class="subtitle">{srv.name}</div>{/if}
   </div>
 
   <dl class="info">
     <div><dt>Vị trí</dt><dd class="mono">{srv.location || '—'}</dd></div>
-    <div><dt>Template</dt><dd>{srv.template} · {srv.uHeight}U</dd></div>
+    <div><dt>Model</dt><dd>{srv.model} · {srv.uHeight}U</dd></div>
     <div><dt>Nhóm</dt><dd>{srv.group ?? '—'}</dd></div>
     <div>
       <dt>Công suất</dt>
-      <dd>{srv.powerW != null ? formatPower(srv.powerW) : 'Template chưa có thông số'}</dd>
+      <dd>{srv.powerW != null ? formatPower(srv.powerW) : 'Model chưa có thông số'}</dd>
     </div>
     <div class="wide"><dt>Ghi chú</dt><dd>{srv.note ?? '—'}</dd></div>
   </dl>
@@ -114,7 +113,7 @@
         </tr>
       </thead>
       <tbody>
-        {#each srv.ports as p (p.templatePortId)}
+        {#each srv.ports as p (p.modelPortId)}
           <tr>
             <td class="mono"><strong>{p.name}</strong></td>
             <td>{p.kind}</td>
@@ -130,13 +129,13 @@
               <td class="act">
                 {#if p.switchPort}
                   <button onclick={() => disconnect(p)} disabled={busy}>Rút dây</button>
-                {:else if connecting !== p.templatePortId}
-                  <button onclick={() => (connecting = p.templatePortId)} disabled={busy}>Cắm dây</button>
+                {:else if connecting !== p.modelPortId}
+                  <button onclick={() => (connecting = p.modelPortId)} disabled={busy}>Cắm dây</button>
                 {/if}
               </td>
             {/if}
           </tr>
-          {#if connecting === p.templatePortId}
+          {#if connecting === p.modelPortId}
             <tr class="form-row">
               <td colspan="7">
                 <ConnectForm serverId={id} port={p} onDone={done} onCancel={() => (connecting = null)} />

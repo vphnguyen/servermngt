@@ -12,10 +12,10 @@ import (
 
 // serverForWrite là thông tin server cần khi kiểm tra quy tắc trước khi ghi.
 type serverForWrite struct {
-	ID         int64
-	Serial     string
-	TemplateID int64
-	Retired    bool
+	ID      int64
+	Serial  string
+	ModelID int64
+	Retired bool
 }
 
 func loadServerForWrite(ctx context.Context, tx *sql.Tx, id int64) (serverForWrite, error) {
@@ -23,8 +23,8 @@ func loadServerForWrite(ctx context.Context, tx *sql.Tx, id int64) (serverForWri
 	var rack sql.NullInt64
 	var manual sql.NullString
 	err := tx.QueryRowContext(ctx,
-		`SELECT id, serial, template_id, rack_id, manual_status FROM servers WHERE id = ?`, id).
-		Scan(&s.ID, &s.Serial, &s.TemplateID, &rack, &manual)
+		`SELECT id, serial, model_id, rack_id, manual_status FROM servers WHERE id = ?`, id).
+		Scan(&s.ID, &s.Serial, &s.ModelID, &rack, &manual)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ErrNotFound
 	}
@@ -119,11 +119,11 @@ SELECT i.id, i.address, r.link, r.cluster_id, cl.name, i.warning
 
 // ConnectRequest: cắm port của server vào một port switch.
 type ConnectRequest struct {
-	TemplatePortID int64 `json:"templatePortId"`
-	SwitchPortID   int64 `json:"switchPortId"`
+	ModelPortID  int64 `json:"modelPortId"`
+	SwitchPortID int64 `json:"switchPortId"`
 }
 
-// Connect cắm một dây. Chặn: server đã thu hồi, port không thuộc template,
+// Connect cắm một dây. Chặn: server đã thu hồi, port không thuộc model,
 // port server đã có dây, port switch "không dùng" hoặc đã có dây (quy tắc 10).
 func Connect(ctx context.Context, d *db.DB, actor audit.Actor, serverID int64, req ConnectRequest) error {
 	tx, err := d.W.BeginTx(ctx, nil)
@@ -142,10 +142,10 @@ func Connect(ctx context.Context, d *db.DB, actor audit.Actor, serverID int64, r
 
 	var portName, speed string
 	err = tx.QueryRowContext(ctx,
-		`SELECT name, speed FROM server_template_ports WHERE id = ? AND template_id = ?`,
-		req.TemplatePortID, srv.TemplateID).Scan(&portName, &speed)
+		`SELECT name, speed FROM server_model_ports WHERE id = ? AND model_id = ?`,
+		req.ModelPortID, srv.ModelID).Scan(&portName, &speed)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ruleErr("Port không thuộc template của server")
+		return ruleErr("Port không thuộc model của server")
 	}
 	if err != nil {
 		return err
@@ -157,7 +157,7 @@ SELECT sw.name FROM connections c
   JOIN switch_ports p ON p.id = c.switch_port_id
   JOIN switch_members m ON m.id = p.member_id
   JOIN switches sw ON sw.id = m.switch_id
- WHERE c.server_id = ? AND c.template_port_id = ?`, serverID, req.TemplatePortID).Scan(&current)
+ WHERE c.server_id = ? AND c.model_port_id = ?`, serverID, req.ModelPortID).Scan(&current)
 	if err == nil {
 		return ruleErr("%s đã cắm vào %s, hãy rút dây trước", portName, current)
 	}
@@ -170,16 +170,15 @@ SELECT sw.name FROM connections c
 		member, portNo int
 		switchName     string
 		occSerial      sql.NullString
-		occName        sql.NullString
 	)
 	err = tx.QueryRowContext(ctx, `
-SELECT p.unusable, m.member_no, p.port_no, sw.name, s.serial, s.name
+SELECT p.unusable, m.member_no, p.port_no, sw.name, s.serial
   FROM switch_ports p
   JOIN switch_members m ON m.id = p.member_id
   JOIN switches sw ON sw.id = m.switch_id
   LEFT JOIN connections c ON c.switch_port_id = p.id
   LEFT JOIN servers s ON s.id = c.server_id
- WHERE p.id = ?`, req.SwitchPortID).Scan(&unusable, &member, &portNo, &switchName, &occSerial, &occName)
+ WHERE p.id = ?`, req.SwitchPortID).Scan(&unusable, &member, &portNo, &switchName, &occSerial)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ruleErr("Port switch không tồn tại")
 	}
@@ -191,12 +190,12 @@ SELECT p.unusable, m.member_no, p.port_no, sw.name, s.serial, s.name
 		return ruleErr("Port %s của %s đang đặt \"Không dùng\"", display, switchName)
 	}
 	if occSerial.Valid {
-		return ruleErr("Port %s của %s đã có dây của server %s", display, switchName, serverLabel(occSerial.String, occName))
+		return ruleErr("Port %s của %s đã có dây của server %s", display, switchName, occSerial.String)
 	}
 
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO connections(server_id, template_port_id, switch_port_id) VALUES (?, ?, ?)`,
-		serverID, req.TemplatePortID, req.SwitchPortID); err != nil {
+		`INSERT INTO connections(server_id, model_port_id, switch_port_id) VALUES (?, ?, ?)`,
+		serverID, req.ModelPortID, req.SwitchPortID); err != nil {
 		return err
 	}
 	_, cleared, err := syncIPWarnings(ctx, tx, serverID)
@@ -219,7 +218,7 @@ SELECT p.unusable, m.member_no, p.port_no, sw.name, s.serial, s.name
 
 // Disconnect rút dây khỏi một port của server. IP được giữ lại và gắn cờ
 // cảnh báo nếu không còn thỏa quy tắc 1 (quy tắc 4).
-func Disconnect(ctx context.Context, d *db.DB, actor audit.Actor, serverID, templatePortID int64) error {
+func Disconnect(ctx context.Context, d *db.DB, actor audit.Actor, serverID, modelPortID int64) error {
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -239,11 +238,11 @@ func Disconnect(ctx context.Context, d *db.DB, actor audit.Actor, serverID, temp
 	err = tx.QueryRowContext(ctx, `
 SELECT c.id, tp.name, tp.speed, sw.name, m.member_no, p.port_no
   FROM connections c
-  JOIN server_template_ports tp ON tp.id = c.template_port_id
+  JOIN server_model_ports tp ON tp.id = c.model_port_id
   JOIN switch_ports p ON p.id = c.switch_port_id
   JOIN switch_members m ON m.id = p.member_id
   JOIN switches sw ON sw.id = m.switch_id
- WHERE c.server_id = ? AND c.template_port_id = ?`, serverID, templatePortID).
+ WHERE c.server_id = ? AND c.model_port_id = ?`, serverID, modelPortID).
 		Scan(&connID, &portName, &speed, &switchName, &member, &portNo)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ruleErr("Port này chưa cắm dây")

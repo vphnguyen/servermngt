@@ -39,10 +39,10 @@ tools/                 script import Excel
 ## Mô hình dữ liệu (tóm tắt)
 - Vị trí: Site (điện áp, mặc định 230V) → Building → DC/Hall (`L03_01`) → Rack (`F12`, ngưỡng 4500W) → Unit.
 - Hiển thị vị trí: `L03_01.F12.U4_7` hoặc `L03_01.F12.U4(4)`; lưu tách trường.
-- Switch thuộc cụm (L03, L04, MGMT); switch có member; lỗ cắm `{member}/0/{n}`.
+- Switch thuộc cụm (L03, L04, MGMT); model switch ở bảng `switch_models`; switch có member; lỗ cắm `{member}/0/{n}`.
   Tiền tố `xe-`/`et-`/`ge-` hiển thị theo tốc độ port server đang cắm.
-- Server: khóa = serial (bắt buộc, có thể là serial tạm `TMP-...`); tên tùy chọn; nhóm; ghi chú; template.
-- Template server: port data (số lượng, tốc độ), 1 port mgmt, số U, số PSU, W/PSU, hệ số tải.
+- Server: khóa = serial (bắt buộc, có thể là serial tạm `TMP-...`); nhóm; ghi chú; model. (Không có cột tên — đã bỏ ở migration 0003.)
+- Model server (bảng `server_models`, `server_model_ports`): port data (số lượng, tốc độ), 1 port mgmt, số U, số PSU, W/PSU, hệ số tải.
 - Range: CIDR, dải mẹ (cây), loại Data/Mgmt, zone, gắn với cụm switch | chưa gắn | Anycast | dải mẹ.
 - IP chỉ có 2 loại: Data (gồm public) và Mgmt, lấy theo loại range.
 
@@ -50,12 +50,12 @@ tools/                 script import Excel
 1. Chỉ gán IP cho server khi server đang cắm vào switch thuộc cụm mà range của IP đó gắn vào.
 2. Range giữ chỗ network, gateway, broadcast. Range Unlinked/Anycast/Parent không cấp IP.
 3. Gán IP: gợi ý IP trống đầu tiên; cho phép cấp N IP một lần.
-4. Rút dây / port bị xóa do sửa template: IP giữ lại + gắn cờ cảnh báo.
+4. Rút dây / port bị xóa do sửa model: IP giữ lại + gắn cờ cảnh báo.
 5. Gỡ/thu hẹp range còn IP đang dùng: CHẶN.
 6. Chuyển server: xóa toàn bộ IP (kể cả mgmt), ghi lịch sử.
 7. Thu hồi: ghi lịch sử danh sách IP → xóa IP → gỡ mọi dây → giải phóng U, không tính công suất
    → chuyển sang danh sách "Server thu hồi"; khôi phục được (phải khai báo lại vị trí, dây, IP).
-8. Sửa template server: cho phép, áp dụng mọi server; hiện tác động trước khi lưu
+8. Sửa model server: cho phép, áp dụng mọi server; hiện tác động trước khi lưu
    (số server, số dây bị gỡ, rack vượt ngưỡng). Chỉ role Quản trị.
 9. Sửa switch ảnh hưởng lỗ đang có dây: CHẶN. "Không dùng" chỉ đặt cho lỗ trống.
 10. Không cắm 2 dây vào 1 lỗ; không chồng U trong rack.

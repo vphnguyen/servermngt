@@ -34,9 +34,6 @@ func TestListServers(t *testing.T) {
 	if a.PowerW == nil || *a.PowerW != 1120 {
 		t.Errorf("SN-A công suất sai: %v", a.PowerW)
 	}
-	if a.Name == nil || *a.Name != "srv-a" {
-		t.Errorf("SN-A tên sai: %v", a.Name)
-	}
 	if len(a.Ports) != 3 || a.Ports[0].Name != "port0" || a.Ports[0].SwitchPort != "et-0/0/0" ||
 		a.Ports[0].Switch != "LEAF-01" || a.Ports[2].Name != "mgmt" || a.Ports[2].Switch != "" {
 		t.Errorf("SN-A port sai: %+v", a.Ports)
@@ -46,7 +43,7 @@ func TestListServers(t *testing.T) {
 	}
 
 	tmp := byS["TMP-L03_01.F1.U3"]
-	if !tmp.SerialIsTemp || tmp.Location != "L03_01.F1.U3" || tmp.PowerW != nil || tmp.Name != nil {
+	if !tmp.SerialIsTemp || tmp.Location != "L03_01.F1.U3" || tmp.PowerW != nil {
 		t.Errorf("server serial tạm sai: %+v", tmp)
 	}
 

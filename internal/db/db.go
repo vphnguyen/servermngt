@@ -136,14 +136,46 @@ func (d *DB) appliedVersions(ctx context.Context) (map[string]bool, error) {
 	return applied, rows.Err()
 }
 
+// noFKMarker: migration dựng lại bảng (CREATE mới → copy → DROP cũ → RENAME) phải tắt
+// foreign_keys, nếu không DROP TABLE sẽ kích hoạt ON DELETE CASCADE và xóa dữ liệu bảng con.
+// Ràng buộc được kiểm tra lại bằng PRAGMA foreign_key_check trước khi commit.
+const noFKMarker = "-- migrate:no-foreign-keys"
+
 func (d *DB) apply(ctx context.Context, version, body string) error {
-	tx, err := d.W.BeginTx(ctx, nil)
+	noFK := strings.HasPrefix(strings.TrimSpace(body), noFKMarker)
+
+	conn, err := d.W.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	if noFK {
+		// PRAGMA foreign_keys không đổi được bên trong transaction.
+		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+			return err
+		}
+		defer conn.ExecContext(context.Background(), `PRAGMA foreign_keys = ON`)
+	}
+
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, body); err != nil {
 		return err
+	}
+	if noFK {
+		rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+		if err != nil {
+			return err
+		}
+		bad := rows.Next()
+		rows.Close()
+		if bad {
+			return fmt.Errorf("vi phạm khóa ngoại sau migration, đã hủy")
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version) VALUES (?)`, version); err != nil {
 		return err
