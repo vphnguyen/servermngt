@@ -75,7 +75,7 @@ func TestAssignRequiresClusterConnection(t *testing.T) {
 	_, err := domain.AssignIPs(ctx, d, actor, 2, domain.AssignRequest{RangeID: 1})
 	wantRule(t, err, "chưa cắm vào switch nào thuộc cụm L03")
 
-	if err := domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{TemplatePortID: 4, SwitchPortID: 3}); err != nil {
+	if err := domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{ModelPortID: 4, SwitchPortID: 3}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := domain.AssignIPs(ctx, d, actor, 2, domain.AssignRequest{RangeID: 1})
@@ -134,7 +134,7 @@ func TestAssignManyAndExhaust(t *testing.T) {
 	}
 
 	// Range mgmt /29 có 5 IP cấp được.
-	if err := domain.Connect(ctx, d, actor, 1, domain.ConnectRequest{TemplatePortID: 3, SwitchPortID: 5}); err != nil {
+	if err := domain.Connect(ctx, d, actor, 1, domain.ConnectRequest{ModelPortID: 3, SwitchPortID: 5}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = domain.AssignIPs(ctx, d, actor, 1, domain.AssignRequest{RangeID: 2, Count: 6})
@@ -179,7 +179,7 @@ func TestDisconnectFlagsIPs(t *testing.T) {
 		}
 	}
 
-	if err := domain.Connect(ctx, d, actor, 1, domain.ConnectRequest{TemplatePortID: 1, SwitchPortID: 3}); err != nil {
+	if err := domain.Connect(ctx, d, actor, 1, domain.ConnectRequest{ModelPortID: 1, SwitchPortID: 3}); err != nil {
 		t.Fatal(err)
 	}
 	for a, w := range ipsOf(t, d, 1) {
@@ -201,19 +201,19 @@ func TestConnectRules(t *testing.T) {
 	d := seeded(t)
 	ctx := context.Background()
 
-	err := domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{TemplatePortID: 4, SwitchPortID: 1})
-	wantRule(t, err, "đã có dây của server srv-a (SN-A)")
-	err = domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{TemplatePortID: 4, SwitchPortID: 4})
+	err := domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{ModelPortID: 4, SwitchPortID: 1})
+	wantRule(t, err, "đã có dây của server SN-A")
+	err = domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{ModelPortID: 4, SwitchPortID: 4})
 	wantRule(t, err, "Không dùng")
-	err = domain.Connect(ctx, d, actor, 1, domain.ConnectRequest{TemplatePortID: 1, SwitchPortID: 3})
+	err = domain.Connect(ctx, d, actor, 1, domain.ConnectRequest{ModelPortID: 1, SwitchPortID: 3})
 	wantRule(t, err, "đã cắm vào LEAF-01")
-	err = domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{TemplatePortID: 1, SwitchPortID: 3})
-	wantRule(t, err, "không thuộc template")
-	err = domain.Connect(ctx, d, actor, 3, domain.ConnectRequest{TemplatePortID: 1, SwitchPortID: 3})
+	err = domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{ModelPortID: 1, SwitchPortID: 3})
+	wantRule(t, err, "không thuộc model")
+	err = domain.Connect(ctx, d, actor, 3, domain.ConnectRequest{ModelPortID: 1, SwitchPortID: 3})
 	wantRule(t, err, "thu hồi")
-	err = domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{TemplatePortID: 4, SwitchPortID: 999})
+	err = domain.Connect(ctx, d, actor, 2, domain.ConnectRequest{ModelPortID: 4, SwitchPortID: 999})
 	wantRule(t, err, "không tồn tại")
-	if err := domain.Connect(ctx, d, actor, 999, domain.ConnectRequest{TemplatePortID: 4, SwitchPortID: 3}); !errors.Is(err, domain.ErrNotFound) {
+	if err := domain.Connect(ctx, d, actor, 999, domain.ConnectRequest{ModelPortID: 4, SwitchPortID: 3}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("server không tồn tại: %v", err)
 	}
 	if got := historyActions(t, d, 2); len(got) != 0 {
@@ -276,7 +276,7 @@ func TestListSwitchPorts(t *testing.T) {
 	if len(ports) != 4 {
 		t.Fatalf("muốn 4 port, được %d", len(ports))
 	}
-	if ports[0].Name != "et-0/0/0" || ports[0].Server != "srv-a (SN-A)" || ports[0].ServerPort != "port0" {
+	if ports[0].Name != "et-0/0/0" || ports[0].Server != "SN-A" || ports[0].ServerPort != "port0" {
 		t.Errorf("port đã cắm sai: %+v", ports[0])
 	}
 	if ports[2].Name != "0/0/2" || ports[2].ServerID != nil || !ports[3].Unusable {

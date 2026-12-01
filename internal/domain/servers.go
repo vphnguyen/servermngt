@@ -12,17 +12,17 @@ type Querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// PortConn là một port của server (theo template) và dây đang cắm (nếu có).
+// PortConn là một port của server (theo model) và dây đang cắm (nếu có).
 type PortConn struct {
-	TemplatePortID int64  `json:"templatePortId"`
-	Name           string `json:"name"`  // port0, port1, ..., mgmt
-	Kind           string `json:"kind"`  // Data | Mgmt
-	Speed          string `json:"speed"` // 25G, 1G...
-	SwitchID       *int64 `json:"switchId"`
-	Switch         string `json:"switch"` // "" khi chưa cắm
-	Cluster        string `json:"cluster"`
-	SwitchPortID   *int64 `json:"switchPortId"`
-	SwitchPort     string `json:"switchPort"` // "et-0/0/12"
+	ModelPortID  int64  `json:"modelPortId"`
+	Name         string `json:"name"`  // port0, port1, ..., mgmt
+	Kind         string `json:"kind"`  // Data | Mgmt
+	Speed        string `json:"speed"` // 25G, 1G...
+	SwitchID     *int64 `json:"switchId"`
+	Switch       string `json:"switch"` // "" khi chưa cắm
+	Cluster      string `json:"cluster"`
+	SwitchPortID *int64 `json:"switchPortId"`
+	SwitchPort   string `json:"switchPort"` // "et-0/0/12"
 }
 
 // ServerIP là một IP đã cấp cho server. Loại IP lấy theo loại range.
@@ -42,10 +42,9 @@ type ServerRow struct {
 	ID             int64      `json:"id"`
 	Serial         string     `json:"serial"`
 	SerialIsTemp   bool       `json:"serialIsTemp"`
-	Name           *string    `json:"name"`
 	Group          *string    `json:"group"`
 	Note           *string    `json:"note"`
-	Template       string     `json:"template"`
+	Model          string     `json:"model"`
 	UHeight        int        `json:"uHeight"`
 	Rack           string     `json:"rack"`     // "" khi đã thu hồi
 	Location       string     `json:"location"` // "L03_01.F12.U4_7", "" khi đã thu hồi
@@ -54,7 +53,7 @@ type ServerRow struct {
 	PortsConnected int        `json:"portsConnected"`
 	IPCount        int        `json:"ipCount"`
 	IPWarnings     int        `json:"ipWarnings"`
-	PowerW         *float64   `json:"powerW"` // nil = template chưa có thông số
+	PowerW         *float64   `json:"powerW"` // nil = model chưa có thông số
 	Ports          []PortConn `json:"ports"`
 	IPs            []ServerIP `json:"ips"`
 }
@@ -76,11 +75,11 @@ type ServerDetail struct {
 }
 
 const serversSQL = `
-SELECT s.id, s.serial, s.serial_is_temp, s.name, s.group_name, s.note, s.manual_status,
+SELECT s.id, s.serial, s.serial_is_temp, s.group_name, s.note, s.manual_status,
        t.name, t.u_height, t.psu_count, t.psu_watt, t.load_factor,
        rm.code, r.code, s.u_start
   FROM servers s
-  JOIN server_templates t ON t.id = s.template_id
+  JOIN server_models t ON t.id = s.model_id
   LEFT JOIN racks r ON r.id = s.rack_id
   LEFT JOIN rooms rm ON rm.id = r.room_id
  WHERE (?1 IS NULL OR s.id = ?1)
@@ -125,8 +124,8 @@ func loadServers(ctx context.Context, q Querier, id any) ([]ServerRow, error) {
 			room, rack   sql.NullString
 			uStart       sql.NullInt64
 		)
-		if err := rows.Scan(&s.ID, &s.Serial, &s.SerialIsTemp, &s.Name, &s.Group, &s.Note, &manual,
-			&s.Template, &s.UHeight, &psu, &watt, &factor,
+		if err := rows.Scan(&s.ID, &s.Serial, &s.SerialIsTemp, &s.Group, &s.Note, &manual,
+			&s.Model, &s.UHeight, &psu, &watt, &factor,
 			&room, &rack, &uStart); err != nil {
 			return nil, err
 		}
@@ -179,8 +178,8 @@ const portsSQL = `
 SELECT s.id, tp.id, tp.name, tp.kind, tp.speed,
        sw.id, sw.name, cl.name, p.id, m.member_no, p.port_no
   FROM servers s
-  JOIN server_template_ports tp ON tp.template_id = s.template_id
-  LEFT JOIN connections c ON c.server_id = s.id AND c.template_port_id = tp.id
+  JOIN server_model_ports tp ON tp.model_id = s.model_id
+  LEFT JOIN connections c ON c.server_id = s.id AND c.model_port_id = tp.id
   LEFT JOIN switch_ports p ON p.id = c.switch_port_id
   LEFT JOIN switch_members m ON m.id = p.member_id
   LEFT JOIN switches sw ON sw.id = m.switch_id
@@ -201,7 +200,7 @@ func attachPorts(ctx context.Context, q Querier, id any, out []ServerRow, idx ma
 			swName, cluster sql.NullString
 			member, portNo  sql.NullInt64
 		)
-		if err := rows.Scan(&sid, &p.TemplatePortID, &p.Name, &p.Kind, &p.Speed,
+		if err := rows.Scan(&sid, &p.ModelPortID, &p.Name, &p.Kind, &p.Speed,
 			&p.SwitchID, &swName, &cluster, &p.SwitchPortID, &member, &portNo); err != nil {
 			return err
 		}

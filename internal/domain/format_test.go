@@ -51,6 +51,6 @@ func TestServerPowerW(t *testing.T) {
 		t.Fatal("thiếu W/PSU phải trả ok=false")
 	}
 	if _, ok := (PowerSpec{}).ServerPowerW(); ok {
-		t.Fatal("template rỗng phải trả ok=false")
+		t.Fatal("model rỗng phải trả ok=false")
 	}
 }

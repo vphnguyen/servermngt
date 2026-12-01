@@ -3,7 +3,7 @@
   import { api } from '../lib/api.js';
   import { matches, naturalCompare } from '../lib/text.js';
 
-  const SEARCH_FIELDS = ['name', 'cluster', 'kind', 'template', 'location'];
+  const SEARCH_FIELDS = ['name', 'cluster', 'kind', 'model', 'location'];
 
   let rows = $state([]);
   let loading = $state(true);
@@ -58,7 +58,7 @@
           <th>Tên</th>
           <th>Cụm</th>
           <th>Loại</th>
-          <th>Template</th>
+          <th>Model</th>
           <th>Vị trí</th>
           <th>Port đã cắm</th>
           <th class="num">Không dùng</th>
@@ -78,7 +78,7 @@
               </td>
               <td>{s.cluster ?? ''}</td>
               <td>{s.kind}</td>
-              <td>{s.template}</td>
+              <td>{s.model}</td>
               <td class="mono">
                 {s.location}
                 {#if s.memberCount > 1}<span class="badge" title="Số member">{s.memberCount} member</span>{/if}

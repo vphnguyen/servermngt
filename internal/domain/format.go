@@ -50,7 +50,7 @@ func DisplayPort(member, port int, speed string) string {
 	return SpeedPrefix(speed) + SwitchPortName(member, port)
 }
 
-// PowerSpec là thông số nguồn của template server. nil = chưa có thông số.
+// PowerSpec là thông số nguồn của model server. nil = chưa có thông số.
 type PowerSpec struct {
 	PSUCount   *int
 	PSUWatt    *float64
@@ -58,7 +58,7 @@ type PowerSpec struct {
 }
 
 // ServerPowerW = số PSU × W/PSU × hệ số tải (quy tắc 11), làm tròn 0.1 W.
-// ok = false khi template chưa đủ thông số.
+// ok = false khi model chưa đủ thông số.
 func (p PowerSpec) ServerPowerW() (w float64, ok bool) {
 	if p.PSUCount == nil || p.PSUWatt == nil || p.LoadFactor == nil {
 		return 0, false

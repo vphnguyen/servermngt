@@ -12,7 +12,7 @@ type SwitchRow struct {
 	NameIsTemp  bool    `json:"nameIsTemp"`
 	Kind        string  `json:"kind"`
 	Cluster     *string `json:"cluster"`
-	Template    string  `json:"template"`
+	Model       string  `json:"model"`
 	Location    string  `json:"location"` // vị trí member đầu tiên
 	MemberCount int     `json:"memberCount"`
 	PortsTotal  int     `json:"portsTotal"`
@@ -33,7 +33,7 @@ SELECT sw.id, sw.name, sw.name_is_temp, sw.kind, c.name, st.name,
        (SELECT count(*) FROM switch_ports p JOIN switch_members mm ON mm.id = p.member_id
          WHERE mm.switch_id = sw.id AND p.unusable = 1)
   FROM switches sw
-  JOIN switch_templates st ON st.id = sw.template_id
+  JOIN switch_models st ON st.id = sw.model_id
   LEFT JOIN switch_clusters c ON c.id = sw.cluster_id
   LEFT JOIN switch_members m ON m.switch_id = sw.id
        AND m.member_no = (SELECT min(member_no) FROM switch_members WHERE switch_id = sw.id)
@@ -56,7 +56,7 @@ func ListSwitches(ctx context.Context, q Querier) ([]SwitchRow, error) {
 			room, rack sql.NullString
 			uStart, uH sql.NullInt64
 		)
-		if err := rows.Scan(&s.ID, &s.Name, &s.NameIsTemp, &s.Kind, &s.Cluster, &s.Template,
+		if err := rows.Scan(&s.ID, &s.Name, &s.NameIsTemp, &s.Kind, &s.Cluster, &s.Model,
 			&room, &rack, &uStart, &uH,
 			&s.MemberCount, &s.PortsTotal, &s.PortsUsed, &s.PortsUnused); err != nil {
 			return nil, err
@@ -91,12 +91,12 @@ func ListSwitchPorts(ctx context.Context, q Querier, switchID int64) ([]SwitchPo
 	}
 	rows, err := q.QueryContext(ctx, `
 SELECT p.id, m.member_no, p.port_no, p.unusable, p.unusable_reason,
-       s.id, s.serial, s.name, tp.name, tp.speed
+       s.id, s.serial, tp.name, tp.speed
   FROM switch_ports p
   JOIN switch_members m ON m.id = p.member_id
   LEFT JOIN connections c ON c.switch_port_id = p.id
   LEFT JOIN servers s ON s.id = c.server_id
-  LEFT JOIN server_template_ports tp ON tp.id = c.template_port_id
+  LEFT JOIN server_model_ports tp ON tp.id = c.model_port_id
  WHERE m.switch_id = ?
  ORDER BY m.member_no, p.port_no`, switchID)
 	if err != nil {
@@ -107,16 +107,16 @@ SELECT p.id, m.member_no, p.port_no, p.unusable, p.unusable_reason,
 	out := []SwitchPort{}
 	for rows.Next() {
 		var (
-			p                      SwitchPort
-			serial, name, tpn, spd sql.NullString
+			p                SwitchPort
+			serial, tpn, spd sql.NullString
 		)
 		if err := rows.Scan(&p.ID, &p.Member, &p.PortNo, &p.Unusable, &p.UnusableReason,
-			&p.ServerID, &serial, &name, &tpn, &spd); err != nil {
+			&p.ServerID, &serial, &tpn, &spd); err != nil {
 			return nil, err
 		}
 		p.Name = DisplayPort(p.Member, p.PortNo, spd.String)
 		if p.ServerID != nil {
-			p.Server = serverLabel(serial.String, name)
+			p.Server = serial.String
 			p.ServerPort = tpn.String
 		}
 		out = append(out, p)
@@ -138,11 +138,4 @@ func queryInt(ctx context.Context, q Querier, query string, args ...any) (int, e
 		}
 	}
 	return n, rows.Err()
-}
-
-func serverLabel(serial string, name sql.NullString) string {
-	if name.Valid && name.String != "" {
-		return name.String + " (" + serial + ")"
-	}
-	return serial
 }

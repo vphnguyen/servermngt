@@ -61,7 +61,7 @@
     try {
       await api(`/api/servers/${serverId}/connections`, {
         method: 'POST',
-        body: { templatePortId: port.templatePortId, switchPortId: Number(switchPortId) },
+        body: { modelPortId: port.modelPortId, switchPortId: Number(switchPortId) },
       });
       const sw = switches.find((s) => s.id === Number(switchId));
       const sp = ports.find((p) => p.id === Number(switchPortId));
