@@ -25,6 +25,9 @@ func newServer(t *testing.T) *httptest.Server {
 	if _, err := svc.CreateUser(context.Background(), audit.Actor{Name: "test"}, "xem", "mat-khau-dai", auth.RoleViewer); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := svc.CreateUser(context.Background(), audit.Actor{Name: "test"}, "vh", "mat-khau-dai", auth.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	(&api.API{DB: d, Auth: svc, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Register(mux)
 	srv := httptest.NewServer(mux)
@@ -119,7 +122,7 @@ func TestLoginListLogout(t *testing.T) {
 
 	res, body = get(t, c, srv.URL+"/api/switches")
 	var switches []map[string]any
-	if res.StatusCode != http.StatusOK || json.Unmarshal(body, &switches) != nil || len(switches) != 1 {
+	if res.StatusCode != http.StatusOK || json.Unmarshal(body, &switches) != nil || len(switches) != 2 {
 		t.Fatalf("/api/switches: %d %s", res.StatusCode, body)
 	}
 
@@ -136,6 +139,66 @@ func TestLoginListLogout(t *testing.T) {
 	r2.Body.Close()
 	if r2.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("token sau logout vẫn dùng được: %d", r2.StatusCode)
+	}
+}
+
+func login(t *testing.T, srvURL, user string) *http.Client {
+	t.Helper()
+	c := client(t)
+	if res := post(t, c, srvURL+"/api/login", "application/json",
+		`{"username":"`+user+`","password":"mat-khau-dai"}`); res.StatusCode != http.StatusOK {
+		t.Fatalf("login %s: %d", user, res.StatusCode)
+	}
+	return c
+}
+
+func do(t *testing.T, c *http.Client, method, url, ctype, body string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(method, url, strings.NewReader(body))
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
+}
+
+// Role Xem chỉ đọc; ghi cần Vận hành trở lên (kiểm ở API, không chỉ ở UI).
+func TestWritePermissions(t *testing.T) {
+	srv := newServer(t)
+	viewer := login(t, srv.URL, "xem")
+	op := login(t, srv.URL, "vh")
+
+	if code, _ := do(t, viewer, "POST", srv.URL+"/api/servers/1/ips", "application/json", `{"rangeId":1}`); code != http.StatusForbidden {
+		t.Fatalf("role Xem gán IP: %d, muốn 403", code)
+	}
+	if code, body := do(t, viewer, "GET", srv.URL+"/api/servers/1", "", ""); code != http.StatusOK || !strings.Contains(body, `"ports"`) {
+		t.Fatalf("role Xem xem chi tiết: %d %s", code, body)
+	}
+
+	code, body := do(t, op, "POST", srv.URL+"/api/servers/1/ips", "application/json", `{"rangeId":1,"count":2}`)
+	if code != http.StatusOK || !strings.Contains(body, "10.0.0.2") {
+		t.Fatalf("Vận hành gán IP: %d %s", code, body)
+	}
+	code, body = do(t, op, "POST", srv.URL+"/api/servers/2/ips", "application/json", `{"rangeId":1}`)
+	if code != http.StatusConflict || !strings.Contains(body, "chưa cắm vào switch") {
+		t.Fatalf("vi phạm quy tắc phải trả 409 kèm thông báo: %d %s", code, body)
+	}
+	if code, _ := do(t, op, "DELETE", srv.URL+"/api/servers/1/connections/1", "", ""); code != http.StatusUnsupportedMediaType {
+		t.Fatalf("DELETE không có Content-Type JSON phải bị chặn (CSRF): %d", code)
+	}
+	if code, _ := do(t, op, "DELETE", srv.URL+"/api/servers/1/connections/1", "application/json", "{}"); code != http.StatusNoContent {
+		t.Fatalf("rút dây: %d", code)
+	}
+	if code, _ := do(t, op, "GET", srv.URL+"/api/servers/999", "", ""); code != http.StatusNotFound {
+		t.Fatalf("server không tồn tại: %d", code)
+	}
+	if code, _ := do(t, op, "GET", srv.URL+"/api/servers/abc", "", ""); code != http.StatusNotFound {
+		t.Fatalf("id sai: %d", code)
 	}
 }
 

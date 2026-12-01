@@ -3,6 +3,7 @@
   import { api, UNAUTHORIZED_EVENT } from './lib/api.js';
   import ThemeToggle from './lib/ThemeToggle.svelte';
   import Login from './pages/Login.svelte';
+  import ServerDetail from './pages/ServerDetail.svelte';
   import Servers from './pages/Servers.svelte';
   import Switches from './pages/Switches.svelte';
 
@@ -13,14 +14,18 @@
 
   let user = $state(null);
   let checking = $state(true);
-  let page = $state(pageFromHash());
+  let route = $state(parseHash());
+  const page = $derived(route.page);
 
-  function pageFromHash() {
-    return pages.find((p) => p.hash === location.hash)?.id ?? 'server';
+  // #/server, #/server/123, #/switch
+  function parseHash() {
+    const m = /^#\/server\/(\d+)$/.exec(location.hash);
+    if (m) return { page: 'server', id: Number(m[1]) };
+    return { page: pages.find((p) => p.hash === location.hash)?.id ?? 'server', id: null };
   }
 
   onMount(() => {
-    const onHash = () => (page = pageFromHash());
+    const onHash = () => (route = parseHash());
     const onUnauthorized = () => (user = null);
     addEventListener('hashchange', onHash);
     addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
@@ -72,6 +77,10 @@
   <main>
     {#if page === 'switch'}
       <Switches />
+    {:else if route.id}
+      {#key route.id}
+        <ServerDetail id={route.id} {user} />
+      {/key}
     {:else}
       <Servers />
     {/if}

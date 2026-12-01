@@ -37,6 +37,13 @@ func TestListServers(t *testing.T) {
 	if a.Name == nil || *a.Name != "srv-a" {
 		t.Errorf("SN-A tên sai: %v", a.Name)
 	}
+	if len(a.Ports) != 3 || a.Ports[0].Name != "port0" || a.Ports[0].SwitchPort != "et-0/0/0" ||
+		a.Ports[0].Switch != "LEAF-01" || a.Ports[2].Name != "mgmt" || a.Ports[2].Switch != "" {
+		t.Errorf("SN-A port sai: %+v", a.Ports)
+	}
+	if len(a.IPs) != 2 || a.IPs[0].Address != "10.0.0.10" || a.IPs[0].Kind != "Data" || a.IPs[1].Warning == nil {
+		t.Errorf("SN-A IP sai: %+v", a.IPs)
+	}
 
 	tmp := byS["TMP-L03_01.F1.U3"]
 	if !tmp.SerialIsTemp || tmp.Location != "L03_01.F1.U3" || tmp.PowerW != nil || tmp.Name != nil {
@@ -57,8 +64,8 @@ func TestListSwitches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 {
-		t.Fatalf("muốn 1 switch, được %d", len(rows))
+	if len(rows) != 2 {
+		t.Fatalf("muốn 2 switch, được %d", len(rows))
 	}
 	s := rows[0]
 	if s.Name != "LEAF-01" || s.Cluster == nil || *s.Cluster != "L03" || s.Location != "L03_01.F12.U40" {

@@ -1,5 +1,53 @@
 import { describe, expect, it } from 'vitest';
-import { formatPower, matches, naturalCompare, normalize } from './text.js';
+import {
+  canOperate,
+  formatChange,
+  formatPower,
+  formatTime,
+  matches,
+  naturalCompare,
+  normalize,
+  speedPrefix,
+} from './text.js';
+
+describe('canOperate', () => {
+  it('chỉ Vận hành và Quản trị được ghi', () => {
+    expect(canOperate({ role: 'Xem' })).toBe(false);
+    expect(canOperate({ role: 'Vận hành' })).toBe(true);
+    expect(canOperate({ role: 'Quản trị' })).toBe(true);
+    expect(canOperate(null)).toBe(false);
+  });
+});
+
+describe('speedPrefix', () => {
+  it('giống domain.SpeedPrefix', () => {
+    expect(speedPrefix('25G')).toBe('et-');
+    expect(speedPrefix('100G')).toBe('et-');
+    expect(speedPrefix('10G')).toBe('xe-');
+    expect(speedPrefix(' 1g ')).toBe('ge-');
+    expect(speedPrefix('')).toBe('');
+    expect(speedPrefix('abc')).toBe('');
+  });
+});
+
+describe('formatTime', () => {
+  it('đọc giờ UTC của SQLite', () => {
+    expect(formatTime('2026-12-02 08:00:00')).toMatch(/^\d{2}\/12\/2026 \d{2}:00:00$/);
+    expect(formatTime('')).toBe('');
+    expect(formatTime('không phải ngày')).toBe('không phải ngày');
+  });
+});
+
+describe('formatChange', () => {
+  it('hiển thị JSON dạng khóa: giá trị', () => {
+    expect(formatChange('{"port":"port0","switch":"LEAF-01"}')).toBe('port: port0 · switch: LEAF-01');
+    expect(formatChange('{"IP":["10.0.0.2","10.0.0.3"],"range":"10.0.0.0/24"}')).toBe(
+      'IP: 10.0.0.2, 10.0.0.3 · range: 10.0.0.0/24',
+    );
+    expect(formatChange('Import từ Excel')).toBe('Import từ Excel');
+    expect(formatChange(null)).toBe('');
+  });
+});
 
 describe('normalize', () => {
   it('bỏ dấu tiếng Việt và chữ đ', () => {

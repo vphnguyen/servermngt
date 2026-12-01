@@ -30,7 +30,9 @@ servermngt/
 │   ├── Dockerfile
 │   └── k8s/                 # deployment (1 replica, Recreate), pvc, service,
 │                            # IngressRoute Traefik, cronjob backup S3
-└── docs/spec.md             # bản export của tài liệu đặc tả
+└── docs/
+    ├── spec.md              # toàn văn đặc tả (export từ Claude Doc)
+    └── decisions.md         # nhật ký quyết định: ngày, nội dung, lý do
 ```
 
 ## Lệnh

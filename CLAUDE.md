@@ -2,7 +2,8 @@
 
 Website nội bộ thay file Excel: quản lý server, rack, switch, đấu nối, range IP, IP và công suất rack.
 Người dùng phần lớn không làm kỹ thuật → giao diện đơn giản, trực quan, tiếng Việt.
-Đặc tả đầy đủ: `docs/spec.md` (bản gốc là Claude Doc "Đặc tả: Website quản lý Server & IP").
+Đặc tả đầy đủ: `docs/spec.md` (bản chính, đã chuyển từ Claude Doc ngày 2026-12-02).
+Nhật ký quyết định: `docs/decisions.md` — khi tự chọn cách hiểu đặc tả hoặc đổi thiết kế, thêm một dòng (ngày, nội dung, lý do).
 
 ## Stack
 - Backend: Go (1.26+, do thư viện yêu cầu), `net/http` (ServeMux có pattern), SQLite qua `modernc.org/sqlite` (pure Go, không CGO).

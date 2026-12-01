@@ -32,6 +32,13 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/me", a.require(auth.RoleViewer, a.me))
 	mux.Handle("GET /api/servers", a.require(auth.RoleViewer, a.servers))
 	mux.Handle("GET /api/switches", a.require(auth.RoleViewer, a.switches))
+	mux.Handle("GET /api/switches/{id}/ports", a.require(auth.RoleViewer, a.switchPorts))
+	mux.Handle("GET /api/servers/{id}", a.require(auth.RoleViewer, a.serverDetail))
+	mux.Handle("GET /api/servers/{id}/ip-options", a.require(auth.RoleViewer, a.ipOptions))
+	mux.Handle("POST /api/servers/{id}/connections", a.require(auth.RoleOperator, a.connect))
+	mux.Handle("DELETE /api/servers/{id}/connections/{portId}", a.require(auth.RoleOperator, a.disconnect))
+	mux.Handle("POST /api/servers/{id}/ips", a.require(auth.RoleOperator, a.assignIPs))
+	mux.Handle("DELETE /api/servers/{id}/ips/{ipId}", a.require(auth.RoleOperator, a.releaseIP))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Không tìm thấy")
 	})
@@ -49,6 +56,10 @@ func UserFrom(ctx context.Context) (auth.User, bool) {
 // require bọc handler: bắt buộc đăng nhập và role tối thiểu.
 func (a *API) require(min auth.Role, h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !isJSON(r) {
+			writeError(w, http.StatusUnsupportedMediaType, "Yêu cầu phải là JSON")
+			return
+		}
 		c, err := r.Cookie(CookieName)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "Chưa đăng nhập")
