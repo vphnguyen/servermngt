@@ -18,3 +18,4 @@
 *.tar binary
 *.7z binary
 *.pdf binary
+graphify-out/graph.json merge=graphify
