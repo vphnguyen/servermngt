@@ -94,6 +94,54 @@ func TestCreateUserWritesHistory(t *testing.T) {
 	}
 }
 
+func TestSetPassword(t *testing.T) {
+	d := dbtest.New(t)
+	svc := auth.NewService(d)
+	ctx := context.Background()
+	cli := audit.Actor{Name: "cli"}
+
+	if _, err := svc.CreateUser(ctx, cli, "admin", "mat-khau-cu-1", auth.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	_, token, _, err := svc.Login(ctx, "admin", "mat-khau-cu-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.SetPassword(ctx, cli, "admin", "ngan"); !errors.Is(err, auth.ErrWeakPassword) {
+		t.Fatalf("mật khẩu ngắn phải lỗi, được %v", err)
+	}
+	if _, err := svc.SetPassword(ctx, cli, "khong-co", "mat-khau-moi-1"); !errors.Is(err, auth.ErrUserNotFound) {
+		t.Fatalf("user không tồn tại phải lỗi, được %v", err)
+	}
+	u, err := svc.SetPassword(ctx, cli, " admin ", "mat-khau-moi-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Role != auth.RoleAdmin {
+		t.Fatalf("role không được đổi: %+v", u)
+	}
+
+	if _, _, _, err := svc.Login(ctx, "admin", "mat-khau-cu-1"); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("mật khẩu cũ phải hết hiệu lực, được %v", err)
+	}
+	if _, _, _, err := svc.Login(ctx, "admin", "mat-khau-moi-1"); err != nil {
+		t.Fatalf("mật khẩu mới phải đăng nhập được: %v", err)
+	}
+	if _, err := svc.Authenticate(ctx, token); !errors.Is(err, auth.ErrNoSession) {
+		t.Fatalf("phiên cũ phải bị hủy, được %v", err)
+	}
+
+	var n int
+	var newV string
+	if err := d.R.QueryRow(`SELECT COUNT(*), MAX(new_value) FROM history WHERE action = 'Đặt lại mật khẩu'`).Scan(&n, &newV); err != nil || n != 1 {
+		t.Fatalf("phải có đúng 1 dòng history, được %d (%v)", n, err)
+	}
+	if strings.Contains(newV, "mat-khau") || strings.Contains(newV, "$2") {
+		t.Fatal("history không được chứa mật khẩu hay hash")
+	}
+}
+
 func TestLoginSessionLifecycle(t *testing.T) {
 	d := dbtest.New(t)
 	svc := auth.NewService(d)

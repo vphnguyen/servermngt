@@ -5,7 +5,7 @@ IMAGE ?= servermngt
 GO_DOCKER   = docker run --rm -v "$(CURDIR):/src" -v servermngt-gomod:/go/pkg/mod -v servermngt-gocache:/root/.cache/go-build -w /src golang:1.26-alpine
 NODE_DOCKER = docker run --rm -v "$(CURDIR)/web:/web" -v servermngt-node-modules:/web/node_modules -w /web node:22-alpine
 
-.PHONY: dev test build import docker-test docker-build docker-run docker-adduser
+.PHONY: dev test build import docker-test docker-build docker-run docker-adduser docker-passwd
 
 ## dev: backend :8080 + Vite dev server :5173 (proxy /api → :8080)
 dev:
@@ -44,3 +44,7 @@ docker-run:
 ## docker-adduser: tạo người dùng, ví dụ: make docker-adduser NAME=admin ROLE=admin
 docker-adduser:
 	docker run --rm -it -v "$(CURDIR)/data:/data" $(IMAGE) adduser -username "$(NAME)" -role "$(ROLE)"
+
+## docker-passwd: đặt lại mật khẩu, ví dụ: make docker-passwd NAME=admin
+docker-passwd:
+	docker run --rm -it -v "$(CURDIR)/data:/data" $(IMAGE) passwd -username "$(NAME)"

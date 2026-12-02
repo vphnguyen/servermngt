@@ -54,6 +54,9 @@ docker build -f deploy/Dockerfile -t servermngt .
 # 2. Tạo tài khoản quản trị đầu tiên (nhập mật khẩu 2 lần, tối thiểu 8 ký tự)
 docker run --rm -it -v "${PWD}/data:/data" servermngt adduser -username admin -role admin
 
+#    Quên mật khẩu? Đặt lại (các phiên đang mở của user đó bị đăng xuất):
+#    docker run --rm -it -v "${PWD}/data:/data" servermngt passwd -username admin
+
 # 3. Chạy, mở http://localhost:8080
 docker run --rm -p 8080:8080 -v "${PWD}/data:/data" servermngt
 ```
@@ -69,7 +72,7 @@ Biến môi trường:
 | `SERVERMNGT_ADDR` | `:8080` | Địa chỉ lắng nghe |
 | `SERVERMNGT_DB` | `data/servermngt.db` (`/data/servermngt.db` trong image) | File SQLite |
 | `SERVERMNGT_SECURE_COOKIE` | (trống) | Đặt `1` khi chạy sau HTTPS |
-| `SERVERMNGT_PASSWORD` | (trống) | Mật khẩu cho `adduser` khi không nhập tay được |
+| `SERVERMNGT_PASSWORD` | (trống) | Mật khẩu cho `adduser`/`passwd` khi không nhập tay được |
 
 Chạy test trong container:
 
