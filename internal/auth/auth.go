@@ -31,6 +31,7 @@ var (
 	ErrUserExists         = errors.New("tên đăng nhập đã tồn tại")
 	ErrWeakPassword       = errors.New("mật khẩu phải có ít nhất 8 ký tự")
 	ErrInvalidUser        = errors.New("tên đăng nhập hoặc role không hợp lệ")
+	ErrUserNotFound       = errors.New("không có người dùng này")
 )
 
 // User là người dùng đã xác thực.
@@ -186,4 +187,49 @@ func (s *Service) CreateUser(ctx context.Context, actor audit.Actor, username, p
 		return User{}, err
 	}
 	return User{ID: id, Username: username, Role: role}, nil
+}
+
+// SetPassword đặt lại mật khẩu, hủy mọi phiên đang mở của người dùng đó
+// và ghi history (không ghi mật khẩu/hash) trong cùng transaction.
+func (s *Service) SetPassword(ctx context.Context, actor audit.Actor, username, password string) (User, error) {
+	username = strings.TrimSpace(username)
+	hash, err := HashPassword(password)
+	if err != nil {
+		return User{}, err
+	}
+
+	tx, err := s.db.W.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+
+	var u User
+	err = tx.QueryRowContext(ctx, `SELECT id, username, role FROM users WHERE username = ?`, username).
+		Scan(&u.ID, &u.Username, &u.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrUserNotFound
+	}
+	if err != nil {
+		return User{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, u.ID); err != nil {
+		return User{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, u.ID); err != nil {
+		return User{}, err
+	}
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Actor:      actor,
+		ObjectType: "user",
+		ObjectID:   &u.ID,
+		Action:     "Đặt lại mật khẩu",
+		New:        map[string]string{"username": u.Username},
+	}); err != nil {
+		return User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return User{}, err
+	}
+	return u, nil
 }

@@ -18,7 +18,7 @@ Nhật ký quyết định: `docs/decisions.md` — khi tự chọn cách hiểu
 - `make import XLSX=...` — nạp Excel đã chuẩn hóa vào DB (`tools/import_xlsx.py`)
 - Máy dev chưa cài Go/Node → chạy qua Docker: `make docker-test`, `make docker-build`, `make docker-run`
   (hoặc lệnh `docker run ... golang:1.26-alpine go test ./...` tương đương trong Makefile).
-- Tạo tài khoản: `servermngt adduser -username NAME -role "Quản trị"` (mật khẩu nhập tay hoặc `SERVERMNGT_PASSWORD`).
+- Tạo tài khoản: `servermngt adduser -username NAME -role "Quản trị"` (mật khẩu nhập tay hoặc `SERVERMNGT_PASSWORD`). Quên mật khẩu: `servermngt passwd -username NAME`.
 - DB thật: `data/servermngt.db` (bị .gitignore). Test dùng `internal/dbtest` (DB tạm + dữ liệu mẫu).
 
 ## Cấu trúc

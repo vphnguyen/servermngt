@@ -2,9 +2,10 @@
 //
 //	servermngt [serve] [-addr :8080] [-db data/servermngt.db] [-secure-cookie]
 //	servermngt adduser -username NAME -role "Quản trị" [-db ...]
+//	servermngt passwd -username NAME [-db ...]
 //
 // Biến môi trường: SERVERMNGT_ADDR, SERVERMNGT_DB, SERVERMNGT_SECURE_COOKIE=1,
-// SERVERMNGT_PASSWORD (chỉ cho adduser, khi không nhập tay được).
+// SERVERMNGT_PASSWORD (cho adduser/passwd, khi không nhập tay được).
 package main
 
 import (
@@ -47,8 +48,10 @@ func main() {
 		err = runServe(args)
 	case "adduser":
 		err = runAddUser(args)
+	case "passwd":
+		err = runPasswd(args)
 	default:
-		err = fmt.Errorf("lệnh không hợp lệ %q (dùng: serve | adduser)", cmd)
+		err = fmt.Errorf("lệnh không hợp lệ %q (dùng: serve | adduser | passwd)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Lỗi:", err)
@@ -188,6 +191,42 @@ func runAddUser(args []string) error {
 		return err
 	}
 	fmt.Printf("Đã tạo người dùng %q (role %s)\n", u.Username, u.Role)
+	return nil
+}
+
+func runPasswd(args []string) error {
+	fl := flag.NewFlagSet("passwd", flag.ContinueOnError)
+	dbPath := fl.String("db", env("SERVERMNGT_DB", defaultDB), "đường dẫn file SQLite")
+	username := fl.String("username", "", "tên đăng nhập cần đặt lại mật khẩu")
+	if err := fl.Parse(args); err != nil {
+		return err
+	}
+	if *username == "" {
+		fl.Usage()
+		return errors.New("cần -username")
+	}
+
+	password := os.Getenv("SERVERMNGT_PASSWORD")
+	if password == "" {
+		var err error
+		if password, err = readPassword(); err != nil {
+			return err
+		}
+	}
+
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	d, err := openDB(ctx, *dbPath, log)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+
+	u, err := auth.NewService(d).SetPassword(ctx, audit.Actor{Name: "cli"}, *username, password)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Đã đặt lại mật khẩu cho %q (role %s); các phiên cũ đã bị đăng xuất\n", u.Username, u.Role)
 	return nil
 }
 
