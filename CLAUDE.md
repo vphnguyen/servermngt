@@ -13,12 +13,13 @@ Việc hẹn làm sau: `docs/backlog.md` (ví dụ backup/restore DB lên S3).
 - Backup: CronJob đẩy file SQLite lên S3 hằng ngày, kèm checksum.
 
 ## Lệnh
-- `make dev` — chạy backend (:8080) + Vite dev server (proxy /api)
-- `make test` — `go test ./...` + `npm test` trong `web/`
-- `make build` — build web rồi build binary `bin/servermngt`
+- Máy dev Windows (Go 1.26+, Node 22+ cài sẵn, không có `make`) — chạy thẳng, không qua Docker:
+  - `powershell -ExecutionPolicy Bypass -File scripts\dev.ps1` — backend `go run` (:8080, DB `data/servermngt.db`) + Vite (:5173, sửa giao diện tự cập nhật). Mở http://localhost:5173.
+  - `scripts\test.ps1` — go vet + go test + vitest. `scripts\build.ps1` — build web + `bin\servermngt.exe`.
+- `make dev` / `make test` / `make build` — tương đương trên Linux/macOS.
 - `make import XLSX=...` — nạp Excel đã chuẩn hóa vào DB (`tools/import_xlsx.py`)
-- Máy dev chưa cài Go/Node → chạy qua Docker: `make docker-test`, `make docker-build`, `make docker-run`
-  (hoặc lệnh `docker run ... golang:1.26-alpine go test ./...` tương đương trong Makefile).
+- Docker chỉ cần khi đóng gói để deploy: `docker build -f deploy/Dockerfile -t servermngt .`
+  (các lệnh `make docker-*` vẫn dùng được trên máy không có Go/Node).
 - Tạo tài khoản: `servermngt adduser -username NAME -role "Quản trị"` (mật khẩu nhập tay hoặc `SERVERMNGT_PASSWORD`). Quên mật khẩu: `servermngt passwd -username NAME`.
 - DB thật: `data/servermngt.db` (bị .gitignore). Test dùng `internal/dbtest` (DB tạm + dữ liệu mẫu).
 
@@ -35,6 +36,7 @@ migrations/            0001_init.sql = db/schema.sql
 web/                   Svelte app
 deploy/                Dockerfile, k8s manifests, cronjob backup
 tools/                 script import Excel
+scripts/               dev.ps1, test.ps1, build.ps1 (chạy trên Windows, không qua Docker)
 ```
 
 ## Mô hình dữ liệu (tóm tắt)
