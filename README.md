@@ -38,10 +38,12 @@ servermngt/
 
 | Lệnh | Mô tả |
 |---|---|
-| `make dev` | Chạy backend (:8080) + Vite dev server |
-| `make test` | Chạy test Go và web |
-| `make build` | Build web rồi build `bin/servermngt` |
+| `scripts\dev.ps1` (Windows) / `make dev` | Chạy backend (:8080) + Vite dev server (:5173), sửa giao diện tự cập nhật |
+| `scripts\test.ps1` / `make test` | Chạy test Go và web |
+| `scripts\build.ps1` / `make build` | Build web rồi build `bin/servermngt` |
 | `make import XLSX=...` | Nạp file Excel đã chuẩn hóa vào DB |
+
+Cần Go 1.26+ và Node 22+. Trên Windows chạy script bằng `powershell -ExecutionPolicy Bypass -File scripts\dev.ps1`.
 
 ## Chạy bằng Docker (không cần cài Go/Node)
 
