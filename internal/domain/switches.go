@@ -7,17 +7,18 @@ import (
 
 // SwitchRow là một dòng trong danh sách switch.
 type SwitchRow struct {
-	ID          int64   `json:"id"`
-	Name        string  `json:"name"`
-	NameIsTemp  bool    `json:"nameIsTemp"`
-	Kind        string  `json:"kind"`
-	Cluster     *string `json:"cluster"`
-	Model       string  `json:"model"`
-	Location    string  `json:"location"` // vị trí member đầu tiên
-	MemberCount int     `json:"memberCount"`
-	PortsTotal  int     `json:"portsTotal"`
-	PortsUsed   int     `json:"portsUsed"`
-	PortsUnused int     `json:"portsUnusable"` // port đặt "không dùng"
+	ID            int64   `json:"id"`
+	Name          string  `json:"name"`
+	NameIsTemp    bool    `json:"nameIsTemp"`
+	Kind          string  `json:"kind"`
+	Cluster       *string `json:"cluster"`
+	Model         string  `json:"model"`
+	Location      string  `json:"location"`      // vị trí member đầu tiên
+	LocationShort string  `json:"locationShort"` // kiểu rút gọn "L03_01.F12.U40"
+	MemberCount   int     `json:"memberCount"`
+	PortsTotal    int     `json:"portsTotal"`
+	PortsUsed     int     `json:"portsUsed"`
+	PortsUnused   int     `json:"portsUnusable"` // port đặt "không dùng"
 }
 
 const switchesSQL = `
@@ -63,6 +64,7 @@ func ListSwitches(ctx context.Context, q Querier) ([]SwitchRow, error) {
 		}
 		if room.Valid && rack.Valid && uStart.Valid {
 			s.Location = FormatLocation(room.String, rack.String, int(uStart.Int64), int(uH.Int64))
+			s.LocationShort = FormatLocationShort(room.String, rack.String, int(uStart.Int64), int(uH.Int64))
 		}
 		out = append(out, s)
 	}

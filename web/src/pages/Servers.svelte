@@ -1,9 +1,44 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
-  import { formatPower, matches, naturalCompare } from '../lib/text.js';
+  import {
+    compareValues,
+    ipKey,
+    loadPref,
+    mergeColumns,
+    moveColumn,
+    nextSort,
+    savePref,
+    shiftColumn,
+  } from '../lib/columns.js';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { canOperate, formatPower, matches, naturalCompare } from '../lib/text.js';
+  import { loc } from '../lib/settings.svelte.js';
+  import { compareLocation, sectionByRack, toServerBulkRequest } from '../lib/bulk.js';
+  import BulkPanel from '../lib/bulk/BulkPanel.svelte';
 
-  const SEARCH_FIELDS = ['serial', 'group', 'model', 'location', 'note', 'ipText', 'switchText'];
+  let { user } = $props();
+  const canEdit = $derived(canOperate(user));
+
+  const SEARCH_FIELDS = ['serial', 'group', 'model', 'location', 'locationShort', 'note', 'ipText', 'switchText'];
+  const PREF_COLS = 'servermngt.servers.columns';
+  const PREF_SORT = 'servermngt.servers.sort';
+
+  /** Cột của bảng, theo thứ tự mặc định. `sort` trả về khóa sắp xếp; không có → không sắp xếp được. */
+  const COLUMNS = [
+    { id: 'stt', label: 'STT', num: true },
+    { id: 'group', label: 'Nhóm', sort: (s) => s.group },
+    { id: 'location', label: 'Vị trí', sort: (s) => s.location, compare: compareLocation },
+    { id: 'serial', label: 'Serial', sort: (s) => s.serial },
+    { id: 'model', label: 'Model', sort: (s) => s.model },
+    { id: 'dataPorts', label: 'Port data', sort: (s) => portKey(s.dataPorts) },
+    { id: 'mgmtPorts', label: 'Port MGMT', sort: (s) => portKey(s.mgmtPorts) },
+    { id: 'ip', label: 'IP', sort: (s) => ipKey(s.dataIPs[0]?.address) },
+    { id: 'ipMgmt', label: 'IP MGMT', sort: (s) => ipKey(s.mgmtIPs[0]?.address) },
+    { id: 'power', label: 'Công suất', num: true, sort: (s) => s.powerW },
+    { id: 'note', label: 'Ghi chú', sort: (s) => s.note },
+  ];
+  const COL_BY_ID = new Map(COLUMNS.map((c) => [c.id, c]));
 
   let rows = $state([]);
   let loading = $state(true);
@@ -13,7 +48,59 @@
   let group = $state('');
   let status = $state('active'); // active | retired | all
 
-  onMount(async () => {
+  let cols = $state(mergeColumns(COLUMNS, loadPref(PREF_COLS, null)));
+  let sort = $state(validSort(loadPref(PREF_SORT, null)));
+  let menuOpen = $state(false);
+  let dragId = $state(null);
+  let dropId = $state(null);
+
+  $effect(() => savePref(PREF_COLS, $state.snapshot(cols)));
+  $effect(() => savePref(PREF_SORT, $state.snapshot(sort)));
+
+  function validSort(s) {
+    return s && COL_BY_ID.get(s.id)?.sort && (s.dir === 'asc' || s.dir === 'desc') ? s : null;
+  }
+
+  /** Port đầu tiên đã cắm dây: "tên switch + port", để sắp xếp. */
+  function portKey(ports) {
+    const p = ports.find((x) => x.switchPort);
+    return p ? `${p.switch} ${p.switchPort}` : null;
+  }
+
+  // Chọn server để đổi hàng loạt.
+  const selected = new SvelteSet();
+  let models = $state([]);
+  let notice = $state('');
+  let bulkForm = $state(emptyBulkForm());
+
+  function emptyBulkForm() {
+    return {
+      setGroup: false,
+      group: '',
+      setNote: false,
+      note: '',
+      noteMode: 'replace',
+      setStatus: false,
+      status: 'Đang chạy',
+      setModel: false,
+      modelId: '',
+      unplugData: false,
+      unplugMgmt: false,
+      deleteDataIps: false,
+      deleteMgmtIps: false,
+    };
+  }
+
+  onMount(() => {
+    load();
+    if (canEdit) {
+      api('/api/models/servers')
+        .then((m) => (models = m.sort((a, b) => naturalCompare(a.name, b.name))))
+        .catch(() => {});
+    }
+  });
+
+  async function load() {
     try {
       const data = await api('/api/servers');
       rows = data.map((r) => ({
@@ -30,20 +117,51 @@
     } finally {
       loading = false;
     }
-  });
+  }
 
   const groups = $derived([...new Set(rows.map((r) => r.group).filter(Boolean))].sort(naturalCompare));
   const retiredCount = $derived(rows.filter((r) => r.retired).length);
 
-  const visible = $derived(
-    rows
+  // Mặc định (và khi sắp theo Vị trí): rack theo bảng chữ cái, U từ dưới lên; tách section theo rack.
+  const visible = $derived.by(() => {
+    const list = rows
       .filter((r) => status === 'all' || (status === 'retired') === r.retired)
       .filter((r) => !group || r.group === group)
-      .filter((r) => matches(r, query, SEARCH_FIELDS))
-      .sort((a, b) => naturalCompare(a.location, b.location) || naturalCompare(a.serial, b.serial)),
-  );
+      .filter((r) => matches(r, query, SEARCH_FIELDS));
+    const col = sort && COL_BY_ID.get(sort.id);
+    let cmp = null;
+    if (col?.compare) cmp = (a, b) => (sort.dir === 'desc' ? -1 : 1) * col.compare(a, b);
+    else if (col?.sort) cmp = (a, b) => compareValues(col.sort(a), col.sort(b), sort.dir);
+    return list.sort((a, b) => (cmp ? cmp(a, b) : 0) || compareLocation(a, b));
+  });
 
-  const COL_COUNT = 11;
+  const sectioned = $derived(!sort || sort.id === 'location');
+  const sections = $derived(sectioned ? sectionByRack(visible) : [{ key: null, items: visible }]);
+  const indexOf = $derived(new Map(visible.map((s, i) => [s.id, i])));
+  const colspan = $derived(shown.length + (canEdit ? 1 : 0));
+
+  const allVisibleSelected = $derived(visible.length > 0 && visible.every((s) => selected.has(s.id)));
+
+  function toggleMany(list, on) {
+    for (const s of list) {
+      if (on) selected.add(s.id);
+      else selected.delete(s.id);
+    }
+  }
+
+  function toggleOne(id) {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+  }
+
+  async function bulkDone(res) {
+    notice = `Đã áp dụng cho ${res.changed} server`;
+    selected.clear();
+    bulkForm = emptyBulkForm();
+    await load();
+  }
+
+  const shown = $derived(cols.filter((c) => c.visible).map((c) => COL_BY_ID.get(c.id)));
 
   const totalPower = $derived(visible.reduce((sum, r) => sum + (r.powerW ?? 0), 0));
   const missingPower = $derived(visible.filter((r) => !r.retired && r.powerW == null).length);
@@ -51,7 +169,56 @@
   function open(id) {
     location.hash = `#/server/${id}`;
   }
+
+  function toggleSort(col) {
+    if (col.sort) sort = nextSort(sort, col.id);
+  }
+
+  function toggleVisible(id) {
+    const c = cols.find((x) => x.id === id);
+    if (c.visible && cols.filter((x) => x.visible).length === 1) return; // giữ ít nhất 1 cột
+    c.visible = !c.visible;
+  }
+
+  function resetColumns() {
+    cols = mergeColumns(COLUMNS, null);
+    sort = null;
+  }
+
+  function ariaSort(col) {
+    if (!sort || sort.id !== col.id) return col.sort ? 'none' : undefined;
+    return sort.dir === 'asc' ? 'ascending' : 'descending';
+  }
+
+  // Kéo thả tiêu đề cột để đổi thứ tự.
+  function onDragStart(e, id) {
+    dragId = id;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', id);
+  }
+  function onDragOver(e, id) {
+    if (!dragId) return;
+    e.preventDefault();
+    dropId = id;
+  }
+  function onDrop(e, id) {
+    e.preventDefault();
+    if (dragId) cols = moveColumn(cols, dragId, id);
+    dragId = dropId = null;
+  }
+  function onDragEnd() {
+    dragId = dropId = null;
+  }
+
+  function onWindowClick(e) {
+    if (menuOpen && !e.target.closest('.col-menu')) menuOpen = false;
+  }
+  function onWindowKey(e) {
+    if (e.key === 'Escape') menuOpen = false;
+  }
 </script>
+
+<svelte:window onclick={onWindowClick} onkeydown={onWindowKey} />
 
 <div class="toolbar">
   <input
@@ -72,7 +239,48 @@
     <option value="retired">Server thu hồi ({retiredCount})</option>
     <option value="all">Tất cả</option>
   </select>
+
+  <div class="col-menu">
+    <button aria-expanded={menuOpen} aria-haspopup="true" onclick={() => (menuOpen = !menuOpen)}>
+      Cột ({shown.length}/{COLUMNS.length}) ▾
+    </button>
+    {#if menuOpen}
+      <div class="panel" role="group" aria-label="Chọn và sắp xếp cột">
+        <div class="panel-hint">Tick để hiện/ẩn, dùng ↑ ↓ (hoặc kéo tiêu đề cột) để đổi thứ tự.</div>
+        <ul>
+          {#each cols as c, i (c.id)}
+            <li>
+              <label>
+                <input type="checkbox" checked={c.visible} onchange={() => toggleVisible(c.id)} />
+                {COL_BY_ID.get(c.id).label}
+              </label>
+              <span class="moves">
+                <button
+                  class="icon"
+                  title="Lên"
+                  aria-label="Đưa cột {COL_BY_ID.get(c.id).label} lên"
+                  disabled={i === 0}
+                  onclick={() => (cols = shiftColumn(cols, c.id, -1))}>↑</button
+                >
+                <button
+                  class="icon"
+                  title="Xuống"
+                  aria-label="Đưa cột {COL_BY_ID.get(c.id).label} xuống"
+                  disabled={i === cols.length - 1}
+                  onclick={() => (cols = shiftColumn(cols, c.id, 1))}>↓</button
+                >
+              </span>
+            </li>
+          {/each}
+        </ul>
+        <button class="reset" onclick={resetColumns}>Về mặc định</button>
+      </div>
+    {/if}
+  </div>
+
+  {#if notice}<span class="ok" role="status">{notice}</span>{/if}
   <span class="count">
+    {#if selected.size > 0}<b>{selected.size} đã chọn</b> ·{/if}
     {visible.length} / {rows.length} server
     {#if totalPower > 0}
       · {formatPower(totalPower)}{missingPower > 0 ? ` (${missingPower} chưa có thông số)` : ''}
@@ -103,6 +311,93 @@
   {/each}
 {/snippet}
 
+{#snippet cell(col, s, i)}
+  {#if col.id === 'stt'}
+    <td class="num muted">{i + 1}</td>
+  {:else if col.id === 'group'}
+    <td>{s.group ?? ''}</td>
+  {:else if col.id === 'location'}
+    <td class="mono">
+      {#if s.retired}<span class="badge danger">Thu hồi</span>{:else}{loc(s)}{/if}
+    </td>
+  {:else if col.id === 'serial'}
+    <td>
+      <a class="mono" href="#/server/{s.id}" onclick={(e) => e.stopPropagation()}>{s.serial}</a>
+      {#if s.serialIsTemp}<span class="badge warn" title="Serial tạm, cần cập nhật serial thật">tạm</span>{/if}
+    </td>
+  {:else if col.id === 'model'}
+    <td>{s.model}</td>
+  {:else if col.id === 'dataPorts'}
+    <td class="ports">{@render portList(s.dataPorts, true)}</td>
+  {:else if col.id === 'mgmtPorts'}
+    <td class="ports">{@render portList(s.mgmtPorts, false)}</td>
+  {:else if col.id === 'ip'}
+    <td>{@render ipList(s.dataIPs)}</td>
+  {:else if col.id === 'ipMgmt'}
+    <td>{@render ipList(s.mgmtIPs)}</td>
+  {:else if col.id === 'power'}
+    <td class="num">
+      {#if s.powerW != null}{formatPower(s.powerW)}{:else}<span class="muted" title="Model chưa có số PSU / W / hệ số tải">chưa có</span>{/if}
+    </td>
+  {:else if col.id === 'note'}
+    <td class="wrap">{s.note ?? ''}</td>
+  {/if}
+{/snippet}
+
+{#snippet bulkFields()}
+  <div class="bf">
+    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setGroup} /> Nhóm</label>
+    <input list="bulk-groups" placeholder="để trống = bỏ nhóm" disabled={!bulkForm.setGroup} bind:value={bulkForm.group} aria-label="Nhóm mới" />
+    <datalist id="bulk-groups">
+      {#each groups as g (g)}<option value={g}></option>{/each}
+    </datalist>
+  </div>
+  <div class="bf">
+    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setNote} /> Ghi chú</label>
+    <textarea rows="2" disabled={!bulkForm.setNote} bind:value={bulkForm.note} aria-label="Ghi chú"></textarea>
+    <div class="radios">
+      <label><input type="radio" value="replace" bind:group={bulkForm.noteMode} disabled={!bulkForm.setNote} /> Ghi đè</label>
+      <label><input type="radio" value="append" bind:group={bulkForm.noteMode} disabled={!bulkForm.setNote} /> Thêm vào cuối</label>
+    </div>
+  </div>
+  <div class="bf">
+    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setStatus} /> Trạng thái</label>
+    <select disabled={!bulkForm.setStatus} bind:value={bulkForm.status} aria-label="Trạng thái mới">
+      <option value="">(để trống)</option>
+      <option value="Đang chạy">Đang chạy</option>
+      <option value="Thu hồi">Thu hồi — xóa IP, gỡ dây, giải phóng U</option>
+    </select>
+  </div>
+  <div class="bf">
+    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setModel} /> Model</label>
+    <select disabled={!bulkForm.setModel} bind:value={bulkForm.modelId} aria-label="Model mới">
+      <option value="">— chọn model —</option>
+      {#each models as m (m.id)}<option value={m.id}>{m.name} ({m.uHeight}U)</option>{/each}
+    </select>
+    <span class="muted small">Chặn nếu port đang có dây không có trong model mới</span>
+  </div>
+  <fieldset class="bf ops">
+    <legend>Thao tác</legend>
+    <label><input type="checkbox" bind:checked={bulkForm.unplugData} /> Gỡ dây data</label>
+    <label><input type="checkbox" bind:checked={bulkForm.unplugMgmt} /> Gỡ dây MGMT</label>
+    <label><input type="checkbox" bind:checked={bulkForm.deleteDataIps} /> Xóa IP data</label>
+    <label><input type="checkbox" bind:checked={bulkForm.deleteMgmtIps} /> Xóa IP MGMT</label>
+    <span class="muted small">Gỡ dây: IP giữ lại, gắn cờ nếu không còn hợp lệ</span>
+  </fieldset>
+{/snippet}
+
+{#if canEdit && selected.size > 0}
+  <BulkPanel
+    count={selected.size}
+    noun="server"
+    endpoint="/api/servers/bulk"
+    buildRequest={() => toServerBulkRequest(selected, bulkForm)}
+    onDone={bulkDone}
+    onClear={() => selected.clear()}
+    fields={bulkFields}
+  />
+{/if}
+
 {#if error}
   <div class="error-box" role="alert">{error}</div>
 {:else}
@@ -110,46 +405,85 @@
     <table>
       <thead>
         <tr>
-          <th class="num">STT</th>
-          <th>Nhóm</th>
-          <th>Vị trí</th>
-          <th>Serial</th>
-          <th>Model</th>
-          <th>Port data</th>
-          <th>Port MGMT</th>
-          <th>IP</th>
-          <th>IP MGMT</th>
-          <th class="num">Công suất</th>
-          <th>Ghi chú</th>
+          {#if canEdit}
+            <th class="sel">
+              <input
+                type="checkbox"
+                aria-label="Chọn tất cả server đang hiện"
+                checked={allVisibleSelected}
+                onchange={(e) => toggleMany(visible, e.currentTarget.checked)}
+              />
+            </th>
+          {/if}
+          {#each shown as col (col.id)}
+            <th
+              class:num={col.num}
+              class:sortable={col.sort}
+              class:dragging={dragId === col.id}
+              class:drop={dropId === col.id && dragId !== col.id}
+              aria-sort={ariaSort(col)}
+              draggable="true"
+              ondragstart={(e) => onDragStart(e, col.id)}
+              ondragover={(e) => onDragOver(e, col.id)}
+              ondrop={(e) => onDrop(e, col.id)}
+              ondragend={onDragEnd}
+            >
+              {#if col.sort}
+                <button class="th-btn" onclick={() => toggleSort(col)} title="Bấm để sắp xếp">
+                  {col.label}
+                  <span class="arrow" class:on={sort?.id === col.id}>
+                    {sort?.id === col.id ? (sort.dir === 'asc' ? '▲' : '▼') : '↕'}
+                  </span>
+                </button>
+              {:else}
+                {col.label}
+              {/if}
+            </th>
+          {/each}
         </tr>
       </thead>
       <tbody>
         {#if loading}
-          <tr><td colspan={COL_COUNT} class="empty">Đang tải…</td></tr>
+          <tr><td {colspan} class="empty">Đang tải…</td></tr>
         {:else if visible.length === 0}
-          <tr><td colspan={COL_COUNT} class="empty">Không có server nào khớp bộ lọc</td></tr>
+          <tr><td {colspan} class="empty">Không có server nào khớp bộ lọc</td></tr>
         {:else}
-          {#each visible as s, i (s.id)}
-            <tr class="clickable" onclick={() => open(s.id)}>
-              <td class="num muted">{i + 1}</td>
-              <td>{s.group ?? ''}</td>
-              <td class="mono">
-                {#if s.retired}<span class="badge danger">Thu hồi</span>{:else}{s.location}{/if}
-              </td>
-              <td>
-                <a class="mono" href="#/server/{s.id}" onclick={(e) => e.stopPropagation()}>{s.serial}</a>
-                {#if s.serialIsTemp}<span class="badge warn" title="Serial tạm, cần cập nhật serial thật">tạm</span>{/if}
-              </td>
-              <td>{s.model}</td>
-              <td class="ports">{@render portList(s.dataPorts, true)}</td>
-              <td class="ports">{@render portList(s.mgmtPorts, false)}</td>
-              <td>{@render ipList(s.dataIPs)}</td>
-              <td>{@render ipList(s.mgmtIPs)}</td>
-              <td class="num">
-                {#if s.powerW != null}{formatPower(s.powerW)}{:else}<span class="muted" title="Model chưa có số PSU / W / hệ số tải">chưa có</span>{/if}
-              </td>
-              <td class="wrap">{s.note ?? ''}</td>
-            </tr>
+          {#each sections as sec (sec.key)}
+            {#if sec.key !== null}
+              {@const allSel = sec.items.every((s) => selected.has(s.id))}
+              <tr class="section">
+                <td {colspan}>
+                  {#if canEdit}
+                    <input
+                      type="checkbox"
+                      aria-label="Chọn mọi server của {sec.key || 'nhóm chưa có vị trí'}"
+                      checked={allSel}
+                      onchange={(e) => toggleMany(sec.items, e.currentTarget.checked)}
+                    />
+                  {/if}
+                  <span class="sec-title mono">{sec.key ? `Rack ${sec.key}` : 'Chưa có vị trí (thu hồi)'}</span>
+                  <span class="muted">· {sec.items.length} server</span>
+                </td>
+              </tr>
+            {/if}
+            {#each sec.items as s (s.id)}
+              <tr class="clickable" class:picked={selected.has(s.id)} onclick={() => open(s.id)}>
+                {#if canEdit}
+                  <td class="sel">
+                    <input
+                      type="checkbox"
+                      aria-label="Chọn server {s.serial}"
+                      checked={selected.has(s.id)}
+                      onclick={(e) => e.stopPropagation()}
+                      onchange={() => toggleOne(s.id)}
+                    />
+                  </td>
+                {/if}
+                {#each shown as col (col.id)}
+                  {@render cell(col, s, indexOf.get(s.id))}
+                {/each}
+              </tr>
+            {/each}
           {/each}
         {/if}
       </tbody>
@@ -162,6 +496,90 @@
     cursor: pointer;
   }
 
+  tr.picked td {
+    background: var(--accent-soft);
+  }
+
+  th.sel,
+  td.sel {
+    width: 1%;
+    padding-right: 0;
+  }
+
+  td.sel input,
+  th.sel input,
+  tr.section input {
+    min-height: auto;
+    cursor: pointer;
+  }
+
+  tr.section td {
+    background: var(--surface-2);
+    border-top: 2px solid var(--border);
+    font-weight: 600;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  tr.section input {
+    margin-right: 8px;
+    vertical-align: middle;
+  }
+
+  .sec-title {
+    color: var(--accent);
+  }
+
+  .ok {
+    color: var(--ok);
+  }
+
+  .bf {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 180px;
+  }
+
+  .bf .tick {
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .bf input[type='checkbox'],
+  .bf input[type='radio'] {
+    min-height: auto;
+  }
+
+  .bf textarea {
+    width: 240px;
+    font: inherit;
+  }
+
+  .radios {
+    display: flex;
+    gap: 12px;
+    font-size: 13px;
+  }
+
+  .ops {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 10px 8px;
+    margin: 0;
+  }
+
+  .ops legend {
+    font-weight: 600;
+    padding: 0 4px;
+  }
+
+  .small {
+    font-size: 12px;
+  }
+
   a {
     color: var(--accent);
     text-decoration: none;
@@ -169,6 +587,110 @@
 
   a:hover {
     text-decoration: underline;
+  }
+
+  th[draggable='true'] {
+    cursor: grab;
+  }
+
+  th.dragging {
+    opacity: 0.5;
+  }
+
+  th.drop {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  .th-btn {
+    all: unset;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font: inherit;
+    color: inherit;
+  }
+
+  .th-btn:hover {
+    color: var(--text);
+  }
+
+  .th-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  .arrow {
+    font-size: 10px;
+    opacity: 0.45;
+  }
+
+  .arrow.on {
+    opacity: 1;
+    color: var(--accent);
+  }
+
+  .col-menu {
+    position: relative;
+  }
+
+  .panel {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 10;
+    width: 280px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+    padding: 10px;
+  }
+
+  .panel-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+  }
+
+  .panel ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .panel li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 0;
+  }
+
+  .panel label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+
+  .panel input[type='checkbox'] {
+    min-height: auto;
+  }
+
+  .moves {
+    display: flex;
+    gap: 2px;
+  }
+
+  button.icon {
+    min-height: 26px;
+    padding: 0 8px;
+  }
+
+  .reset {
+    margin-top: 8px;
+    width: 100%;
   }
 
   .port-line {

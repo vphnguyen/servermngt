@@ -44,10 +44,14 @@ type ServerRow struct {
 	SerialIsTemp   bool       `json:"serialIsTemp"`
 	Group          *string    `json:"group"`
 	Note           *string    `json:"note"`
+	ModelID        int64      `json:"modelId"`
 	Model          string     `json:"model"`
 	UHeight        int        `json:"uHeight"`
-	Rack           string     `json:"rack"`     // "" khi đã thu hồi
-	Location       string     `json:"location"` // "L03_01.F12.U4_7", "" khi đã thu hồi
+	Room           string     `json:"room"` // DC/Hall, "" khi đã thu hồi
+	Rack           string     `json:"rack"` // "" khi đã thu hồi
+	UStart         *int       `json:"uStart"`
+	Location       string     `json:"location"`      // "L03_01.F12.U4_7", "" khi đã thu hồi
+	LocationShort  string     `json:"locationShort"` // "L03_01.F12.U4(4)"
 	Retired        bool       `json:"retired"`
 	PortsTotal     int        `json:"portsTotal"`
 	PortsConnected int        `json:"portsConnected"`
@@ -76,7 +80,7 @@ type ServerDetail struct {
 
 const serversSQL = `
 SELECT s.id, s.serial, s.serial_is_temp, s.group_name, s.note, s.manual_status,
-       t.name, t.u_height, t.psu_count, t.psu_watt, t.load_factor,
+       s.model_id, t.name, t.u_height, t.psu_count, t.psu_watt, t.load_factor,
        rm.code, r.code, s.u_start
   FROM servers s
   JOIN server_models t ON t.id = s.model_id
@@ -125,7 +129,7 @@ func loadServers(ctx context.Context, q Querier, id any) ([]ServerRow, error) {
 			uStart       sql.NullInt64
 		)
 		if err := rows.Scan(&s.ID, &s.Serial, &s.SerialIsTemp, &s.Group, &s.Note, &manual,
-			&s.Model, &s.UHeight, &psu, &watt, &factor,
+			&s.ModelID, &s.Model, &s.UHeight, &psu, &watt, &factor,
 			&room, &rack, &uStart); err != nil {
 			return nil, err
 		}
@@ -133,8 +137,14 @@ func loadServers(ctx context.Context, q Querier, id any) ([]ServerRow, error) {
 		s.Retired = !rack.Valid || manual.String == "Thu hồi"
 		if !s.Retired {
 			s.Rack = rack.String
+			s.Room = room.String
+			if uStart.Valid {
+				u := int(uStart.Int64)
+				s.UStart = &u
+			}
 			if room.Valid && uStart.Valid {
 				s.Location = FormatLocation(room.String, rack.String, int(uStart.Int64), s.UHeight)
+				s.LocationShort = FormatLocationShort(room.String, rack.String, int(uStart.Int64), s.UHeight)
 			}
 		}
 
