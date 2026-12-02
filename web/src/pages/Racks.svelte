@@ -1,0 +1,676 @@
+<script>
+  import { onMount, tick } from 'svelte';
+  import { api } from '../lib/api.js';
+  import { loadPref, savePref } from '../lib/columns.js';
+  import {
+    fitLines,
+    formatAmps,
+    groupByRow,
+    itemKey,
+    locations,
+    overlappingItems,
+    powerLevel,
+    racksOfRoom,
+    SERVER_FIELDS,
+    validFields,
+  } from '../lib/racks.js';
+  import { loc as locText } from '../lib/settings.svelte.js';
+  import { formatPower } from '../lib/text.js';
+
+  /** @type {{ mode: 'grid' | 'wide', focusId: number | null }} */
+  let { mode, focusId = null } = $props();
+
+  const PREF_ROOM = 'servermngt.racks.room';
+  const PREF_FIELDS = 'servermngt.racks.fields';
+  const PREF_STACKED = 'servermngt.racks.stacked';
+  const UNIT_PX = 15; // chiều cao 1U trong Rack view
+  const LINE_PX = 11; // chiều cao 1 dòng chữ trên server
+
+  let fields = $state(validFields(loadPref(PREF_FIELDS, null)));
+  // Rack view: xếp mỗi dãy một hàng (dọc) thay vì mọi dãy trên một hàng ngang.
+  let stacked = $state(loadPref(PREF_STACKED, false) === true);
+  $effect(() => savePref(PREF_STACKED, stacked));
+
+  function toggleField(id) {
+    fields = validFields(fields.includes(id) ? fields.filter((f) => f !== id) : [...fields, id]);
+    savePref(PREF_FIELDS, fields);
+  }
+
+  function fieldValue(it, id) {
+    switch (id) {
+      case 'location':
+        return locText(it);
+      case 'serial':
+        return it.label;
+      case 'group':
+        return it.group ?? '';
+      default:
+        return it[id] ?? '';
+    }
+  }
+
+  /** Các dòng chữ trên server, vừa với chiều cao của nó. Không chọn gì → hiện serial. */
+  function serverLines(it) {
+    const lines = fields.map((f) => fieldValue(it, f)).filter(Boolean);
+    const max = Math.max(1, Math.floor((it.uHeight * UNIT_PX - 3) / LINE_PX));
+    return fitLines(lines.length ? lines : [it.label], max);
+  }
+
+  let racks = $state.raw([]);
+  let loading = $state(true);
+  let error = $state('');
+
+  let siteId = $state(null);
+  let buildingId = $state(null);
+  let roomId = $state(null);
+
+  onMount(async () => {
+    try {
+      racks = await api('/api/racks');
+      const focus = racks.find((r) => r.id === focusId);
+      const saved = racks.find((r) => r.roomId === loadPref(PREF_ROOM, null));
+      const start = focus ?? saved ?? racks[0];
+      if (start) selectRoom(start.roomId);
+    } catch (err) {
+      error = err.message;
+    } finally {
+      loading = false;
+    }
+  });
+
+  const loc = $derived(locations(racks));
+  const buildings = $derived(loc.buildings.filter((b) => b.siteId === siteId));
+  const rooms = $derived(loc.rooms.filter((r) => r.buildingId === buildingId));
+  const roomRacks = $derived(racksOfRoom(racks, roomId));
+  const rows = $derived(groupByRow(roomRacks));
+
+  const overCount = $derived(roomRacks.filter((r) => r.over).length);
+  const nearCount = $derived(roomRacks.filter((r) => powerLevel(r) === 'near').length);
+  const roomPower = $derived(roomRacks.reduce((s, r) => s + r.powerW, 0));
+
+  function selectRoom(id) {
+    const room = loc.rooms.find((r) => r.id === id);
+    if (!room) return;
+    siteId = room.siteId;
+    buildingId = room.buildingId;
+    roomId = room.id;
+    savePref(PREF_ROOM, room.id);
+  }
+
+  function onSite(id) {
+    siteId = id;
+    const b = loc.buildings.find((x) => x.siteId === id);
+    onBuilding(b?.id ?? null);
+  }
+
+  function onBuilding(id) {
+    buildingId = id;
+    const r = loc.rooms.find((x) => x.buildingId === id);
+    if (r) selectRoom(r.id);
+    else roomId = null;
+  }
+
+  // Rack view: cuộn tới rack được chọn từ Overview.
+  $effect(() => {
+    if (mode !== 'wide' || !focusId || roomRacks.length === 0) return;
+    tick().then(() => {
+      document.getElementById(`rack-${focusId}`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    });
+  });
+
+  function pct(n, total) {
+    return total > 0 ? Math.round((n / total) * 100) : 0;
+  }
+
+  const serverCount = (r) => r.items.filter((it) => it.type === 'server').length;
+
+  function itemTitle(it) {
+    const lines = [
+      it.type === 'server' ? `Server ${it.label}` : `Switch ${it.label}`,
+      it.model,
+      it.uHeight > 1 ? `U${it.uStart}–U${it.uStart + it.uHeight - 1}` : `U${it.uStart}`,
+    ];
+    if (it.location) lines.push(`Tọa độ: ${locText(it)}`);
+    if (it.group) lines.push(`Nhóm: ${it.group}`);
+    if (it.type === 'server') {
+      lines.push(`IP: ${it.ip || '—'}`, `IP MGMT: ${it.ipMgmt || '—'}`);
+      lines.push(it.powerW != null ? formatPower(it.powerW) : 'Chưa có thông số công suất');
+    }
+    return lines.join('\n');
+  }
+</script>
+
+<div class="toolbar">
+  <nav class="tabs" aria-label="Kiểu xem">
+    <a href="#/rack" class:active={mode === 'grid'} aria-current={mode === 'grid' ? 'page' : undefined}>Overview</a>
+    <a href="#/rack/wide" class:active={mode === 'wide'} aria-current={mode === 'wide' ? 'page' : undefined}>Rack view</a>
+  </nav>
+
+  <select value={siteId} onchange={(e) => onSite(Number(e.currentTarget.value))} aria-label="Site">
+    {#each loc.sites as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+  </select>
+  <select value={buildingId} onchange={(e) => onBuilding(Number(e.currentTarget.value))} aria-label="Building">
+    {#each buildings as b (b.id)}<option value={b.id}>{b.name}</option>{/each}
+  </select>
+  <select value={roomId} onchange={(e) => selectRoom(Number(e.currentTarget.value))} aria-label="DC / Hall">
+    {#each rooms as r (r.id)}<option value={r.id}>{r.kind} {r.name}</option>{/each}
+  </select>
+
+  {#if mode === 'wide'}
+    <label class="stack-toggle" title="Mỗi dãy rack một hàng, giống Overview">
+      <input type="checkbox" bind:checked={stacked} /> Xếp dãy theo chiều dọc
+    </label>
+    <fieldset class="fields">
+      <legend>Hiện trên server:</legend>
+      {#each SERVER_FIELDS as f (f.id)}
+        <label><input type="checkbox" checked={fields.includes(f.id)} onchange={() => toggleField(f.id)} />{f.label}</label>
+      {/each}
+    </fieldset>
+  {/if}
+
+  <span class="count">
+    {roomRacks.length} rack · {formatPower(roomPower)}
+    {#if overCount > 0}<span class="badge danger">{overCount} vượt ngưỡng</span>{/if}
+    {#if nearCount > 0}<span class="badge warn">{nearCount} gần ngưỡng</span>{/if}
+  </span>
+</div>
+
+{#snippet powerBar(r)}
+  <div class="pbar {powerLevel(r)}" title="{formatPower(r.powerW)} / ngưỡng {formatPower(r.powerLimitW)}">
+    <div class="pfill" style:width="{Math.min(100, pct(r.powerW, r.powerLimitW))}%"></div>
+  </div>
+{/snippet}
+
+{#if error}
+  <div class="error-box" role="alert">{error}</div>
+{:else if loading}
+  <div class="empty">Đang tải…</div>
+{:else if racks.length === 0}
+  <div class="empty">Chưa có rack nào</div>
+{:else if mode === 'grid'}
+  {#each rows as g (g.row)}
+    {@const over = g.racks.filter((r) => r.over).length}
+    <section class="row-section" aria-label="Dãy {g.row || 'khác'}">
+      <h2 class="row-title">
+        {g.row ? `Dãy ${g.row}` : 'Khác'}
+        <span class="muted small">
+          {g.racks.length} rack · {formatPower(g.racks.reduce((s, r) => s + r.powerW, 0))}
+        </span>
+        {#if over > 0}<span class="badge danger">{over} vượt ngưỡng</span>{/if}
+      </h2>
+  <div class="grid">
+    {#each g.racks as r (r.id)}
+      <a class="tile {powerLevel(r)}" href="#/rack/wide/{r.id}" title="Mở rack {r.code} trong Rack view">
+        <div class="tile-head">
+          <span class="code">{r.code}</span>
+          {#if r.over}<span class="badge danger">vượt</span>{/if}
+        </div>
+        <div class="metric">
+          <span class="big">{serverCount(r)}</span>
+          <span class="muted">server · trống {Math.max(0, r.uCount - r.uUsed)}U</span>
+        </div>
+        <div class="metric">
+          <span>{formatPower(r.powerW)}</span>
+          <span class="muted">· {formatAmps(r.currentA)}</span>
+        </div>
+        {@render powerBar(r)}
+        {#if r.missingPower > 0}
+          <div class="muted small" title="Model chưa có thông số PSU, không tính vào công suất">
+            {r.missingPower} server chưa có thông số
+          </div>
+        {/if}
+      </a>
+    {/each}
+  </div>
+    </section>
+  {/each}
+{:else}
+  <div class="wide" class:stacked style:--u="{UNIT_PX}px">
+    {#each rows as g (g.row)}
+    <div class="wide-row" role="group" aria-label="Dãy {g.row || 'khác'}">
+      <div class="wide-row-title">{g.row ? `Dãy ${g.row}` : 'Khác'}</div>
+      <div class="wide-row-racks">
+    {#each g.racks as r (r.id)}
+      {@const bad = overlappingItems(r.items)}
+      <section class="rack {powerLevel(r)}" class:focus={r.id === focusId} id="rack-{r.id}" aria-label="Rack {r.code}">
+        <header class="rack-head">
+          <div class="code">{r.code}</div>
+          <div class="small">{formatPower(r.powerW)} · {formatAmps(r.currentA)}</div>
+          {@render powerBar(r)}
+          <div class="muted small">{r.uUsed}/{r.uCount} U</div>
+        </header>
+        <div class="rack-body" style:height="{r.uCount * UNIT_PX}px">
+          {#each { length: r.uCount } as _, k (k)}
+            <div class="unit" style:top="{k * UNIT_PX}px"><span>{r.uCount - k}</span></div>
+          {/each}
+          {#each r.items as it (itemKey(it))}
+            {@const top = (r.uCount - (it.uStart + it.uHeight - 1)) * UNIT_PX}
+            {#if it.type === 'server'}
+              <a
+                class="item server"
+                class:bad={bad.has(itemKey(it))}
+                class:nopower={it.powerW == null}
+                href="#/server/{it.id}"
+                style:top="{top}px"
+                style:height="{it.uHeight * UNIT_PX - 1}px"
+                title={itemTitle(it)}
+              >
+                {#each serverLines(it) as line, n (n)}<span class="label">{line}</span>{/each}
+              </a>
+            {:else}
+              <div
+                class="item switch"
+                class:bad={bad.has(itemKey(it))}
+                style:top="{top}px"
+                style:height="{it.uHeight * UNIT_PX - 1}px"
+                title={itemTitle(it)}
+              >
+                <span class="label">{it.label}</span>
+              </div>
+            {/if}
+          {/each}
+        </div>
+        {#if r.noUnit > 0}
+          <div class="muted small foot" title="Thiết bị thuộc rack nhưng chưa có vị trí U">{r.noUnit} chưa rõ U</div>
+        {/if}
+      </section>
+    {/each}
+      </div>
+    </div>
+    {/each}
+  </div>
+  <div class="legend muted small">
+    <span><i class="sw server"></i>Server (bấm để mở)</span>
+    <span><i class="sw switch"></i>Switch</span>
+    <span><i class="sw bad"></i>Chồng U</span>
+    <span><i class="sw glow"></i>Vượt ngưỡng công suất</span>
+  </div>
+{/if}
+
+<style>
+  .tabs {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .tabs a {
+    padding: 6px 12px;
+    color: var(--text-muted);
+    text-decoration: none;
+    background: var(--surface);
+  }
+
+  .tabs a + a {
+    border-left: 1px solid var(--border);
+  }
+
+  .tabs a.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .count {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .small {
+    font-size: 12px;
+  }
+
+  .empty {
+    padding: 32px;
+    text-align: center;
+    color: var(--text-muted);
+  }
+
+  .fields {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    margin: 0;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+  }
+
+  .fields legend {
+    float: left;
+    padding: 0;
+    margin-right: 4px;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+
+  .fields label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+
+  .fields input {
+    min-height: auto;
+  }
+
+  /* Overview (lưới rack) */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+  }
+
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  .tile:hover {
+    border-color: var(--accent);
+  }
+
+  .tile-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .code {
+    font-weight: 700;
+    font-size: 15px;
+  }
+
+  .metric {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .big {
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  .tile.near,
+  .rack.near {
+    border-color: var(--warn);
+  }
+
+  .tile.over,
+  .rack.over {
+    border-color: var(--danger);
+    box-shadow:
+      0 0 0 1px var(--danger),
+      0 0 14px 2px color-mix(in srgb, var(--danger) 55%, transparent);
+  }
+
+  /* Thanh công suất */
+  .pbar {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .pfill {
+    height: 100%;
+    background: var(--ok);
+  }
+
+  .pbar.near .pfill {
+    background: var(--warn);
+  }
+
+  .pbar.over .pfill {
+    background: var(--danger);
+  }
+
+  /* Dãy rack trong lưới */
+  .row-section + .row-section {
+    margin-top: 20px;
+  }
+
+  .row-section {
+    padding: 10px 12px 12px;
+    background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  .row-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 10px;
+    padding-left: 10px;
+    font-size: 16px;
+    border-left: 4px solid var(--accent);
+  }
+
+  .row-title .small {
+    font-weight: 400;
+  }
+
+  /* Rack view: các dãy nằm cùng một hàng ngang, cách nhau một khoảng trống; tick "dọc" thì mỗi dãy một hàng */
+  .wide {
+    display: flex;
+    align-items: stretch;
+    overflow-x: auto;
+    padding: 6px 6px 14px;
+  }
+
+  .wide-row {
+    flex: 0 0 auto;
+  }
+
+  /* lối đi giữa hai dãy: khoảng trống + vạch đứt ở giữa */
+  .wide-row + .wide-row {
+    margin-left: 32px;
+    padding-left: 32px;
+    border-left: 2px dashed var(--text-muted);
+  }
+
+  .wide-row-title {
+    font-size: 16px;
+    font-weight: 700;
+    margin-bottom: 8px;
+    padding-left: 10px;
+    border-left: 4px solid var(--accent);
+  }
+
+  .wide-row-racks {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+  }
+
+  /* Xếp dọc: mỗi dãy một hàng như Overview; rack trong dãy tự xuống dòng */
+  .wide.stacked {
+    flex-direction: column;
+    overflow-x: visible;
+  }
+
+  .wide.stacked .wide-row + .wide-row {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: none;
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 2px dashed var(--text-muted);
+  }
+
+  .wide.stacked .wide-row-racks {
+    flex-wrap: wrap;
+    row-gap: 18px;
+  }
+
+  .stack-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .stack-toggle input {
+    min-height: auto;
+  }
+
+  .rack {
+    flex: 0 0 auto;
+    width: 196px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px;
+  }
+
+  .rack.focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .rack-head {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-bottom: 8px;
+  }
+
+  .rack-body {
+    position: relative;
+    margin-left: 22px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+  }
+
+  .unit {
+    position: absolute;
+    left: -22px;
+    right: 0;
+    height: var(--u);
+    border-bottom: 1px dashed color-mix(in srgb, var(--border) 60%, transparent);
+  }
+
+  .unit span {
+    display: inline-block;
+    width: 18px;
+    text-align: right;
+    font-size: 9px;
+    line-height: var(--u);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .item {
+    position: absolute;
+    left: 1px;
+    right: 1px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: stretch;
+    padding: 0 5px;
+    border-radius: 3px;
+    font-size: 10px;
+    line-height: 11px;
+    overflow: hidden;
+    text-decoration: none;
+    border: 1px solid transparent;
+  }
+
+  .item .label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .item.server {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--text);
+  }
+
+  .item.server:hover {
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+
+  .item.server.nopower {
+    border-style: dashed;
+  }
+
+  .item.switch {
+    background: color-mix(in srgb, var(--text-muted) 22%, var(--surface));
+    border-color: color-mix(in srgb, var(--text-muted) 50%, transparent);
+    color: var(--text);
+  }
+
+  .item.bad {
+    border: 1px solid var(--danger);
+    background: var(--danger-soft);
+    color: var(--danger);
+    opacity: 0.9;
+  }
+
+  .foot {
+    margin-top: 6px;
+  }
+
+  .legend {
+    display: flex;
+    gap: 16px;
+    margin-top: 6px;
+  }
+
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .sw {
+    display: inline-block;
+    width: 14px;
+    height: 10px;
+    border-radius: 2px;
+  }
+
+  .sw.server {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
+  }
+
+  .sw.switch {
+    background: color-mix(in srgb, var(--text-muted) 22%, var(--surface));
+    border: 1px solid var(--text-muted);
+  }
+
+  .sw.bad {
+    background: var(--danger-soft);
+    border: 1px solid var(--danger);
+  }
+
+  .sw.glow {
+    border: 1px solid var(--danger);
+    box-shadow: 0 0 6px 1px var(--danger);
+  }
+</style>

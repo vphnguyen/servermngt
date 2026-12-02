@@ -4,6 +4,7 @@ Website nội bộ thay file Excel: quản lý server, rack, switch, đấu nố
 Người dùng phần lớn không làm kỹ thuật → giao diện đơn giản, trực quan, tiếng Việt.
 Đặc tả đầy đủ: `docs/spec.md` (bản chính, đã chuyển từ Claude Doc ngày 2026-12-02).
 Nhật ký quyết định: `docs/decisions.md` — khi tự chọn cách hiểu đặc tả hoặc đổi thiết kế, thêm một dòng (ngày, nội dung, lý do).
+Việc hẹn làm sau: `docs/backlog.md` (ví dụ backup/restore DB lên S3).
 
 ## Stack
 - Backend: Go (1.26+, do thư viện yêu cầu), `net/http` (ServeMux có pattern), SQLite qua `modernc.org/sqlite` (pure Go, không CGO).

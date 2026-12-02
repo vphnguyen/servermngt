@@ -32,6 +32,32 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/me", a.require(auth.RoleViewer, a.me))
 	mux.Handle("GET /api/servers", a.require(auth.RoleViewer, a.servers))
 	mux.Handle("GET /api/switches", a.require(auth.RoleViewer, a.switches))
+	mux.Handle("GET /api/racks", a.require(auth.RoleViewer, a.racks))
+	mux.Handle("GET /api/ranges", a.require(auth.RoleViewer, a.ranges))
+	mux.Handle("GET /api/sites", a.require(auth.RoleViewer, a.sites))
+	mux.Handle("POST /api/sites", a.require(auth.RoleAdmin, a.createSite))
+	mux.Handle("PUT /api/sites/{id}", a.require(auth.RoleAdmin, a.updateSite))
+	mux.Handle("DELETE /api/sites/{id}", a.require(auth.RoleAdmin, a.deleteSite))
+	mux.Handle("POST /api/buildings", a.require(auth.RoleAdmin, a.createBuilding))
+	mux.Handle("PUT /api/buildings/{id}", a.require(auth.RoleAdmin, a.updateBuilding))
+	mux.Handle("DELETE /api/buildings/{id}", a.require(auth.RoleAdmin, a.deleteBuilding))
+	mux.Handle("GET /api/clusters", a.require(auth.RoleViewer, a.clusters))
+	mux.Handle("POST /api/models/servers", a.require(auth.RoleAdmin, a.createServerModel))
+	mux.Handle("DELETE /api/models/servers/{id}", a.require(auth.RoleAdmin, a.deleteServerModel))
+	mux.Handle("POST /api/models/switches", a.require(auth.RoleAdmin, a.createSwitchModel))
+	mux.Handle("DELETE /api/models/switches/{id}", a.require(auth.RoleAdmin, a.deleteSwitchModel))
+	// Đổi hàng loạt: server cần Vận hành, switch cần Quản trị. Xem trước cũng chạy trên kết nối ghi.
+	mux.Handle("POST /api/servers/bulk/preview", a.require(auth.RoleOperator, a.previewServerBulk))
+	mux.Handle("POST /api/servers/bulk", a.require(auth.RoleOperator, a.serverBulk))
+	mux.Handle("POST /api/switches/bulk/preview", a.require(auth.RoleAdmin, a.previewSwitchBulk))
+	mux.Handle("POST /api/switches/bulk", a.require(auth.RoleAdmin, a.switchBulk))
+	mux.Handle("GET /api/models/servers", a.require(auth.RoleViewer, a.serverModels))
+	mux.Handle("GET /api/models/switches", a.require(auth.RoleViewer, a.switchModels))
+	// Xem trước tác động cũng cần Quản trị: dùng kết nối ghi (transaction rồi rollback).
+	mux.Handle("POST /api/models/servers/{id}/preview", a.require(auth.RoleAdmin, a.previewServerModel))
+	mux.Handle("PUT /api/models/servers/{id}", a.require(auth.RoleAdmin, a.updateServerModel))
+	mux.Handle("POST /api/models/switches/{id}/preview", a.require(auth.RoleAdmin, a.previewSwitchModel))
+	mux.Handle("PUT /api/models/switches/{id}", a.require(auth.RoleAdmin, a.updateSwitchModel))
 	mux.Handle("GET /api/switches/{id}/ports", a.require(auth.RoleViewer, a.switchPorts))
 	mux.Handle("GET /api/servers/{id}", a.require(auth.RoleViewer, a.serverDetail))
 	mux.Handle("GET /api/servers/{id}/ip-options", a.require(auth.RoleViewer, a.ipOptions))
@@ -166,6 +192,24 @@ func (a *API) servers(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) switches(w http.ResponseWriter, r *http.Request) {
 	rows, err := domain.ListSwitches(r.Context(), a.DB.R)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (a *API) racks(w http.ResponseWriter, r *http.Request) {
+	rows, err := domain.ListRacks(r.Context(), a.DB.R)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (a *API) ranges(w http.ResponseWriter, r *http.Request) {
+	rows, err := domain.ListRanges(r.Context(), a.DB.R)
 	if err != nil {
 		a.internal(w, r, err)
 		return

@@ -4,6 +4,7 @@
   import AssignIpForm from '../lib/AssignIpForm.svelte';
   import ConnectForm from '../lib/ConnectForm.svelte';
   import { canOperate, formatChange, formatPower, formatTime } from '../lib/text.js';
+  import { loc } from '../lib/settings.svelte.js';
 
   let { id, user } = $props();
 
@@ -85,7 +86,7 @@
   </div>
 
   <dl class="info">
-    <div><dt>Vị trí</dt><dd class="mono">{srv.location || '—'}</dd></div>
+    <div><dt>Vị trí</dt><dd class="mono">{loc(srv) || '—'}</dd></div>
     <div><dt>Model</dt><dd>{srv.model} · {srv.uHeight}U</dd></div>
     <div><dt>Nhóm</dt><dd>{srv.group ?? '—'}</dd></div>
     <div>

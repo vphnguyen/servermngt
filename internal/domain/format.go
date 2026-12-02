@@ -69,3 +69,16 @@ func (p PowerSpec) ServerPowerW() (w float64, ok bool) {
 	w = float64(*p.PSUCount) * *p.PSUWatt * *p.LoadFactor
 	return math.Round(w*10) / 10, true
 }
+
+// FormatUnitsShort hiển thị U kiểu rút gọn: "U4(4)" = bắt đầu U4, cao 4U; 1U vẫn là "U3".
+func FormatUnitsShort(uStart, uHeight int) string {
+	if uHeight <= 1 {
+		return fmt.Sprintf("U%d", uStart)
+	}
+	return fmt.Sprintf("U%d(%d)", uStart, uHeight)
+}
+
+// FormatLocationShort hiển thị vị trí kiểu rút gọn: "L03_01.F12.U4(4)".
+func FormatLocationShort(room, rack string, uStart, uHeight int) string {
+	return room + "." + rack + "." + FormatUnitsShort(uStart, uHeight)
+}

@@ -54,3 +54,19 @@ func TestServerPowerW(t *testing.T) {
 		t.Fatal("model rỗng phải trả ok=false")
 	}
 }
+
+func TestFormatLocationShort(t *testing.T) {
+	cases := []struct {
+		start, h int
+		want     string
+	}{
+		{4, 4, "L03_01.F12.U4(4)"},
+		{3, 1, "L03_01.F12.U3"},
+		{10, 2, "L03_01.F12.U10(2)"},
+	}
+	for _, c := range cases {
+		if got := FormatLocationShort("L03_01", "F12", c.start, c.h); got != c.want {
+			t.Errorf("FormatLocationShort(%d, %d) = %q, muốn %q", c.start, c.h, got, c.want)
+		}
+	}
+}

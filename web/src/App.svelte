@@ -3,13 +3,19 @@
   import { api, UNAUTHORIZED_EVENT } from './lib/api.js';
   import ThemeToggle from './lib/ThemeToggle.svelte';
   import Login from './pages/Login.svelte';
+  import Racks from './pages/Racks.svelte';
+  import Ranges from './pages/Ranges.svelte';
   import ServerDetail from './pages/ServerDetail.svelte';
   import Servers from './pages/Servers.svelte';
   import Switches from './pages/Switches.svelte';
+  import Settings from './pages/Settings.svelte';
 
   const pages = [
     { id: 'server', label: 'Server', hash: '#/server' },
+    { id: 'rack', label: 'Layout', hash: '#/rack' },
+    { id: 'range', label: 'Range / VLAN', hash: '#/range' },
     { id: 'switch', label: 'Switch', hash: '#/switch' },
+    { id: 'settings', label: 'Settings', hash: '#/settings' },
   ];
 
   let user = $state(null);
@@ -17,11 +23,16 @@
   let route = $state(parseHash());
   const page = $derived(route.page);
 
-  // #/server, #/server/123, #/switch
+  // #/server, #/server/123, #/rack, #/rack/wide, #/rack/wide/5, #/range, #/switch, #/settings, #/settings/sites, #/settings/buildings
   function parseHash() {
-    const m = /^#\/server\/(\d+)$/.exec(location.hash);
+    const h = location.hash;
+    let m = /^#\/server\/(\d+)$/.exec(h);
     if (m) return { page: 'server', id: Number(m[1]) };
-    return { page: pages.find((p) => p.hash === location.hash)?.id ?? 'server', id: null };
+    m = /^#\/rack(\/wide(?:\/(\d+))?)?$/.exec(h);
+    if (m) return { page: 'rack', id: null, mode: m[1] ? 'wide' : 'grid', focusId: m[2] ? Number(m[2]) : null };
+    m = /^#\/settings(?:\/(sites|buildings|server-models|switch-models))?$/.exec(h);
+    if (m) return { page: 'settings', id: null, section: m[1] ?? 'general' };
+    return { page: pages.find((p) => p.hash === h)?.id ?? 'server', id: null };
   }
 
   onMount(() => {
@@ -76,13 +87,19 @@
 
   <main>
     {#if page === 'switch'}
-      <Switches />
+      <Switches {user} />
+    {:else if page === 'settings'}
+      <Settings {user} section={route.section} />
+    {:else if page === 'range'}
+      <Ranges />
+    {:else if page === 'rack'}
+      <Racks mode={route.mode} focusId={route.focusId} />
     {:else if route.id}
       {#key route.id}
         <ServerDetail id={route.id} {user} />
       {/key}
     {:else}
-      <Servers />
+      <Servers {user} />
     {/if}
   </main>
 {/if}
