@@ -93,9 +93,9 @@
       <input class="no mono" type="number" min="1" max="4094" bind:value={editing.no} placeholder="1–4094" aria-label="Số VLAN" autofocus />
     </td>
     <td colspan="2">
-      <label class="tick"><input type="checkbox" bind:checked={editing.public} /> Public</label>
+      <label class="tick" title="Public: không thuộc zone. Bỏ tick để chọn zone (DMZ)"><input type="checkbox" bind:checked={editing.public} /> Public</label>
       <select bind:value={editing.zoneId} disabled={editing.public} aria-label="Zone">
-        <option value="">{editing.public ? '(Public: không zone)' : '— chọn zone —'}</option>
+        <option value="">{editing.public ? '(Public: không thuộc zone)' : '— chọn zone (DMZ) —'}</option>
         {#each zones as z (z.id)}<option value={String(z.id)}>{z.name}{z.dmz ? ' · DMZ' : ''}</option>{/each}
       </select>
     </td>
@@ -124,7 +124,7 @@
         <tr>
           <th class="num">VLAN</th>
           <th>Tên</th>
-          <th>Zone</th>
+          <th>Public / Zone</th>
           <th class="num">Subnet</th>
           <th>IP đã cấp</th>
           <th></th>

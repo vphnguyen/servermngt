@@ -170,3 +170,28 @@ func TestListLocations(t *testing.T) {
 		t.Fatalf("switch phải có DC/Hall: %v %+v", err, sw)
 	}
 }
+
+// Không có zone "Public": Public là thuộc tính của VLAN.
+func TestNoPublicZone(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	for _, name := range []string{"Public", " public ", "PUBLIC"} {
+		if _, err := domain.CreateZone(ctx, d, op, domain.ZoneSave{Name: name}); !isRule(err) {
+			t.Errorf("zone %q phải bị chặn: %v", name, err)
+		}
+	}
+	if err := domain.UpdateZone(ctx, d, op, 1, domain.ZoneSave{Name: "Public"}); !isRule(err) {
+		t.Errorf("đổi tên zone thành Public phải bị chặn: %v", err)
+	}
+	if _, err := domain.CreateZone(ctx, d, op, domain.ZoneSave{Name: "Public-Web"}); err != nil {
+		t.Errorf("tên chỉ bắt đầu bằng Public vẫn được: %v", err)
+	}
+	if _, err := domain.SaveRanges(ctx, d, op, []domain.ImportRange{{Row: 1, CIDR: "10.6.0.0/24", Kind: "Data", Link: "L03", Zone: "Public", VLAN: "900"}}); !isRule(err) {
+		t.Errorf("nhập zone Public phải bị chặn: %v", err)
+	}
+	var n int
+	if err := d.R.QueryRow(`SELECT count(*) FROM zones WHERE lower(name) = 'public'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("không được tạo zone Public: %v %d", err, n)
+	}
+}

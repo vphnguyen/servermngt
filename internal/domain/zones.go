@@ -135,6 +135,9 @@ func (z *ZoneSave) normalize() error {
 	if len([]rune(z.Name)) > 100 {
 		return ruleErr("Tên zone tối đa 100 ký tự")
 	}
+	if IsReservedZoneName(z.Name) {
+		return ruleErr("Không đặt zone tên \"%s\": Public là thuộc tính của VLAN, không phải zone", z.Name)
+	}
 	return nil
 }
 
@@ -254,4 +257,9 @@ func DeleteZone(ctx context.Context, d *db.DB, actor audit.Actor, id int64) erro
 		return err
 	}
 	return tx.Commit()
+}
+
+// IsReservedZoneName: "Public" không phải zone (là thuộc tính của VLAN) nên không đặt làm tên zone.
+func IsReservedZoneName(name string) bool {
+	return strings.EqualFold(strings.Join(strings.Fields(name), " "), "public")
 }
