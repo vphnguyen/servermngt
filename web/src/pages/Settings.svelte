@@ -8,6 +8,7 @@
   import Users from '../lib/settings/Users.svelte';
   import Backup from '../lib/settings/Backup.svelte';
   import Issues from '../lib/settings/Issues.svelte';
+  import PalettePicker from '../lib/settings/PalettePicker.svelte';
 
   /** @type {{ user: object, section: 'general' | 'sites' | 'buildings' | 'server-models' | 'switch-models' | 'users' | 'backup' | 'issues' }} */
   let { user, section = 'general' } = $props();
@@ -187,6 +188,7 @@
           </span>
         </label>
       </section>
+      <PalettePicker />
     {:else if section === 'issues'}
       <Issues canEdit={canOperate(user)} />
     {:else if section === 'users' || section === 'backup'}
