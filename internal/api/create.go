@@ -170,3 +170,82 @@ func (a *API) locations(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, rows)
 }
+
+// registerSubnetOps: tìm subnet trống (Xem), chia / đổi mask (Vận hành), xóa kèm subnet con + IP (Quản trị).
+func (a *API) registerSubnetOps(mux *http.ServeMux) {
+	mux.Handle("POST /api/ranges/find", a.require(auth.RoleViewer, a.findSubnets))
+	mux.Handle("POST /api/ranges/{id}/split/preview", a.require(auth.RoleOperator, a.splitRange(domain.PreviewSplitRange)))
+	mux.Handle("POST /api/ranges/{id}/split", a.require(auth.RoleOperator, a.splitRange(domain.SplitRange)))
+	mux.Handle("POST /api/ranges/{id}/resize/preview", a.require(auth.RoleOperator, a.resizeRange(domain.PreviewResizeRange)))
+	mux.Handle("POST /api/ranges/{id}/resize", a.require(auth.RoleOperator, a.resizeRange(domain.ResizeRange)))
+	mux.Handle("POST /api/ranges/{id}/delete/preview", a.require(auth.RoleAdmin, a.deleteRange(domain.PreviewDeleteRange)))
+	mux.Handle("DELETE /api/ranges/{id}", a.require(auth.RoleAdmin, a.deleteRange(domain.DeleteRange)))
+}
+
+func (a *API) findSubnets(w http.ResponseWriter, r *http.Request) {
+	var req domain.FindSubnetReq
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	out, err := domain.FindFreeSubnets(r.Context(), a.DB.R, req)
+	if err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// subnetOpResult trả kết quả; bị chặn khi lưu → 409 kèm kết quả để hiện lý do.
+func (a *API) subnetOpResult(w http.ResponseWriter, r *http.Request, res domain.SubnetOpResult, err error) {
+	if err != nil {
+		var re *domain.RuleError
+		if errors.As(err, &re) && len(res.Blocks) > 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "result": res})
+			return
+		}
+		a.domainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *API) splitRange(fn func(context.Context, *db.DB, audit.Actor, int64, domain.SplitReq) (domain.SubnetOpResult, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r, "id")
+		if !ok {
+			return
+		}
+		var req domain.SplitReq
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := fn(r.Context(), a.DB, actorOf(r), id, req)
+		a.subnetOpResult(w, r, res, err)
+	}
+}
+
+func (a *API) resizeRange(fn func(context.Context, *db.DB, audit.Actor, int64, domain.ResizeReq) (domain.SubnetOpResult, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r, "id")
+		if !ok {
+			return
+		}
+		var req domain.ResizeReq
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		res, err := fn(r.Context(), a.DB, actorOf(r), id, req)
+		a.subnetOpResult(w, r, res, err)
+	}
+}
+
+func (a *API) deleteRange(fn func(context.Context, *db.DB, audit.Actor, int64) (domain.SubnetOpResult, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r, "id")
+		if !ok {
+			return
+		}
+		res, err := fn(r.Context(), a.DB, actorOf(r), id)
+		a.subnetOpResult(w, r, res, err)
+	}
+}

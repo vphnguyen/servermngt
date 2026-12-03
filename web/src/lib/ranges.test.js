@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRangeTree, childGaps, flattenTree, ipCells, largestBlock } from './ranges.js';
+import { buildRangeTree, childGaps, flattenTree, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -104,3 +104,33 @@ describe('khoảng IP trống giữa subnet con', () => {
 function ip(a) {
   return a.split('.').reduce((n, o) => n * 256 + Number(o), 0);
 }
+
+describe('thống kê và danh sách IP của subnet', () => {
+  const data = {
+    network: '10.0.0.0',
+    broadcast: '10.0.0.15',
+    gateway: '10.0.0.1',
+    ips: [
+      { address: '10.0.0.5', serverId: 1, serial: 'A' },
+      { address: '10.0.0.6', serverId: null, status: 'Reserved' },
+      { address: '10.0.0.9', serverId: null, status: 'DHCP' },
+    ],
+  };
+  it('ipSummary: đã dùng / giữ chỗ / trống', () => {
+    expect(ipSummary(data)).toEqual({ total: 16, used: 2, reserved: 4, free: 10 });
+  });
+  it('ipListRows: gộp IP trống liền nhau', () => {
+    const rows = ipListRows(data).map((r) => (r.kind === 'free' ? `${r.first}-${r.last}(${r.count})` : r.address));
+    expect(rows).toEqual([
+      '10.0.0.0',
+      '10.0.0.1',
+      '10.0.0.2-10.0.0.4(3)',
+      '10.0.0.5',
+      '10.0.0.6',
+      '10.0.0.7-10.0.0.8(2)',
+      '10.0.0.9',
+      '10.0.0.10-10.0.0.14(5)',
+      '10.0.0.15',
+    ]);
+  });
+});
