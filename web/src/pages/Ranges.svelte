@@ -84,7 +84,7 @@
     ['public', 'Public', (r) => r.vlanPublic],
     ['dmz', 'DMZ', (r) => r.zoneDmz],
     ['anycast', 'Anycast', (r) => r.link === 'Anycast'],
-    ['novlan', 'Thiếu VLAN', (r) => !r.vlanId && (r.link === 'Cluster' || r.link === 'Unlinked')],
+    ['novlan', 'Thiếu VLAN', (r) => !r.vlanId && r.kind === 'Data' && (r.link === 'Cluster' || r.link === 'Unlinked')],
   ];
   const zoneTypeTest = (t) => ZONE_TYPES.find((x) => x[0] === t)?.[2] ?? (() => true);
 

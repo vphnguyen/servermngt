@@ -882,29 +882,3 @@ SELECT m.id, n.x FROM switch_members m, n
 	n, _ = res.RowsAffected()
 	return int(n), removed, nil
 }
-
-// ClusterRow là một cụm switch.
-type ClusterRow struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	SwitchCount int    `json:"switchCount"`
-}
-
-// ListClusters trả về các cụm switch.
-func ListClusters(ctx context.Context, q Querier) ([]ClusterRow, error) {
-	rows, err := q.QueryContext(ctx, `
-SELECT c.id, c.name, (SELECT count(*) FROM switches s WHERE s.cluster_id = c.id) FROM switch_clusters c ORDER BY c.name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []ClusterRow{}
-	for rows.Next() {
-		var c ClusterRow
-		if err := rows.Scan(&c.ID, &c.Name, &c.SwitchCount); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}

@@ -124,7 +124,7 @@
           </select>
         {:else if k === 'vlan'}
           <select disabled={!single && !form.set.vlan} bind:value={form.vlan} aria-label="VLAN mới">
-            <option value="">(bỏ VLAN — chỉ Anycast / Master Subnet)</option>
+            <option value="">(bỏ VLAN — Anycast / Master Subnet / MGMT)</option>
             {#each vlans as v (v.id)}<option value={String(v.no)}>{v.name}{v.zone ? ` · ${v.zone}` : ''}</option>{/each}
           </select>
         {:else if k === 'zone'}
