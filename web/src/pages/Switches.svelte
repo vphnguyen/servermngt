@@ -7,6 +7,9 @@
   import { toSwitchBulkRequest } from '../lib/bulk.js';
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
   import SwitchDialog from '../lib/SwitchDialog.svelte';
+  import PlaceFilter from '../lib/PlaceFilter.svelte';
+  import { selectedRooms } from '../lib/location.svelte.js';
+  import { groupByCluster, inRooms } from '../lib/location.js';
 
   let { user } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
@@ -58,12 +61,23 @@
 
   const clusters = $derived([...new Set(rows.map((r) => r.cluster).filter(Boolean))].sort(naturalCompare));
 
+  const roomSet = $derived(selectedRooms());
   const visible = $derived(
     rows
+      .filter((r) => inRooms(roomSet, r.room))
       .filter((r) => !cluster || r.cluster === cluster)
       .filter((r) => matches(r, query, SEARCH_FIELDS))
       .sort((a, b) => naturalCompare(a.cluster, b.cluster) || naturalCompare(a.name, b.name)),
   );
+
+  // Gom switch theo cụm (chỉ hiển thị); bấm tiêu đề cụm để thu gọn.
+  const sections = $derived(groupByCluster(visible, naturalCompare));
+  const collapsed = new SvelteSet();
+  function toggleSection(c) {
+    if (collapsed.has(c)) collapsed.delete(c);
+    else collapsed.add(c);
+  }
+  const colspan = $derived(canBulk ? 9 : 8);
 
   const allVisibleSelected = $derived(visible.length > 0 && visible.every((s) => selected.has(s.id)));
 
@@ -105,6 +119,7 @@
 
 <div class="toolbar">
   <input class="search" type="search" placeholder="Tìm tên, cụm, vị trí…" aria-label="Tìm switch" bind:value={query} />
+  <PlaceFilter />
   <select bind:value={cluster} aria-label="Lọc theo cụm">
     <option value="">Tất cả cụm</option>
     {#each clusters as c (c)}
@@ -192,11 +207,24 @@
       </thead>
       <tbody>
         {#if loading}
-          <tr><td colspan="9" class="empty">Đang tải…</td></tr>
+          <tr><td {colspan} class="empty">Đang tải…</td></tr>
         {:else if visible.length === 0}
-          <tr><td colspan="9" class="empty">Không có switch nào khớp bộ lọc</td></tr>
+          <tr><td {colspan} class="empty">Không có switch nào khớp bộ lọc</td></tr>
         {:else}
-          {#each visible as s (s.id)}
+          {#each sections as sec (sec.cluster)}
+            {@const used = sec.items.reduce((n, s) => n + s.portsUsed, 0)}
+            {@const usable = sec.items.reduce((n, s) => n + s.portsTotal - s.portsUnusable, 0)}
+            <tr class="section">
+              <td {colspan}>
+                <button class="sec-toggle" aria-expanded={!collapsed.has(sec.cluster)} onclick={() => toggleSection(sec.cluster)}>
+                  <span class="caret">{collapsed.has(sec.cluster) ? '▸' : '▾'}</span>
+                  <b>{sec.cluster ? `Cụm ${sec.cluster}` : 'Chưa có cụm'}</b>
+                  <span class="muted">{sec.items.length} switch · {used} / {usable} port đã cắm</span>
+                </button>
+              </td>
+            </tr>
+            {#if !collapsed.has(sec.cluster)}
+            {#each sec.items as s (s.id)}
             <tr class:picked={selected.has(s.id)}>
               {#if canBulk}
                 <td class="sel">
@@ -226,6 +254,8 @@
               <td class="num">{s.portsUnusable || ''}</td>
             </tr>
           {/each}
+            {/if}
+          {/each}
         {/if}
       </tbody>
     </table>
@@ -233,6 +263,27 @@
 {/if}
 
 <style>
+  tr.section td {
+    background: var(--surface-2);
+    padding: 6px 10px;
+  }
+
+  .sec-toggle {
+    display: inline-flex;
+    gap: 8px;
+    align-items: baseline;
+    border: none;
+    background: none;
+    padding: 0;
+    min-height: 0;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .caret {
+    width: 12px;
+  }
+
   a.name,
   a.free {
     color: var(--accent);

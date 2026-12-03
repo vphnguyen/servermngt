@@ -18,6 +18,9 @@
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
   import { csvFileName, downloadText, toCSV } from '../lib/csv.js';
   import DataMenu from '../lib/import/DataMenu.svelte';
+  import PlaceFilter from '../lib/PlaceFilter.svelte';
+  import { selectedRooms } from '../lib/location.svelte.js';
+  import { inRooms } from '../lib/location.js';
   import ImportDialog from '../lib/import/ImportDialog.svelte';
   import PlaceDialog from '../lib/PlaceDialog.svelte';
 
@@ -130,8 +133,10 @@
   const retiredCount = $derived(rows.filter((r) => r.retired).length);
 
   // Mặc định (và khi sắp theo Vị trí): rack theo bảng chữ cái, U từ dưới lên; tách section theo rack.
+  const roomSet = $derived(selectedRooms());
   const visible = $derived.by(() => {
     const list = rows
+      .filter((r) => inRooms(roomSet, r.room))
       .filter((r) => status === 'all' || (status === 'retired') === r.retired)
       .filter((r) => !group || r.group === group)
       .filter((r) => matches(r, query, SEARCH_FIELDS));
@@ -291,6 +296,7 @@
     aria-label="Tìm server"
     bind:value={query}
   />
+  <PlaceFilter />
   <select bind:value={group} aria-label="Lọc theo nhóm">
     <option value="">Tất cả nhóm</option>
     {#each groups as g (g)}

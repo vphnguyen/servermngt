@@ -20,6 +20,8 @@
     validSize,
   } from '../lib/racks.js';
   import { loc as locText } from '../lib/settings.svelte.js';
+  import PlaceFilter from '../lib/PlaceFilter.svelte';
+  import { focusRoom, loadLocations, selectedRooms } from '../lib/location.svelte.js';
   import { formatPower } from '../lib/text.js';
 
   /** @type {{ user: object, mode: 'grid' | 'wide', focusId: number | null }} */
@@ -27,7 +29,6 @@
 
   const isAdmin = $derived(user?.role === 'Quản trị');
 
-  const PREF_ROOM = 'servermngt.racks.room';
   const PREF_FIELDS = 'servermngt.racks.fields';
   const PREF_HORIZONTAL = 'servermngt.racks.horizontal';
   const PREF_SIZE = 'servermngt.racks.size';
@@ -76,10 +77,6 @@
   let loading = $state(true);
   let error = $state('');
 
-  let siteId = $state(null);
-  let buildingId = $state(null);
-  let roomId = $state(null);
-
   // Overview: Quản trị ghi đè ngưỡng công suất (W) từng rack. Trống / 0 → về mặc định 4500W.
   let limitEdit = $state(false);
   let limitMsg = $state('');
@@ -105,10 +102,13 @@
   onMount(async () => {
     try {
       racks = await api('/api/racks');
+      // Mở rack từ Overview mà bộ lọc vị trí đang loại rack đó → chọn đúng DC/Hall của rack.
       const focus = racks.find((r) => r.id === focusId);
-      const saved = racks.find((r) => r.roomId === loadPref(PREF_ROOM, null));
-      const start = focus ?? saved ?? racks[0];
-      if (start) selectRoom(start.roomId);
+      const codes = selectedRooms();
+      if (focus && codes && !codes.has(focus.room)) {
+        await loadLocations();
+        focusRoom(focus.roomId);
+      }
     } catch (err) {
       error = err.message;
     } finally {
@@ -116,37 +116,20 @@
     }
   });
 
-  const loc = $derived(locations(racks));
-  const buildings = $derived(loc.buildings.filter((b) => b.siteId === siteId));
-  const rooms = $derived(loc.rooms.filter((r) => r.buildingId === buildingId));
-  const roomRacks = $derived(racksOfRoom(racks, roomId));
-  const rows = $derived(groupByRow(roomRacks));
+  // DC/Hall đang hiện (bộ lọc vị trí dùng chung; Tất cả → lần lượt mọi DC/Hall), mỗi DC/Hall chia theo dãy.
+  const roomSet = $derived(selectedRooms());
+  const shownRooms = $derived(
+    locations(racks)
+      .rooms.filter((rm) => !roomSet || roomSet.has(rm.name))
+      .map((rm) => ({ ...rm, rows: groupByRow(racksOfRoom(racks, rm.id)) })),
+  );
+  const roomRacks = $derived(shownRooms.flatMap((rm) => rm.rows.flatMap((g) => g.racks)));
 
   const overCount = $derived(roomRacks.filter((r) => r.over).length);
   const nearCount = $derived(roomRacks.filter((r) => powerLevel(r) === 'near').length);
   const roomPower = $derived(roomRacks.reduce((s, r) => s + r.powerW, 0));
 
-  function selectRoom(id) {
-    const room = loc.rooms.find((r) => r.id === id);
-    if (!room) return;
-    siteId = room.siteId;
-    buildingId = room.buildingId;
-    roomId = room.id;
-    savePref(PREF_ROOM, room.id);
-  }
-
-  function onSite(id) {
-    siteId = id;
-    const b = loc.buildings.find((x) => x.siteId === id);
-    onBuilding(b?.id ?? null);
-  }
-
-  function onBuilding(id) {
-    buildingId = id;
-    const r = loc.rooms.find((x) => x.buildingId === id);
-    if (r) selectRoom(r.id);
-    else roomId = null;
-  }
+  onMount(loadLocations);
 
   // Rack view: cuộn tới rack được chọn từ Overview.
   $effect(() => {
@@ -184,15 +167,7 @@
     <a href="#/rack/wide" class:active={mode === 'wide'} aria-current={mode === 'wide' ? 'page' : undefined}>Rack view</a>
   </nav>
 
-  <select value={siteId} onchange={(e) => onSite(Number(e.currentTarget.value))} aria-label="Site">
-    {#each loc.sites as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
-  </select>
-  <select value={buildingId} onchange={(e) => onBuilding(Number(e.currentTarget.value))} aria-label="Building">
-    {#each buildings as b (b.id)}<option value={b.id}>{b.name}</option>{/each}
-  </select>
-  <select value={roomId} onchange={(e) => selectRoom(Number(e.currentTarget.value))} aria-label="DC / Hall">
-    {#each rooms as r (r.id)}<option value={r.id}>{r.kind} {r.name}</option>{/each}
-  </select>
+  <PlaceFilter />
 
   {#if mode === 'wide'}
     <fieldset class="fields">
@@ -236,14 +211,29 @@
   </div>
 {/snippet}
 
+{#snippet roomTitle(room)}
+  {#if shownRooms.length > 1}
+    {@const rr = room.rows.flatMap((g) => g.racks)}
+    <h2 class="room-title">
+      {room.kind} {room.name}
+      <span class="muted small">{rr.length} rack · {formatPower(rr.reduce((s, r) => s + r.powerW, 0))}</span>
+      {#if rr.some((r) => r.over)}<span class="badge danger">{rr.filter((r) => r.over).length} vượt ngưỡng</span>{/if}
+    </h2>
+  {/if}
+{/snippet}
+
 {#if error}
   <div class="error-box" role="alert">{error}</div>
 {:else if loading}
   <div class="empty">Đang tải…</div>
 {:else if racks.length === 0}
   <div class="empty">Chưa có rack nào</div>
+{:else if shownRooms.length === 0}
+  <div class="empty">Không có rack nào trong vị trí đang chọn</div>
 {:else if mode === 'grid'}
-  {#each rows as g (g.row)}
+  {#each shownRooms as room (room.id)}
+  {@render roomTitle(room)}
+  {#each room.rows as g (g.row)}
     {@const over = g.racks.filter((r) => r.over).length}
     <section class="row-section" aria-label="Dãy {g.row || 'khác'}">
       <h2 class="row-title">
@@ -303,7 +293,10 @@
   </div>
     </section>
   {/each}
+  {/each}
 {:else}
+  {#each shownRooms as room (room.id)}
+  {@render roomTitle(room)}
   <div
     class="wide"
     class:stacked={!horizontal}
@@ -312,7 +305,7 @@
     style:--font="{layout.fontPx}px"
     style:--line="{LINE_PX}px"
   >
-    {#each rows as g (g.row)}
+    {#each room.rows as g (g.row)}
     <div class="wide-row" role="group" aria-label="Dãy {g.row || 'khác'}">
       <div class="wide-row-title">{g.row ? `Dãy ${g.row}` : 'Khác'}</div>
       <div class="wide-row-racks">
@@ -365,6 +358,7 @@
     </div>
     {/each}
   </div>
+  {/each}
   <div class="legend muted small">
     <span><i class="sw server"></i>Server (bấm để mở)</span>
     <span><i class="sw switch"></i>Switch</span>
@@ -526,6 +520,22 @@
 
   .pbar.over .pfill {
     background: var(--danger);
+  }
+
+  .room-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 22px 0 10px;
+    font-size: 18px;
+  }
+
+  .room-title:first-of-type {
+    margin-top: 4px;
+  }
+
+  .room-title .small {
+    font-weight: 400;
   }
 
   /* Dãy rack trong lưới */

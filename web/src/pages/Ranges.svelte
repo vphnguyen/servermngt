@@ -3,6 +3,9 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api.js';
   import { buildRangeTree, flattenTree, LINK_LABEL } from '../lib/ranges.js';
+  import PlaceFilter from '../lib/PlaceFilter.svelte';
+  import { selectedRooms } from '../lib/location.svelte.js';
+  import { clusterRooms, rangeInRooms } from '../lib/location.js';
   import { canOperate, matches, naturalCompare } from '../lib/text.js';
   import { csvFileName, downloadText, toCSV } from '../lib/csv.js';
   import DataMenu from '../lib/import/DataMenu.svelte';
@@ -82,9 +85,13 @@
     vlanNo = no;
   }
 
+  // Cụm switch → DC/Hall có switch của cụm, để lọc subnet theo vị trí.
+  let byCluster = $state.raw(new Map());
+
   async function load() {
     try {
       rows = await api('/api/ranges');
+      api('/api/switches').then((s) => (byCluster = clusterRooms(s))).catch(() => {});
       error = '';
     } catch (err) {
       error = err.message;
@@ -134,9 +141,11 @@
   const tabRows = $derived(rows.filter((r) => r.kind === kind));
   const zones = $derived([...new Set(tabRows.map((r) => r.zone).filter(Boolean))].sort(naturalCompare));
   const tree = $derived(buildRangeTree(tabRows));
-  const filtering = $derived(Boolean(query.trim() || zone || zoneType || vlanNo));
+  const roomSet = $derived(selectedRooms());
+  const filtering = $derived(Boolean(query.trim() || zone || zoneType || vlanNo || roomSet));
 
   const match = (r) =>
+    rangeInRooms(roomSet, r, byCluster) &&
     (!zone || r.zone === zone) && (!zoneType || zoneTypeTest(zoneType)(r)) && (!vlanNo || r.vlanNo === vlanNo) && matches(r, query, SEARCH_FIELDS);
 
   // Khi đang lọc: hiện range khớp và mọi range mẹ của nó (tự mở). Không lọc: theo nút mở/đóng.
@@ -204,6 +213,7 @@
     aria-label="Tìm range"
     bind:value={query}
   />
+  <PlaceFilter />
   <select bind:value={zone} aria-label="Lọc theo zone">
     <option value="">Tất cả zone</option>
     {#each zones as z (z)}

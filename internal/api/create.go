@@ -140,6 +140,7 @@ func (a *API) deleteIP(w http.ResponseWriter, r *http.Request) { remove(a, w, r,
 
 // registerRacks: ghi đè ngưỡng công suất rack (Quản trị).
 func (a *API) registerRacks(mux *http.ServeMux) {
+	mux.Handle("GET /api/locations", a.require(auth.RoleViewer, a.locations))
 	mux.Handle("PUT /api/racks/{id}/power-limit", a.require(auth.RoleAdmin, a.setRackPowerLimit))
 }
 
@@ -159,4 +160,13 @@ func (a *API) setRackPowerLimit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) locations(w http.ResponseWriter, r *http.Request) {
+	rows, err := domain.ListLocations(r.Context(), a.DB.R)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
