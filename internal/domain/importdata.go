@@ -863,8 +863,9 @@ func (im *importer) ranges(rows []ImportRange) error {
 				}
 				next.vlanNo, next.zone = 0, ""
 			case "Cluster", "Unlinked":
-				if next.vlanNo == 0 {
-					r.Errors = append(r.Errors, "Chọn VLAN cho subnet (chỉ Anycast và Master Subnet không cần VLAN)")
+				// Subnet MGMT không bắt buộc VLAN / zone (quyết định 2026-12-04).
+				if next.vlanNo == 0 && next.kind != "Mgmt" {
+					r.Errors = append(r.Errors, "Chọn VLAN cho subnet Data (chỉ Anycast, Master Subnet và subnet MGMT không cần VLAN)")
 				}
 			}
 			if next.vlanNo != 0 {

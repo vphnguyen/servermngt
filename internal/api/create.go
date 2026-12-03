@@ -249,3 +249,22 @@ func (a *API) deleteRange(fn func(context.Context, *db.DB, audit.Actor, int64) (
 		a.subnetOpResult(w, r, res, err)
 	}
 }
+
+func (a *API) createCluster(w http.ResponseWriter, r *http.Request) { create(a, w, r, domain.CreateCluster) }
+func (a *API) deleteCluster(w http.ResponseWriter, r *http.Request) { remove(a, w, r, domain.DeleteCluster) }
+
+func (a *API) updateCluster(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req domain.ClusterSave
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := domain.UpdateCluster(r.Context(), a.DB, actorOf(r), id, req); err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

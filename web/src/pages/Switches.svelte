@@ -7,6 +7,7 @@
   import { autoTick, SWITCH_PAIRS, toSwitchBulkRequest } from '../lib/bulk.js';
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
   import SwitchDialog from '../lib/SwitchDialog.svelte';
+  import Clusters from '../lib/switches/Clusters.svelte';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
   import { selectedRooms } from '../lib/location.svelte.js';
   import { groupByCluster, inRooms } from '../lib/location.js';
@@ -27,6 +28,7 @@
 
   let query = $state('');
   let cluster = $state('');
+  let tab = $state('switch'); // switch | clusters
 
   const selected = new SvelteSet();
   let clusterList = $state([]);
@@ -140,6 +142,14 @@
   }
 </script>
 
+<div class="tabs" role="tablist" aria-label="Switch / cụm">
+  <button role="tab" aria-selected={tab === 'switch'} class:active={tab === 'switch'} onclick={() => (tab = 'switch')}>Switch</button>
+  <button role="tab" aria-selected={tab === 'clusters'} class:active={tab === 'clusters'} onclick={() => (tab = 'clusters')}>Cụm switch</button>
+</div>
+
+{#if tab === 'clusters'}
+  <Clusters canEdit={isAdmin} onShowSwitches={(name) => ((cluster = name), (tab = 'switch'), load())} />
+{:else}
 <div class="toolbar">
   <input class="search" type="search" placeholder="Tìm tên, cụm, vị trí…" aria-label="Tìm switch" bind:value={query} />
   <PlaceFilter />
@@ -286,8 +296,31 @@
     </table>
   </div>
 {/if}
+{/if}
 
 <style>
+  .tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tabs button {
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: none;
+    padding: 8px 14px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .tabs button.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+
   tr.section td {
     background: var(--surface-2);
     padding: 6px 10px;

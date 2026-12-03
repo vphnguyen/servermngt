@@ -14,6 +14,7 @@
     ['building', 'Building'],
     ['room', 'DC/Hall'],
     ['rack', 'Rack'],
+    ['cluster', 'Cụm switch'],
     ['server_model', 'Model server'],
     ['switch_model', 'Model switch'],
     ['user', 'Người dùng'],

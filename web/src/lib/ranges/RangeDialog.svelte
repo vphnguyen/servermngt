@@ -42,7 +42,7 @@
   const parent = $derived(form.link === LINK_PARENT);
   const vlan = $derived(vlans.find((v) => String(v.no) === form.vlan) ?? null);
   // Zone: theo VLAN; chỉ Master Subnet không có VLAN mới chọn zone tự do.
-  const zoneText = $derived(anycast ? 'Anycast không có zone' : vlan ? (vlan.public ? '(Public: không zone)' : vlan.zone) : parent ? '' : 'Theo VLAN');
+  const zoneText = $derived(anycast ? 'Anycast không có zone' : vlan ? (vlan.public ? '(Public: không zone)' : vlan.zone) : parent ? '' : form.kind === 'Mgmt' ? '(MGMT: không bắt buộc)' : 'Theo VLAN');
   // Anycast bỏ VLAN đã chọn.
   $effect(() => {
     if (anycast && form.vlan) form.vlan = '';
@@ -54,7 +54,7 @@
     error = '';
   });
 
-  const ready = $derived(form.cidr.trim() && form.kind && form.link && (anycast || parent || form.vlan));
+  const ready = $derived(form.cidr.trim() && form.kind && form.link && (anycast || parent || form.kind === 'Mgmt' || form.vlan));
   const canSave = $derived(result && result.ranges.errors === 0 && result.ranges.created > 0);
 
   async function send(preview) {
@@ -115,7 +115,7 @@
     <label>
       VLAN
       <select bind:value={form.vlan} disabled={anycast}>
-        <option value="">{anycast ? 'Anycast không có VLAN' : parent ? '(không bắt buộc)' : '— chọn VLAN —'}</option>
+        <option value="">{anycast ? 'Anycast không có VLAN' : parent || form.kind === 'Mgmt' ? '(không bắt buộc)' : '— chọn VLAN —'}</option>
         {#each vlans as v (v.id)}<option value={String(v.no)}>{v.name}{v.zone ? ` · ${v.zone}` : ''}</option>{/each}
       </select>
       {#if !vlans.length}<span class="muted small">Chưa có VLAN: tạo ở tab VLAN trước</span>{/if}
