@@ -351,9 +351,9 @@ func splitRange(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, re
 			gw = p.Gateway.String()
 		}
 		rs, err := tx.ExecContext(ctx, `
-INSERT INTO ip_ranges(cidr, parent_id, kind, zone_id, vlan_id, link, cluster_id, gateway, status, purpose, ticket, note)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			p.Prefix.String(), parentID, r.kind, r.zoneID, r.vlanID, link, cluster, gw, r.status, purpose, r.ticket, r.note)
+INSERT INTO ip_ranges(cidr, parent_id, kind, zone_id, vlan_id, link, cluster_id, gateway, status, purpose, ticket, note, created_on)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			p.Prefix.String(), parentID, r.kind, r.zoneID, r.vlanID, link, cluster, gw, r.status, purpose, r.ticket, r.note, Today())
 		if err != nil {
 			return err
 		}

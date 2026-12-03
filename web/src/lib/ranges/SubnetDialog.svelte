@@ -3,6 +3,7 @@
   import RangeEditPanel from './RangeEditPanel.svelte';
   import SubnetOps from './SubnetOps.svelte';
   import SubnetStats from './SubnetStats.svelte';
+  import VlanTag from './VlanTag.svelte';
   import { deviceText, vlanText } from './subnetView.js';
 
   /**
@@ -12,6 +13,7 @@
    */
   let { r, master = '', switches = [], canEdit = false, isAdmin = false, onClose, onSaved, onChanged } = $props();
 
+  const fmtDate = (d) => d.split('-').reverse().join('/'); // YYYY-MM-DD → DD/MM/YYYY
   const pct = (n, t) => (t > 0 ? Math.round((n / t) * 100) : 0);
   const leaf = $derived(r.childCount === 0 && r.link !== 'Parent');
 </script>
@@ -19,7 +21,7 @@
 <Modal title="Subnet {r.cidr}" wide {onClose}>
   <dl class="info">
     <dt>Loại</dt><dd>{r.kind}</dd>
-    <dt>VLAN</dt><dd>{vlanText(r) || '—'}</dd>
+    <dt>VLAN</dt><dd>{#if vlanText(r)}<VlanTag {r} />{:else}—{/if}</dd>
     <dt>Zone</dt><dd>{r.zone ?? '—'}</dd>
     <dt>Master Subnet</dt><dd class="mono">{master || '—'}</dd>
     <dt>Device</dt><dd>{deviceText(r)}</dd>
@@ -32,7 +34,8 @@
       <dt>Đã chia</dt><dd>{r.allocated} / {r.size} địa chỉ ({pct(r.allocated, r.size)}%), {r.childCount} subnet con</dd>
     {/if}
     {#if r.purpose}<dt>Mục đích</dt><dd>{r.purpose}</dd>{/if}
-    {#if r.ticket}<dt>Ticket</dt><dd>{r.ticket}</dd>{/if}
+    <dt>Mã ticket</dt><dd>{r.ticket || '—'}</dd>
+    <dt>Ngày tạo</dt><dd>{r.createdOn ? fmtDate(r.createdOn) : '—'}</dd>
     {#if r.note}<dt>Ghi chú</dt><dd class="wrap">{r.note}</dd>{/if}
     {#if switches.length}
       <dt>Switch</dt>

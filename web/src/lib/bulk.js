@@ -62,3 +62,46 @@ export function toSwitchBulkRequest(ids, form) {
 export function hasBulkChange(req) {
   return Object.keys(req).some((k) => k !== 'ids');
 }
+
+/**
+ * Sửa 1 đối tượng: không có ô tick — trường nào khác giá trị ban đầu thì coi như đã tick.
+ * `pairs`: [[cờ tick, trường giá trị]], ví dụ [['setGroup', 'group']].
+ */
+export function autoTick(form, initial, pairs) {
+  const out = { ...form };
+  const norm = (v) => String(v ?? '').trim();
+  for (const [flag, key] of pairs) out[flag] = norm(form[key]) !== norm(initial[key]);
+  return out;
+}
+
+/** Cặp [cờ, trường] của form sửa server / switch. */
+export const SERVER_PAIRS = [
+  ['setGroup', 'group'],
+  ['setNote', 'note'],
+  ['setStatus', 'status'],
+  ['setModel', 'modelId'],
+];
+export const SWITCH_PAIRS = [
+  ['setCluster', 'clusterId'],
+  ['setKind', 'kind'],
+  ['setModel', 'modelId'],
+];
+
+/** Form sửa 1 server, điền sẵn giá trị hiện tại. */
+export function serverEditForm(s) {
+  return {
+    setGroup: false,
+    group: s.group ?? '',
+    setNote: false,
+    note: s.note ?? '',
+    noteMode: 'replace',
+    setStatus: false,
+    status: s.retired ? 'Thu hồi' : 'Đang chạy',
+    setModel: false,
+    modelId: s.modelId != null ? String(s.modelId) : '',
+    unplugData: false,
+    unplugMgmt: false,
+    deleteDataIps: false,
+    deleteMgmtIps: false,
+  };
+}

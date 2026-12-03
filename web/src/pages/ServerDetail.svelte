@@ -6,6 +6,11 @@
   import PlaceDialog from '../lib/PlaceDialog.svelte';
   import { canOperate, formatChange, formatPower, formatTime } from '../lib/text.js';
   import { loc } from '../lib/settings.svelte.js';
+  import BulkPanel from '../lib/bulk/BulkPanel.svelte';
+  import VlanTag from '../lib/ranges/VlanTag.svelte';
+  import ServerEditFields from '../lib/bulk/ServerEditFields.svelte';
+  import { autoTick, SERVER_PAIRS, serverEditForm, toServerBulkRequest } from '../lib/bulk.js';
+  import { naturalCompare } from '../lib/text.js';
 
   let { id, user } = $props();
 
@@ -18,6 +23,31 @@
   let connecting = $state(null); // modelPortId đang mở form cắm dây
   let assigning = $state(false);
   let placing = $state(null); // null | move | restore
+
+  // Sửa server ngay trong trang chi tiết: ô điền sẵn, không tick, chỉ ô đổi giá trị mới được lưu.
+  let editing = $state(false);
+  let editForm = $state(null);
+  let editInit = null;
+  let models = $state([]);
+  let groups = $state([]);
+
+  async function startEdit() {
+    editInit = serverEditForm(srv);
+    editForm = serverEditForm(srv);
+    editing = true;
+    notice = '';
+    if (!models.length) {
+      api('/api/models/servers').then((m) => (models = m.sort((a, b) => naturalCompare(a.name, b.name)))).catch(() => {});
+      api('/api/servers')
+        .then((all) => (groups = [...new Set(all.map((x) => x.group).filter(Boolean))].sort(naturalCompare)))
+        .catch(() => {});
+    }
+  }
+
+  function edited(res) {
+    editing = false;
+    done(`Đã lưu server ${srv.serial}${res?.changed === 0 ? ' (không có thay đổi)' : ''}`);
+  }
 
   function placed(imp) {
     const mode = placing;
@@ -93,6 +123,7 @@
     </h1>
     {#if canOperate(user)}
       <div class="head-actions">
+        {#if !srv.retired}<button class="primary" aria-pressed={editing} onclick={() => (editing ? (editing = false) : startEdit())}>{editing ? 'Đóng sửa' : 'Sửa'}</button>{/if}
         {#if srv.retired}
           <button class="primary" onclick={() => (placing = 'restore')}>Khôi phục…</button>
         {:else}
@@ -101,6 +132,25 @@
       </div>
     {/if}
   </div>
+
+  {#snippet editFields()}
+    <ServerEditFields bind:form={editForm} single {groups} {models} />
+  {/snippet}
+
+  {#if editing && editForm}
+    <BulkPanel
+      count={1}
+      noun="server"
+      endpoint="/api/servers/bulk"
+      single
+      title={srv.serial}
+      clearLabel="Đóng"
+      buildRequest={() => toServerBulkRequest([srv.id], autoTick(editForm, editInit, SERVER_PAIRS))}
+      onDone={edited}
+      onClear={() => (editing = false)}
+      fields={editFields}
+    />
+  {/if}
 
   {#if placing}
     <PlaceDialog mode={placing} server={srv} onClose={() => (placing = null)} onDone={placed} />
@@ -200,7 +250,7 @@
               <td class="mono"><strong>{ip.address}</strong></td>
               <td>{ip.kind === 'Mgmt' ? 'MGMT' : 'Data'}</td>
               <td class="mono">{ip.cidr}</td>
-              <td>{ip.vlan ?? ''}</td>
+              <td>{#if ip.vlan}<VlanTag r={{ vlan: ip.vlan }} />{/if}</td>
               <td>{ip.cluster}</td>
               <td>{#if ip.warning}<span class="badge warn">⚠ {ip.warning}</span>{/if}</td>
               {#if canEdit}

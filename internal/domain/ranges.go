@@ -23,8 +23,9 @@ type RangeRow struct {
 	Gateway    *string `json:"gateway"`
 	Status     *string `json:"status"`
 	Purpose    *string `json:"purpose"`
-	Ticket     *string `json:"ticket"`
+	Ticket     *string `json:"ticket"` // mã ticket
 	Note       *string `json:"note"`
+	CreatedOn  *string `json:"createdOn"` // ngày tạo YYYY-MM-DD, sửa được
 
 	Size     int `json:"size"`     // tổng số địa chỉ của CIDR
 	Usable   int `json:"usable"`   // số địa chỉ cấp được (trừ network/gateway/broadcast)
@@ -43,7 +44,7 @@ SELECT r.id, r.cidr, r.parent_id, ` + vlanLabelSQL + `, v.id, v.vlan_no, coalesc
        r.gateway, r.status, r.purpose, r.ticket, r.note,
        (SELECT count(*) FROM ips i WHERE i.range_id = r.id),
        (SELECT count(*) FROM ips i WHERE i.range_id = r.id AND i.warning IS NOT NULL),
-       coalesce(z.is_dmz, 0)
+       coalesce(z.is_dmz, 0), r.created_on
   FROM ip_ranges r
   LEFT JOIN zones z ON z.id = r.zone_id` + vlanJoinSQL + `
   LEFT JOIN switch_clusters cl ON cl.id = r.cluster_id`
@@ -62,7 +63,7 @@ func ListRanges(ctx context.Context, q Querier) ([]RangeRow, error) {
 		var r RangeRow
 		if err := rows.Scan(&r.ID, &r.CIDR, &r.ParentID, &r.VLAN, &r.VLANID, &r.VLANNo, &r.VLANPublic, &r.Kind, &r.Zone, &r.Link, &r.Cluster,
 			&r.Gateway, &r.Status, &r.Purpose, &r.Ticket, &r.Note, &r.Used, &r.Warnings,
-			&r.ZoneDMZ); err != nil {
+			&r.ZoneDMZ, &r.CreatedOn); err != nil {
 			return nil, err
 		}
 		r.Free = []string{}

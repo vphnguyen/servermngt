@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deviceText, groupMgmt, vlanText } from './subnetView.js';
+import { deviceText, groupMgmt, splitVlan, vlanText } from './subnetView.js';
 
 describe('cột VLAN / Device', () => {
   it('VLAN theo tên server; Anycast không VLAN ghi Anycast', () => {
@@ -39,5 +39,13 @@ describe('groupMgmt', () => {
       ['', ['11:']],
     ]);
     expect(g[0].site).toBe('HCM');
+  });
+});
+
+describe('splitVlan', () => {
+  it('tách tên và nhãn', () => {
+    expect(splitVlan({ vlan: 'vlan-202 | Public' })).toEqual({ name: 'vlan-202', tag: 'Public' });
+    expect(splitVlan({ vlan: 'vlan-7' })).toEqual({ name: 'vlan-7', tag: '' });
+    expect(splitVlan({ vlan: null, link: 'Anycast' })).toEqual({ name: '', tag: 'Anycast' });
   });
 });

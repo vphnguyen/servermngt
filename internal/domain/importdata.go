@@ -83,6 +83,8 @@ type ImportRange struct {
 	Purpose string `json:"purpose"`
 	Ticket  string `json:"ticket"`
 	Note    string `json:"note"`
+	// CreatedOn: ngày tạo YYYY-MM-DD (cũng nhận DD/MM/YYYY); trống với subnet mới = hôm nay. Chỉ có trên web, chưa có cột Excel.
+	CreatedOn string `json:"createdOn"`
 }
 
 // ImportData là nội dung đã đọc từ file.
@@ -543,6 +545,7 @@ type rangeRef struct {
 	purpose  string
 	ticket   string
 	note     string
+	created  string // ngày tạo YYYY-MM-DD
 	used     int
 }
 
@@ -558,7 +561,7 @@ func (im *importer) loadRanges() ([]*rangeRef, error) {
 	rows, err := im.tx.QueryContext(im.ctx, `
 SELECT r.id, r.cidr, r.parent_id, coalesce(v.vlan_no, 0), r.kind, coalesce(z.name, ''), r.link, coalesce(cl.name, ''),
        coalesce(r.gateway, ''), coalesce(r.status, ''), coalesce(r.purpose, ''), coalesce(r.ticket, ''), coalesce(r.note, ''),
-       (SELECT count(*) FROM ips i WHERE i.range_id = r.id)
+       (SELECT count(*) FROM ips i WHERE i.range_id = r.id), coalesce(r.created_on, '')
   FROM ip_ranges r
   LEFT JOIN zones z ON z.id = r.zone_id
   LEFT JOIN vlans v ON v.id = r.vlan_id
@@ -572,7 +575,7 @@ SELECT r.id, r.cidr, r.parent_id, coalesce(v.vlan_no, 0), r.kind, coalesce(z.nam
 		var rf rangeRef
 		var cidr string
 		if err := rows.Scan(&rf.id, &cidr, &rf.parentID, &rf.vlanNo, &rf.kind, &rf.zone, &rf.link, &rf.cluster,
-			&rf.gateway, &rf.status, &rf.purpose, &rf.ticket, &rf.note, &rf.used); err != nil {
+			&rf.gateway, &rf.status, &rf.purpose, &rf.ticket, &rf.note, &rf.used, &rf.created); err != nil {
 			return nil, err
 		}
 		p, err := netip.ParsePrefix(cidr)
@@ -814,6 +817,18 @@ func (im *importer) ranges(rows []ImportRange) error {
 
 		next.purpose, _ = textField(in.Purpose, next.purpose)
 		next.ticket, _ = textField(in.Ticket, next.ticket)
+		switch c := strings.TrimSpace(in.CreatedOn); {
+		case c == ClearMark:
+			next.created = ""
+		case c != "":
+			if d, ok := ParseDate(c); ok {
+				next.created = d
+			} else {
+				r.Errors = append(r.Errors, fmt.Sprintf("Ngày tạo không hợp lệ: %q (YYYY-MM-DD hoặc DD/MM/YYYY)", c))
+			}
+		case cur == nil:
+			next.created = Today()
+		}
 		next.note, _ = textField(in.Note, next.note)
 		if in.Zone == ClearMark {
 			next.zone = ""
@@ -929,10 +944,10 @@ func (im *importer) ranges(rows []ImportRange) error {
 
 		if cur == nil {
 			res, err := tx.ExecContext(ctx, `
-INSERT INTO ip_ranges(cidr, parent_id, vlan_id, kind, zone_id, link, cluster_id, gateway, status, purpose, ticket, note)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO ip_ranges(cidr, parent_id, vlan_id, kind, zone_id, link, cluster_id, gateway, status, purpose, ticket, note, created_on)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				it.prefix.String(), next.parentID, vlanID(next.vlanNo), next.kind, zoneID, next.link, cluster,
-				nullStr(next.gateway), nullStr(next.status), nullStr(next.purpose), nullStr(next.ticket), nullStr(next.note))
+				nullStr(next.gateway), nullStr(next.status), nullStr(next.purpose), nullStr(next.ticket), nullStr(next.note), nullStr(next.created))
 			if err != nil {
 				return err
 			}
@@ -972,7 +987,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		diff("Gateway", cur.gateway, next.gateway)
 		diff("Trạng thái", cur.status, next.status)
 		diff("Mục đích", cur.purpose, next.purpose)
-		diff("Ticket", cur.ticket, next.ticket)
+		diff("Mã ticket", cur.ticket, next.ticket)
+		diff("Ngày tạo", cur.created, next.created)
 		diff("Ghi chú", cur.note, next.note)
 		if len(r.Changes) == 0 {
 			r.Action = ImportUnchanged
@@ -981,10 +997,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		}
 		if _, err := tx.ExecContext(ctx, `
 UPDATE ip_ranges SET parent_id = ?, vlan_id = ?, kind = ?, zone_id = ?, link = ?, cluster_id = ?, gateway = ?,
-       status = ?, purpose = ?, ticket = ?, note = ?
+       status = ?, purpose = ?, ticket = ?, note = ?, created_on = ?
  WHERE id = ?`,
 			next.parentID, vlanID(next.vlanNo), next.kind, zoneID, next.link, cluster, nullStr(next.gateway),
-			nullStr(next.status), nullStr(next.purpose), nullStr(next.ticket), nullStr(next.note), cur.id); err != nil {
+			nullStr(next.status), nullStr(next.purpose), nullStr(next.ticket), nullStr(next.note), nullStr(next.created), cur.id); err != nil {
 			return err
 		}
 		if err := im.record("range", cur.id, "Sửa range"+im.suffix, oldV, newV); err != nil {

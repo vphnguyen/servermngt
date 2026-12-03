@@ -171,3 +171,32 @@ func TestDeleteRange(t *testing.T) {
 		t.Errorf("không có: %v", err)
 	}
 }
+
+// Ngày tạo: subnet mới mặc định hôm nay, sửa được (nhận DD/MM/YYYY), "-" xóa, sai định dạng thì lỗi.
+func TestRangeCreatedOn(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	if _, err := domain.SaveRanges(ctx, d, op, []domain.ImportRange{{Row: 1, CIDR: "10.70.0.0/24", Kind: "Data", Link: "Anycast", Ticket: "HT-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	var created, ticket string
+	if err := d.R.QueryRow(`SELECT created_on, ticket FROM ip_ranges WHERE cidr = '10.70.0.0/24'`).Scan(&created, &ticket); err != nil ||
+		created != domain.Today() || ticket != "HT-1" {
+		t.Fatalf("%v %q %q", err, created, ticket)
+	}
+	if _, err := domain.SaveRanges(ctx, d, op, []domain.ImportRange{{Row: 1, CIDR: "10.70.0.0/24", CreatedOn: "05/03/2024"}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM ip_ranges WHERE cidr = '10.70.0.0/24' AND created_on = '2024-03-05'`); n != 1 {
+		t.Error("sửa ngày tạo")
+	}
+	if _, err := domain.SaveRanges(ctx, d, op, []domain.ImportRange{{Row: 1, CIDR: "10.70.0.0/24", CreatedOn: "31/13/2024"}}); !isRule(err) {
+		t.Errorf("ngày sai phải lỗi: %v", err)
+	}
+	for in, want := range map[string]string{"2024-03-05": "2024-03-05", "5/3/2024": "2024-03-05", "x": ""} {
+		if got, _ := domain.ParseDate(in); got != want {
+			t.Errorf("%q → %q", in, got)
+		}
+	}
+}

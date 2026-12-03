@@ -1,10 +1,10 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api.js';
   import { matches, naturalCompare } from '../lib/text.js';
   import { loc } from '../lib/settings.svelte.js';
-  import { toSwitchBulkRequest } from '../lib/bulk.js';
+  import { autoTick, SWITCH_PAIRS, toSwitchBulkRequest } from '../lib/bulk.js';
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
   import SwitchDialog from '../lib/SwitchDialog.svelte';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
@@ -33,6 +33,29 @@
   let models = $state([]);
   let notice = $state('');
   let bulkForm = $state(emptyBulkForm());
+
+  // Chọn đúng 1 switch: sửa trực tiếp, ô điền sẵn, không tick.
+  const singleRow = $derived(selected.size === 1 ? rows.find((r) => selected.has(r.id)) ?? null : null);
+  let singleInit = $state.raw(null);
+  function singleForm(r) {
+    const c = clusterList.find((x) => x.name === r.cluster);
+    const m = models.find((x) => x.name === r.model);
+    return { ...emptyBulkForm(), clusterId: c ? String(c.id) : '', kind: r.kind, modelId: m ? String(m.id) : '' };
+  }
+  $effect(() => {
+    const r = singleRow;
+    void clusterList.length;
+    void models.length;
+    untrack(() => {
+      if (r) {
+        singleInit = singleForm(r);
+        bulkForm = singleForm(r);
+      } else if (singleInit) {
+        singleInit = null;
+        bulkForm = emptyBulkForm();
+      }
+    });
+  });
 
   function emptyBulkForm() {
     return { setCluster: false, clusterId: '', setKind: false, kind: 'LEAF', setModel: false, modelId: '' };
@@ -139,25 +162,25 @@
 
 {#snippet bulkFields()}
   <div class="bf">
-    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setCluster} /> Cụm</label>
-    <select disabled={!bulkForm.setCluster} bind:value={bulkForm.clusterId} aria-label="Cụm mới">
+    {#if singleRow}<span class="tick">Cụm</span>{:else}<label class="tick"><input type="checkbox" bind:checked={bulkForm.setCluster} /> Cụm</label>{/if}
+    <select disabled={!singleRow && !bulkForm.setCluster} bind:value={bulkForm.clusterId} aria-label="Cụm mới">
       <option value="">(không thuộc cụm)</option>
-      {#each clusterList as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+      {#each clusterList as c (c.id)}<option value={String(c.id)}>{c.name}</option>{/each}
     </select>
     <span class="muted small">IP của server không còn hợp lệ sẽ bị gắn cờ</span>
   </div>
   <div class="bf">
-    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setKind} /> Loại</label>
-    <select disabled={!bulkForm.setKind} bind:value={bulkForm.kind} aria-label="Loại mới">
+    {#if singleRow}<span class="tick">Loại</span>{:else}<label class="tick"><input type="checkbox" bind:checked={bulkForm.setKind} /> Loại</label>{/if}
+    <select disabled={!singleRow && !bulkForm.setKind} bind:value={bulkForm.kind} aria-label="Loại mới">
       {#each KINDS as k (k)}<option value={k}>{k}</option>{/each}
     </select>
   </div>
   <div class="bf">
-    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setModel} /> Model</label>
-    <select disabled={!bulkForm.setModel} bind:value={bulkForm.modelId} aria-label="Model mới">
+    {#if singleRow}<span class="tick">Model</span>{:else}<label class="tick"><input type="checkbox" bind:checked={bulkForm.setModel} /> Model</label>{/if}
+    <select disabled={!singleRow && !bulkForm.setModel} bind:value={bulkForm.modelId} aria-label="Model mới">
       <option value="">— chọn model —</option>
       {#each models as m (m.id)}
-        <option value={m.id}>{m.name} ({m.ports} port × {m.memberCount} member, {m.uHeight}U)</option>
+        <option value={String(m.id)}>{m.name} ({m.ports} port × {m.memberCount} member, {m.uHeight}U)</option>
       {/each}
     </select>
     <span class="muted small">Chặn nếu khác số member, bỏ port đang có dây hoặc chồng U</span>
@@ -169,7 +192,9 @@
     count={selected.size}
     noun="switch"
     endpoint="/api/switches/bulk"
-    buildRequest={() => toSwitchBulkRequest(selected, bulkForm)}
+    single={singleRow != null}
+    title={singleRow?.name ?? ''}
+    buildRequest={() => toSwitchBulkRequest(selected, singleRow ? autoTick(bulkForm, singleInit, SWITCH_PAIRS) : bulkForm)}
     onDone={bulkDone}
     onClear={() => selected.clear()}
     fields={bulkFields}

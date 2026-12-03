@@ -11,11 +11,17 @@
    */
   let { kind = 'Data', cidr = '', parent: parentCidr = '', onClose, onDone } = $props();
 
+  // Hôm nay theo giờ máy người dùng, dạng YYYY-MM-DD.
+  function today() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   let clusters = $state([]);
   let zones = $state([]);
   let vlans = $state([]);
   let form = $state({
-    cidr: untrack(() => cidr), parent: untrack(() => parentCidr), kind: untrack(() => kind), link: '', zone: '', vlan: '', gateway: '', status: 'Đang dùng', purpose: '', ticket: '', note: '',
+    cidr: untrack(() => cidr), parent: untrack(() => parentCidr), kind: untrack(() => kind), link: '', zone: '', vlan: '', gateway: '', status: 'Đang dùng', purpose: '', ticket: '', note: '', createdOn: today(),
   });
   let result = $state(null);
   let busy = $state(false);
@@ -123,7 +129,8 @@
       </select>
     </label>
     <label>Mục đích <input bind:value={form.purpose} maxlength="500" /></label>
-    <label>Ticket <input bind:value={form.ticket} maxlength="100" /></label>
+    <label>Mã ticket <input bind:value={form.ticket} maxlength="100" placeholder="(để trống)" /></label>
+    <label>Ngày tạo <input type="date" bind:value={form.createdOn} /></label>
     <label class="full">Ghi chú <input bind:value={form.note} maxlength="500" /></label>
   </div>
 

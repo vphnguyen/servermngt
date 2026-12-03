@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareLocation, hasBulkChange, sectionByRack, toServerBulkRequest, toSwitchBulkRequest } from './bulk.js';
+import { autoTick, compareLocation, hasBulkChange, sectionByRack, SERVER_PAIRS, serverEditForm, toServerBulkRequest, toSwitchBulkRequest } from './bulk.js';
 
 const s = (serial, room, rack, uStart) => ({ serial, room, rack, uStart });
 
@@ -52,5 +52,15 @@ describe('toSwitchBulkRequest', () => {
       setKind: true,
       kind: 'LEAF',
     });
+  });
+});
+
+describe('sửa 1 đối tượng (không tick)', () => {
+  it('autoTick: chỉ trường đổi giá trị mới được gửi', () => {
+    const initial = serverEditForm({ group: 'A', note: null, retired: false, modelId: 3 });
+    const form = { ...initial, group: 'B', modelId: '3' };
+    const req = toServerBulkRequest([7], autoTick(form, initial, SERVER_PAIRS));
+    expect(req).toEqual({ ids: [7], setGroup: true, group: 'B' });
+    expect(hasBulkChange(toServerBulkRequest([7], autoTick(initial, initial, SERVER_PAIRS)))).toBe(false);
   });
 });

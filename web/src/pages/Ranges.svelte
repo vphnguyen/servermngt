@@ -16,6 +16,7 @@
   import RangeDialog from '../lib/ranges/RangeDialog.svelte';
   import RangeEditPanel from '../lib/ranges/RangeEditPanel.svelte';
   import SubnetDialog from '../lib/ranges/SubnetDialog.svelte';
+  import VlanTag from '../lib/ranges/VlanTag.svelte';
   import FindSubnetDialog from '../lib/ranges/FindSubnetDialog.svelte';
   import { deviceText, groupMgmt, vlanText } from '../lib/ranges/subnetView.js';
   import { loadLocations, place } from '../lib/location.svelte.js';
@@ -142,7 +143,8 @@
     { label: 'IP cảnh báo', value: (r) => r.warnings || '' },
     { label: 'Khối còn trống để chia', value: (r) => r.free.join(' ') },
     { label: 'Mục đích', value: (r) => r.purpose },
-    { label: 'Ticket', value: (r) => r.ticket },
+    { label: 'Mã ticket', value: (r) => r.ticket },
+    { label: 'Ngày tạo', value: (r) => r.createdOn },
     { label: 'Ghi chú', value: (r) => r.note },
   ];
 
@@ -351,7 +353,7 @@
 {/snippet}
 
 {#snippet noteCell(r)}
-  <td class="wrap">{[r.purpose, r.note, r.ticket && `Ticket ${r.ticket}`].filter(Boolean).join(' · ')}</td>
+  <td class="wrap">{[r.purpose, r.note, r.ticket && `Mã ticket ${r.ticket}`].filter(Boolean).join(' · ')}</td>
 {/snippet}
 
 {#snippet gridRow(r, pad)}
@@ -400,7 +402,7 @@
               <tr class:picked={selected.has(r.id)}>
                 {@render selCell(r)}
                 <td><div class="cidr">{@render cidrCell(r)}</div></td>
-                <td>{vlanText(r)}</td>
+                <td><VlanTag {r} /></td>
                 <td class="mono">{masterOf(r)}</td>
                 <td>
                   {#each sws as s (s.id)}
@@ -481,7 +483,7 @@
                     {@render cidrCell(r)}
                   </div>
                 </td>
-                <td>{vlanText(r)}</td>
+                <td><VlanTag {r} /></td>
                 <td>{r.zone ?? ''}</td>
                 <td class="mono">{masterOf(r)}</td>
                 <td>{deviceText(r)}</td>
