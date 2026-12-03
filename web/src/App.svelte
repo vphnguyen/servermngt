@@ -17,7 +17,7 @@
     { id: 'overview', label: 'Tổng quan', hash: '#/' },
     { id: 'server', label: 'Server', hash: '#/server' },
     { id: 'rack', label: 'Layout', hash: '#/rack' },
-    { id: 'range', label: 'Range / VLAN', hash: '#/range' },
+    { id: 'range', label: 'Subnet / Zone', hash: '#/range' },
     { id: 'switch', label: 'Switch', hash: '#/switch' },
     { id: 'history', label: 'Lịch sử', hash: '#/history' },
     { id: 'settings', label: 'Settings', hash: '#/settings' },

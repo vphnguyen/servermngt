@@ -1,0 +1,146 @@
+<script>
+  import { onMount, untrack } from 'svelte';
+  import { api } from '../api.js';
+  import Modal from '../Modal.svelte';
+  import SaveResult from './SaveResult.svelte';
+  import { createRow, LINK_ANYCAST, LINK_PARENT, LINK_UNLINKED, RANGE_STATUSES } from './rangeForm.js';
+
+  /**
+   * Thêm một subnet. Kiểm tra giống import Excel (CIDR, Master Subnet, gateway, Anycast không có zone…).
+   * `kind`: loại mặc định theo tab đang mở.
+   */
+  let { kind = 'Data', onClose, onDone } = $props();
+
+  let clusters = $state([]);
+  let zones = $state([]);
+  let form = $state({
+    cidr: '', parent: '', kind: untrack(() => kind), link: '', zone: '', vlan: '', gateway: '', status: 'Đang dùng', purpose: '', ticket: '', note: '',
+  });
+  let result = $state(null);
+  let busy = $state(false);
+  let error = $state('');
+
+  onMount(async () => {
+    try {
+      const [c, z] = await Promise.all([api('/api/clusters'), api('/api/zones')]);
+      clusters = c;
+      zones = z.map((x) => x.name);
+    } catch (err) {
+      error = err.message;
+    }
+  });
+
+  const anycast = $derived(form.link === LINK_ANYCAST);
+
+  $effect(() => {
+    void JSON.stringify(form);
+    result = null;
+    error = '';
+  });
+
+  const ready = $derived(form.cidr.trim() && form.kind && form.link);
+  const canSave = $derived(result && result.ranges.errors === 0 && result.ranges.created > 0);
+
+  async function send(preview) {
+    busy = true;
+    error = '';
+    try {
+      const res = await api(preview ? '/api/ranges/save/preview' : '/api/ranges/save', { method: 'POST', body: { rows: [createRow(form)] } });
+      if (preview) result = res;
+      else onDone?.(res);
+    } catch (err) {
+      error = err.message;
+      if (err.data?.result) result = err.data.result;
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<Modal title="Thêm subnet" {onClose}>
+  <div class="form">
+    <label>
+      CIDR
+      <!-- svelte-ignore a11y_autofocus -->
+      <input bind:value={form.cidr} placeholder="10.0.12.0/24" class="mono" autofocus />
+    </label>
+    <label>
+      Loại
+      <select bind:value={form.kind}>
+        <option value="Data">Data</option>
+        <option value="Mgmt">Mgmt</option>
+      </select>
+    </label>
+    <label>
+      Gắn với
+      <select bind:value={form.link}>
+        <option value="">— chọn —</option>
+        <optgroup label="Cụm switch (cấp IP cho server)">
+          {#each clusters as c (c.id)}<option value={c.name}>{c.name}</option>{/each}
+        </optgroup>
+        <option value={LINK_UNLINKED}>{LINK_UNLINKED}</option>
+        <option value={LINK_ANYCAST}>{LINK_ANYCAST}</option>
+        <option value={LINK_PARENT}>Master Subnet (chỉ chứa subnet con)</option>
+      </select>
+    </label>
+    <label>
+      Master Subnet
+      <input bind:value={form.parent} placeholder="Để trống: tự chọn dải nhỏ nhất chứa nó" class="mono" />
+    </label>
+    <label>
+      Zone
+      <input bind:value={form.zone} list="zone-list" disabled={anycast} placeholder={anycast ? 'Anycast không có zone' : 'Chọn hoặc gõ zone mới'} />
+      <datalist id="zone-list">{#each zones as z (z)}<option value={z}></option>{/each}</datalist>
+    </label>
+    <label>VLAN <input bind:value={form.vlan} maxlength="100" /></label>
+    <label>Gateway <input bind:value={form.gateway} placeholder="Để trống nếu chưa có" class="mono" /></label>
+    <label>
+      Trạng thái
+      <select bind:value={form.status}>
+        <option value="">(không ghi)</option>
+        {#each RANGE_STATUSES as s (s)}<option value={s}>{s}</option>{/each}
+      </select>
+    </label>
+    <label>Mục đích <input bind:value={form.purpose} maxlength="500" /></label>
+    <label>Ticket <input bind:value={form.ticket} maxlength="100" /></label>
+    <label class="full">Ghi chú <input bind:value={form.note} maxlength="500" /></label>
+  </div>
+
+  {#if result}<SaveResult {result} />{/if}
+  {#if error}<div class="error-box" role="alert">{error}</div>{/if}
+
+  {#snippet footer()}
+    <button onclick={onClose} disabled={busy}>Hủy</button>
+    {#if canSave}
+      <button class="primary" onclick={() => send(false)} disabled={busy}>{busy ? 'Đang lưu…' : 'Thêm subnet'}</button>
+    {:else}
+      <button class="primary" onclick={() => send(true)} disabled={busy || !ready}>{busy ? 'Đang kiểm tra…' : 'Xem tác động'}</button>
+    {/if}
+  {/snippet}
+</Modal>
+
+<style>
+  .form {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 8px 0 12px;
+  }
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  label select,
+  label input {
+    color: var(--text);
+  }
+
+  .full {
+    grid-column: 1 / -1;
+  }
+</style>

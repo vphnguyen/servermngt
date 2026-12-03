@@ -145,18 +145,44 @@ func (s *ImportSummary) count(action string) {
 
 // PreviewImport kiểm tra và tính kết quả import mà không ghi gì.
 func PreviewImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData) (ImportResult, error) {
-	return runImport(ctx, d, actor, data, false)
+	return runImport(ctx, d, actor, data, false, srcExcel)
 }
 
 // ApplyImport lưu import. Có dòng lỗi → không lưu, trả RuleError kèm kết quả.
 func ApplyImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData) (ImportResult, error) {
-	return runImport(ctx, d, actor, data, true)
+	return runImport(ctx, d, actor, data, true, srcExcel)
 }
 
-func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData, commit bool) (ImportResult, error) {
+// PreviewSaveRanges kiểm tra việc thêm / sửa subnet trên web (cùng quy tắc với import) mà không ghi gì.
+func PreviewSaveRanges(ctx context.Context, d *db.DB, actor audit.Actor, rows []ImportRange) (ImportResult, error) {
+	return runImport(ctx, d, actor, ImportData{Ranges: rows}, false, srcWeb)
+}
+
+// SaveRanges thêm / sửa subnet trên web: mỗi dòng theo CIDR, ô trống = giữ nguyên, ClearMark = xóa giá trị.
+func SaveRanges(ctx context.Context, d *db.DB, actor audit.Actor, rows []ImportRange) (ImportResult, error) {
+	return runImport(ctx, d, actor, ImportData{Ranges: rows}, true, srcWeb)
+}
+
+// importSource phân biệt import Excel với thêm / sửa subnet trên web: cùng quy tắc, khác nhãn lịch sử và lời báo.
+type importSource struct {
+	suffix  string // gắn sau hành động trong lịch sử từng đối tượng
+	action  string // dòng lịch sử tổng ("" = không ghi)
+	empty   string // báo khi không có dòng nào
+	noop    string // báo khi không có thay đổi
+	fixHint string // cách sửa khi còn lỗi
+}
+
+var (
+	srcExcel = importSource{" (import Excel)", "Import Excel",
+		"File không có dòng dữ liệu nào ở sheet Server hoặc Range", "File không có thay đổi nào so với dữ liệu hiện tại", "sửa file rồi tải lên lại"}
+	srcWeb = importSource{"", "",
+		"Chưa có subnet nào", "Không có thay đổi nào so với dữ liệu hiện tại", "sửa rồi thử lại"}
+)
+
+func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData, commit bool, src importSource) (ImportResult, error) {
 	res := ImportResult{Rows: []ImportRowResult{}, ZonesNew: []string{}, RacksOver: []RackPowerChange{}}
 	if len(data.Servers) == 0 && len(data.Ranges) == 0 {
-		return res, ruleErr("File không có dòng dữ liệu nào ở sheet Server hoặc Range")
+		return res, ruleErr("%s", src.empty)
 	}
 	if len(data.Servers) > MaxImportRows || len(data.Ranges) > MaxImportRows {
 		return res, ruleErr("Mỗi sheet tối đa %d dòng", MaxImportRows)
@@ -171,7 +197,7 @@ func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData
 	if err != nil {
 		return res, err
 	}
-	imp := &importer{ctx: ctx, tx: tx, actor: actor, res: &res}
+	imp := &importer{ctx: ctx, tx: tx, actor: actor, res: &res, suffix: src.suffix}
 	// Range trước: server không phụ thuộc range, nhưng giữ thứ tự cố định cho dễ đọc.
 	if err := imp.ranges(data.Ranges); err != nil {
 		return res, err
@@ -198,16 +224,18 @@ func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData
 		return res, nil
 	}
 	if res.HasErrors() {
-		return res, ruleErr("Không lưu được: còn %d dòng lỗi, sửa file rồi tải lên lại", res.Servers.Errors+res.Ranges.Errors)
+		return res, ruleErr("Không lưu được: còn %d dòng lỗi, %s", res.Servers.Errors+res.Ranges.Errors, src.fixHint)
 	}
 	if res.Servers.Created+res.Servers.Updated+res.Ranges.Created+res.Ranges.Updated == 0 {
-		return res, ruleErr("File không có thay đổi nào so với dữ liệu hiện tại")
+		return res, ruleErr("%s", src.noop)
 	}
-	if err := audit.Record(ctx, tx, audit.Entry{
-		Actor: actor, ObjectType: "import", Action: "Import Excel",
-		New: map[string]any{"server": res.Servers.vi(), "range": res.Ranges.vi()},
-	}); err != nil {
-		return res, err
+	if src.action != "" {
+		if err := audit.Record(ctx, tx, audit.Entry{
+			Actor: actor, ObjectType: "import", Action: src.action,
+			New: map[string]any{"server": res.Servers.vi(), "range": res.Ranges.vi()},
+		}); err != nil {
+			return res, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return res, err
@@ -219,8 +247,9 @@ func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData
 type importer struct {
 	ctx   context.Context
 	tx    *sql.Tx
-	actor audit.Actor
-	res   *ImportResult
+	actor  audit.Actor
+	res    *ImportResult
+	suffix string // " (import Excel)" hoặc "" khi sửa trên web
 }
 
 func (im *importer) add(r ImportRowResult) {
@@ -413,7 +442,7 @@ SELECT s.id, s.serial, m.name, s.group_name, s.note, s.rack_id, s.u_start, s.man
 				nullStr(newGroup), nullStr(newNote), id); err != nil {
 				return err
 			}
-			if err := im.record("server", id, "Sửa (import Excel)", oldV, newV); err != nil {
+			if err := im.record("server", id, "Sửa"+im.suffix, oldV, newV); err != nil {
 				return err
 			}
 			r.Action = ImportUpdate
@@ -490,7 +519,7 @@ func (im *importer) createServer(in ImportServer, r *ImportRowResult, models map
 	}
 	*units = append(*units, UnitItem{Kind: "server", ID: id, Label: in.Serial, ModelID: m.id, RackID: rack.id,
 		Rack: rack.label, UCount: rack.uCount, UStart: u, UHeight: m.uHeight})
-	if err := im.record("server", id, "Thêm server (import Excel)", nil,
+	if err := im.record("server", id, "Thêm server"+im.suffix, nil,
 		map[string]any{"serial": in.Serial, "model": m.name, "vị trí": loc, "nhóm": group, "ghi chú": note}); err != nil {
 		return err
 	}
@@ -750,6 +779,15 @@ func (im *importer) ranges(rows []ImportRange) error {
 		} else if in.Zone != "" {
 			next.zone = in.Zone
 		}
+		// Subnet hoặc thuộc một zone, hoặc là Anycast (quyết định 2026-12-03). Đổi sang Anycast mà không ghi zone → tự bỏ zone.
+		// Dữ liệu cũ vừa Anycast vừa có zone chỉ bị báo khi dòng này đụng tới Gắn với / Zone.
+		if next.link == "Anycast" && next.zone != "" && (in.Link != "" || in.Zone != "") {
+			if in.Zone == "" {
+				next.zone = ""
+			} else {
+				r.Errors = append(r.Errors, "Subnet Anycast không thuộc zone nào: bỏ trống Zone hoặc chọn Gắn với khác")
+			}
+		}
 
 		// Quy tắc với range đang có IP: không đổi loại, không đổi cách gắn; gateway không trùng IP đã cấp.
 		if cur != nil && cur.used > 0 {
@@ -790,7 +828,7 @@ func (im *importer) ranges(rows []ImportRange) error {
 				}
 				zname = next.zone
 				im.res.ZonesNew = append(im.res.ZonesNew, zname)
-				if err := im.record("zone", zid, "Thêm zone (import Excel)", nil, map[string]any{"tên": zname}); err != nil {
+				if err := im.record("zone", zid, "Thêm zone"+im.suffix, nil, map[string]any{"tên": zname}); err != nil {
 					return err
 				}
 			} else if err != nil {
@@ -833,7 +871,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			if p := parentCIDR(next.parentID); p != "" {
 				r.Changes = append(r.Changes, "Dải mẹ: "+p)
 			}
-			if err := im.record("range", next.id, "Thêm range (import Excel)", nil, map[string]any{
+			if err := im.record("range", next.id, "Thêm range"+im.suffix, nil, map[string]any{
 				"cidr": it.prefix.String(), "loại": next.kind, "gắn với": next.linkText(), "dải mẹ": parentCIDR(next.parentID),
 				"vlan": next.vlan, "zone": next.zone, "gateway": next.gateway, "trạng thái": next.status,
 			}); err != nil {
@@ -873,7 +911,7 @@ UPDATE ip_ranges SET parent_id = ?, vlan_name = ?, kind = ?, zone_id = ?, link =
 			nullStr(next.status), nullStr(next.purpose), nullStr(next.ticket), nullStr(next.note), cur.id); err != nil {
 			return err
 		}
-		if err := im.record("range", cur.id, "Sửa range (import Excel)", oldV, newV); err != nil {
+		if err := im.record("range", cur.id, "Sửa range"+im.suffix, oldV, newV); err != nil {
 			return err
 		}
 		*cur = next

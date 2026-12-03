@@ -2,7 +2,7 @@ export const LINK_LABEL = {
   Cluster: 'Cụm switch',
   Unlinked: 'Chưa gắn',
   Anycast: 'Anycast',
-  Parent: 'Range mẹ',
+  Parent: 'Master Subnet',
 };
 
 /**

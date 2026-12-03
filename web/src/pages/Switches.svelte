@@ -6,9 +6,14 @@
   import { loc } from '../lib/settings.svelte.js';
   import { toSwitchBulkRequest } from '../lib/bulk.js';
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
+  import SwitchDialog from '../lib/SwitchDialog.svelte';
 
   let { user } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
+  // Chế độ chỉnh sửa: chỉ khi bật mới hiện ô chọn từng switch để sửa một / hàng loạt.
+  let editing = $state(false);
+  let adding = $state(false);
+  const canBulk = $derived(isAdmin && editing);
 
   const SEARCH_FIELDS = ['name', 'cluster', 'kind', 'model', 'location', 'locationShort'];
   const KINDS = ['LEAF', 'Optical pair', 'Management'];
@@ -81,6 +86,17 @@
     await load();
   }
 
+  function toggleEditing() {
+    editing = !editing;
+    if (!editing) selected.clear();
+  }
+
+  async function added(res) {
+    adding = false;
+    notice = `Đã thêm switch ${res.to}`;
+    await load();
+  }
+
   function usage(s) {
     const usable = s.portsTotal - s.portsUnusable;
     return usable > 0 ? s.portsUsed / usable : 0;
@@ -95,6 +111,10 @@
       <option value={c}>Cụm {c}</option>
     {/each}
   </select>
+  {#if isAdmin}
+    <button class="primary" onclick={() => (adding = true)}>+ Thêm switch</button>
+    <button class:active={editing} aria-pressed={editing} onclick={toggleEditing}>{editing ? 'Xong' : 'Chỉnh sửa'}</button>
+  {/if}
   {#if notice}<span class="ok" role="status">{notice}</span>{/if}
   <span class="count">
     {#if selected.size > 0}<b>{selected.size} đã chọn</b> ·{/if}
@@ -129,7 +149,7 @@
   </div>
 {/snippet}
 
-{#if isAdmin && selected.size > 0}
+{#if canBulk && selected.size > 0}
   <BulkPanel
     count={selected.size}
     noun="switch"
@@ -141,6 +161,8 @@
   />
 {/if}
 
+{#if adding}<SwitchDialog onClose={() => (adding = false)} onDone={added} />{/if}
+
 {#if error}
   <div class="error-box" role="alert">{error}</div>
 {:else}
@@ -148,7 +170,7 @@
     <table>
       <thead>
         <tr>
-          {#if isAdmin}
+          {#if canBulk}
             <th class="sel">
               <input
                 type="checkbox"
@@ -176,7 +198,7 @@
         {:else}
           {#each visible as s (s.id)}
             <tr class:picked={selected.has(s.id)}>
-              {#if isAdmin}
+              {#if canBulk}
                 <td class="sel">
                   <input type="checkbox" aria-label="Chọn switch {s.name}" checked={selected.has(s.id)} onchange={() => toggleOne(s.id)} />
                 </td>
