@@ -22,14 +22,14 @@
 
   const PREF_ROOM = 'servermngt.racks.room';
   const PREF_FIELDS = 'servermngt.racks.fields';
-  const PREF_STACKED = 'servermngt.racks.stacked';
+  const PREF_HORIZONTAL = 'servermngt.racks.horizontal';
   const UNIT_PX = 15; // chiều cao 1U trong Rack view
   const LINE_PX = 11; // chiều cao 1 dòng chữ trên server
 
   let fields = $state(validFields(loadPref(PREF_FIELDS, null)));
-  // Rack view: xếp mỗi dãy một hàng (dọc) thay vì mọi dãy trên một hàng ngang.
-  let stacked = $state(loadPref(PREF_STACKED, false) === true);
-  $effect(() => savePref(PREF_STACKED, stacked));
+  // Rack view: mặc định mỗi dãy một hàng (xếp dọc); tick "chiều ngang" thì mọi dãy nằm trên một hàng ngang.
+  let horizontal = $state(loadPref(PREF_HORIZONTAL, false) === true);
+  $effect(() => savePref(PREF_HORIZONTAL, horizontal));
 
   function toggleField(id) {
     fields = validFields(fields.includes(id) ? fields.filter((f) => f !== id) : [...fields, id]);
@@ -157,9 +157,6 @@
   </select>
 
   {#if mode === 'wide'}
-    <label class="stack-toggle" title="Mỗi dãy rack một hàng, giống Overview">
-      <input type="checkbox" bind:checked={stacked} /> Xếp dãy theo chiều dọc
-    </label>
     <fieldset class="fields">
       <legend>Hiện trên server:</legend>
       {#each SERVER_FIELDS as f (f.id)}
@@ -173,6 +170,12 @@
     {#if overCount > 0}<span class="badge danger">{overCount} vượt ngưỡng</span>{/if}
     {#if nearCount > 0}<span class="badge warn">{nearCount} gần ngưỡng</span>{/if}
   </span>
+
+  {#if mode === 'wide'}
+    <label class="stack-toggle" title="Mọi dãy rack nằm trên một hàng ngang, cuộn ngang để xem">
+      <input type="checkbox" bind:checked={horizontal} /> Xếp dãy theo chiều ngang
+    </label>
+  {/if}
 </div>
 
 {#snippet powerBar(r)}
@@ -225,7 +228,7 @@
     </section>
   {/each}
 {:else}
-  <div class="wide" class:stacked style:--u="{UNIT_PX}px">
+  <div class="wide" class:stacked={!horizontal} style:--u="{UNIT_PX}px">
     {#each rows as g (g.row)}
     <div class="wide-row" role="group" aria-label="Dãy {g.row || 'khác'}">
       <div class="wide-row-title">{g.row ? `Dãy ${g.row}` : 'Khác'}</div>

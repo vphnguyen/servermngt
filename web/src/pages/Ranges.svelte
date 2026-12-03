@@ -1,16 +1,42 @@
 <script>
   import { onMount } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api.js';
   import { buildRangeTree, flattenTree, LINK_LABEL } from '../lib/ranges.js';
-  import { matches, naturalCompare } from '../lib/text.js';
+  import { canOperate, matches, naturalCompare } from '../lib/text.js';
   import { csvFileName, downloadText, toCSV } from '../lib/csv.js';
   import DataMenu from '../lib/import/DataMenu.svelte';
   import ImportDialog from '../lib/import/ImportDialog.svelte';
   import IPGrid from '../lib/ranges/IPGrid.svelte';
   import Zones from '../lib/ranges/Zones.svelte';
+  import RangeDialog from '../lib/ranges/RangeDialog.svelte';
+  import RangeEditPanel from '../lib/ranges/RangeEditPanel.svelte';
 
   let { user } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
+  const canEdit = $derived(canOperate(user));
+  // Chế độ chỉnh sửa: chỉ khi bật mới hiện ô chọn từng subnet để sửa một / hàng loạt.
+  let editing = $state(false);
+  let adding = $state(false);
+  const selected = new SvelteSet();
+  const canBulk = $derived(canEdit && editing);
+  const selectedRanges = $derived(rows.filter((r) => selected.has(r.id)));
+  const colspan = $derived(canBulk ? 9 : 8);
+
+  function toggleEditing() {
+    editing = !editing;
+    if (!editing) selected.clear();
+  }
+
+  function toggleOne(id) {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+  }
+
+  async function saved(res, what) {
+    notice = `Đã ${what}: thêm ${res.ranges.created}, sửa ${res.ranges.updated} subnet`;
+    await load();
+  }
 
   const SEARCH_FIELDS = ['cidr', 'vlan', 'zone', 'cluster', 'purpose', 'note', 'ticket', 'status'];
 
@@ -59,7 +85,7 @@
   // Xuất CSV: range của tab đang chọn, theo bộ lọc, xếp theo địa chỉ.
   const CSV_COLUMNS = [
     { label: 'CIDR', value: (r) => r.cidr },
-    { label: 'Dải mẹ', value: (r) => rows.find((x) => x.id === r.parentId)?.cidr },
+    { label: 'Master Subnet', value: (r) => rows.find((x) => x.id === r.parentId)?.cidr },
     { label: 'VLAN', value: (r) => r.vlan },
     { label: 'Loại', value: (r) => r.kind },
     { label: 'Zone', value: (r) => r.zone },
@@ -107,6 +133,7 @@
 
   function selectTab(k) {
     kind = k;
+    selected.clear();
     if (zone && !rows.some((r) => r.kind === k && r.zone === zone)) zone = '';
   }
 
@@ -143,12 +170,12 @@
 </script>
 
 <div class="tabs" role="tablist" aria-label="Loại range">
-  {#each [['Data', 'Range Data'], ['Mgmt', 'Range MGMT']] as [k, label] (k)}
+  {#each [['Data', 'Subnet Data'], ['Mgmt', 'Subnet MGMT']] as [k, label] (k)}
     <button role="tab" aria-selected={kind === k} class:active={kind === k} onclick={() => selectTab(k)}>
       {label} <span class="badge">{counts[k]}</span>
     </button>
   {/each}
-  <button role="tab" aria-selected={kind === 'Zone'} class:active={kind === 'Zone'} onclick={() => (kind = 'Zone')}>Zone / VLAN</button>
+  <button role="tab" aria-selected={kind === 'Zone'} class:active={kind === 'Zone'} onclick={() => (kind = 'Zone')}>Zone</button>
 </div>
 
 {#if kind === 'Zone'}
@@ -175,11 +202,27 @@
   <button onclick={expandAll} disabled={filtering}>Mở hết</button>
   <button onclick={collapseAll} disabled={filtering}>Thu gọn</button>
   <DataMenu count={matchCount} noun="range" onCsv={exportCsv} onImport={isAdmin ? () => (importing = true) : null} />
+  {#if canEdit}
+    <button class="primary" onclick={() => (adding = true)}>+ Thêm subnet</button>
+    <button aria-pressed={editing} onclick={toggleEditing}>{editing ? 'Xong' : 'Chỉnh sửa'}</button>
+  {/if}
   {#if notice}<span class="ok" role="status">{notice}</span>{/if}
   <span class="count">
     {#if filtering}{matchCount} / {tabRows.length} range khớp{:else}{tree.length} range gốc · {tabRows.length} range{/if}
   </span>
 </div>
+
+{#if adding}
+  <RangeDialog
+    kind={kind === 'Mgmt' ? 'Mgmt' : 'Data'}
+    onClose={() => (adding = false)}
+    onDone={(res) => { adding = false; saved(res, 'thêm subnet'); }}
+  />
+{/if}
+
+{#if canBulk && selected.size > 0}
+  <RangeEditPanel ranges={selectedRanges} onClear={() => selected.clear()} onDone={(res) => { selected.clear(); saved(res, 'lưu'); }} />
+{/if}
 
 {#if error}
   <div class="error-box" role="alert">{error}</div>
@@ -188,7 +231,8 @@
     <table>
       <thead>
         <tr>
-          <th>Range</th>
+          {#if canBulk}<th class="sel" aria-label="Chọn"></th>{/if}
+          <th>Subnet</th>
           <th>VLAN</th>
           <th>Zone</th>
           <th>Gắn với</th>
@@ -200,13 +244,18 @@
       </thead>
       <tbody>
         {#if loading}
-          <tr><td colspan="8" class="empty">Đang tải…</td></tr>
+          <tr><td {colspan} class="empty">Đang tải…</td></tr>
         {:else if lines.length === 0}
-          <tr><td colspan="8" class="empty">Không có range nào khớp bộ lọc</td></tr>
+          <tr><td {colspan} class="empty">Không có range nào khớp bộ lọc</td></tr>
         {:else}
           {#each lines as { r, depth, open, dim } (r.id)}
             {@const u = usage(r)}
-            <tr class:root={depth === 0} class:dim>
+            <tr class:root={depth === 0} class:dim class:picked={selected.has(r.id)}>
+              {#if canBulk}
+                <td class="sel">
+                  <input type="checkbox" aria-label="Chọn subnet {r.cidr}" checked={selected.has(r.id)} onchange={() => toggleOne(r.id)} />
+                </td>
+              {/if}
               <td style:padding-left="{12 + depth * 22}px">
                 <div class="cidr">
                 {#if r.childCount > 0}
@@ -281,7 +330,7 @@
             </tr>
             {#if ipOpen === r.id}
               <tr class="grid-row">
-                <td colspan="8" style:padding-left="{34 + depth * 22}px">
+                <td {colspan} style:padding-left="{34 + depth * 22}px">
                   {#key r.id}<IPGrid rangeId={r.id} />{/key}
                 </td>
               </tr>
@@ -299,6 +348,21 @@
 {/if}
 
 <style>
+  tr.picked td {
+    background: var(--accent-soft);
+  }
+
+  th.sel,
+  td.sel {
+    width: 1%;
+    padding-right: 0;
+  }
+
+  .sel input {
+    min-height: auto;
+    cursor: pointer;
+  }
+
   .ipbtn {
     min-height: 22px;
     padding: 0 6px;

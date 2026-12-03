@@ -34,6 +34,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/me", a.require(auth.RoleViewer, a.me))
 	a.registerAdmin(mux)
 	a.registerOps(mux)
+	a.registerCreate(mux)
 	mux.Handle("GET /api/servers", a.require(auth.RoleViewer, a.servers))
 	mux.Handle("GET /api/switches", a.require(auth.RoleViewer, a.switches))
 	mux.Handle("GET /api/racks", a.require(auth.RoleViewer, a.racks))

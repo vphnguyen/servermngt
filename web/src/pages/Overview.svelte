@@ -121,7 +121,7 @@
     <section class="card" aria-labelledby="h-ip">
       <div class="head">
         <h2 id="h-ip">IP</h2>
-        <a href="#/range">Range / VLAN →</a>
+        <a href="#/range">Subnet / Zone →</a>
       </div>
       <dl class="facts">
         <div><dt>Range</dt><dd>{ov.ranges.total}</dd></div>

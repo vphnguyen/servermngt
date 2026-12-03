@@ -1,0 +1,61 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/vphnguyen/servermngt/internal/audit"
+	"github.com/vphnguyen/servermngt/internal/auth"
+	"github.com/vphnguyen/servermngt/internal/db"
+	"github.com/vphnguyen/servermngt/internal/domain"
+)
+
+// registerCreate: thêm switch (Quản trị, như sửa switch), thêm / sửa subnet trên web (Vận hành, như import Excel).
+func (a *API) registerCreate(mux *http.ServeMux) {
+	mux.Handle("POST /api/switches/preview", a.require(auth.RoleAdmin, a.switchCreateHandler(domain.PreviewCreateSwitch, http.StatusOK)))
+	mux.Handle("POST /api/switches", a.require(auth.RoleAdmin, a.switchCreateHandler(domain.CreateSwitch, http.StatusCreated)))
+	mux.Handle("POST /api/ranges/save/preview", a.require(auth.RoleOperator, a.rangeSaveHandler(domain.PreviewSaveRanges)))
+	mux.Handle("POST /api/ranges/save", a.require(auth.RoleOperator, a.rangeSaveHandler(domain.SaveRanges)))
+}
+
+func (a *API) switchCreateHandler(fn func(context.Context, *db.DB, audit.Actor, domain.SwitchCreate) (domain.PlaceImpact, error), status int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req domain.SwitchCreate
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		imp, err := fn(r.Context(), a.DB, actorOf(r), req)
+		if err != nil {
+			a.domainError(w, r, err)
+			return
+		}
+		writeJSON(w, status, imp)
+	}
+}
+
+// rangeSaveHandler nhận {"rows": [...]} cùng dạng dòng sheet Range; lỗi theo dòng trả kèm kết quả (409).
+func (a *API) rangeSaveHandler(fn func(context.Context, *db.DB, audit.Actor, []domain.ImportRange) (domain.ImportResult, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Rows []domain.ImportRange `json:"rows"`
+		}
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		for i := range req.Rows {
+			req.Rows[i].Row = i + 1
+		}
+		res, err := fn(r.Context(), a.DB, actorOf(r), req.Rows)
+		var re *domain.RuleError
+		if errors.As(err, &re) && len(res.Rows) > 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": re.Msg, "result": res})
+			return
+		}
+		if err != nil {
+			a.domainError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}
+}

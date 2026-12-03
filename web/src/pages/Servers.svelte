@@ -23,6 +23,9 @@
 
   let { user } = $props();
   const canEdit = $derived(canOperate(user));
+  // Chế độ chỉnh sửa: chỉ khi bật mới hiện ô chọn từng server để sửa một / hàng loạt.
+  let editing = $state(false);
+  const canBulk = $derived(canEdit && editing);
 
   const SEARCH_FIELDS = ['serial', 'group', 'model', 'location', 'locationShort', 'note', 'ipText', 'switchText'];
   const PREF_COLS = 'servermngt.servers.columns';
@@ -142,7 +145,7 @@
   const sectioned = $derived(!sort || sort.id === 'location');
   const sections = $derived(sectioned ? sectionByRack(visible) : [{ key: null, items: visible }]);
   const indexOf = $derived(new Map(visible.map((s, i) => [s.id, i])));
-  const colspan = $derived(shown.length + (canEdit ? 1 : 0));
+  const colspan = $derived(shown.length + (canBulk ? 1 : 0));
 
   const allVisibleSelected = $derived(visible.length > 0 && visible.every((s) => selected.has(s.id)));
 
@@ -156,6 +159,17 @@
   function toggleOne(id) {
     if (selected.has(id)) selected.delete(id);
     else selected.add(id);
+  }
+
+  function toggleEditing() {
+    editing = !editing;
+    if (!editing) selected.clear();
+  }
+
+  // Đang chỉnh sửa: bấm dòng để chọn / bỏ chọn; không thì mở trang chi tiết.
+  function rowClick(id) {
+    if (canBulk) toggleOne(id);
+    else open(id);
   }
 
   async function bulkDone(res) {
@@ -327,7 +341,10 @@
     {/if}
   </div>
 
-  {#if canEdit}<button class="primary" onclick={() => (placing = { mode: 'create', server: null })}>+ Thêm server</button>{/if}
+  {#if canEdit}
+    <button class="primary" onclick={() => (placing = { mode: 'create', server: null })}>+ Thêm server</button>
+    <button aria-pressed={editing} onclick={toggleEditing}>{editing ? 'Xong' : 'Chỉnh sửa'}</button>
+  {/if}
   <DataMenu count={visible.length} noun="server" onCsv={exportCsv} onImport={canEdit ? () => (importing = true) : null} />
 
   {#if notice}<span class="ok" role="status">{notice}</span>{/if}
@@ -441,7 +458,7 @@
   </fieldset>
 {/snippet}
 
-{#if canEdit && selected.size > 0}
+{#if canBulk && selected.size > 0}
   <BulkPanel
     count={selected.size}
     noun="server"
@@ -468,7 +485,7 @@
     <table>
       <thead>
         <tr>
-          {#if canEdit}
+          {#if canBulk}
             <th class="sel">
               <input
                 type="checkbox"
@@ -516,7 +533,7 @@
               {@const allSel = sec.items.every((s) => selected.has(s.id))}
               <tr class="section">
                 <td {colspan}>
-                  {#if canEdit}
+                  {#if canBulk}
                     <input
                       type="checkbox"
                       aria-label="Chọn mọi server của {sec.key || 'nhóm chưa có vị trí'}"
@@ -530,8 +547,8 @@
               </tr>
             {/if}
             {#each sec.items as s (s.id)}
-              <tr class="clickable" class:picked={selected.has(s.id)} onclick={() => open(s.id)}>
-                {#if canEdit}
+              <tr class="clickable" class:picked={selected.has(s.id)} onclick={() => rowClick(s.id)}>
+                {#if canBulk}
                   <td class="sel">
                     <input
                       type="checkbox"
