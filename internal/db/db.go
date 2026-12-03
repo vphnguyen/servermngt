@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite" // driver "sqlite", pure Go
 )
@@ -18,38 +20,103 @@ import (
 //
 // Lưu ý: W chỉ có 1 kết nối. Không giữ *sql.Rows của W mở trong lúc gọi
 // thêm lệnh khác trên W, sẽ bị treo. Đọc thông thường dùng R.
+//
+// Restore thay file DB khi app đang chạy: mọi request giữ Hold() trong lúc chạy,
+// Replace() chờ các request đó xong rồi mới đóng/mở lại W và R.
 type DB struct {
-	W *sql.DB
-	R *sql.DB
+	W    *sql.DB
+	R    *sql.DB
+	Path string // file SQLite
+
+	gate sync.RWMutex
 }
 
 const pragmas = "_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
 
 // Open mở (hoặc tạo) file SQLite tại path.
 func Open(path string) (*DB, error) {
-	base := "file:" + filepath.ToSlash(path) + "?" + pragmas
-
-	w, err := sql.Open("sqlite", base+"&_txlock=immediate")
+	w, r, err := openPools(path)
 	if err != nil {
 		return nil, err
+	}
+	return &DB{W: w, R: r, Path: path}, nil
+}
+
+func openPools(path string) (w, r *sql.DB, err error) {
+	base := "file:" + filepath.ToSlash(path) + "?" + pragmas
+
+	w, err = sql.Open("sqlite", base+"&_txlock=immediate")
+	if err != nil {
+		return nil, nil, err
 	}
 	w.SetMaxOpenConns(1)
 	w.SetMaxIdleConns(1)
 	w.SetConnMaxLifetime(0)
 
-	r, err := sql.Open("sqlite", base)
+	r, err = sql.Open("sqlite", base)
 	if err != nil {
 		w.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	r.SetMaxOpenConns(max(4, runtime.NumCPU()))
 
-	d := &DB{W: w, R: r}
 	if err := w.Ping(); err != nil {
-		d.Close()
-		return nil, fmt.Errorf("mở DB %s: %w", path, err)
+		r.Close()
+		w.Close()
+		return nil, nil, fmt.Errorf("mở DB %s: %w", path, err)
 	}
-	return d, nil
+	return w, r, nil
+}
+
+// Hold giữ DB không bị thay (Replace) trong lúc dùng. Gọi hàm trả về để nhả.
+func (d *DB) Hold() (release func()) {
+	d.gate.RLock()
+	return d.gate.RUnlock
+}
+
+// Replace thay file DB bằng newFile (đã kiểm tra) khi app đang chạy:
+// chờ mọi Hold() nhả, đóng W/R, đổi tên file hiện tại thành keepAs (giữ lại để cứu),
+// xóa -wal/-shm, đưa newFile vào chỗ, mở lại. Lỗi khi mở lại → trả file cũ về.
+// Không được gọi trong lúc đang giữ Hold().
+func (d *DB) Replace(newFile, keepAs string) error {
+	d.gate.Lock()
+	defer d.gate.Unlock()
+
+	// Checkpoint để file chính đầy đủ trước khi giữ lại bản cũ.
+	_, _ = d.W.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	_ = d.Close() // lỗi đóng (hiếm) sẽ lộ ra ở bước đổi tên file bên dưới
+	reopen := func() error {
+		w, r, err := openPools(d.Path)
+		if err != nil {
+			return err
+		}
+		d.W, d.R = w, r
+		return nil
+	}
+	if err := os.Rename(d.Path, keepAs); err != nil {
+		_ = reopen()
+		return fmt.Errorf("giữ lại DB hiện tại: %w", err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		_ = os.Remove(d.Path + suffix)
+	}
+	if err := os.Rename(newFile, d.Path); err != nil {
+		_ = os.Rename(keepAs, d.Path)
+		_ = reopen()
+		return fmt.Errorf("đưa bản restore vào chỗ: %w", err)
+	}
+	if err := reopen(); err != nil {
+		_ = os.Remove(d.Path)
+		for _, suffix := range []string{"-wal", "-shm"} {
+			_ = os.Remove(d.Path + suffix)
+		}
+		_ = os.Rename(keepAs, d.Path)
+		if err2 := reopen(); err2 != nil {
+			return fmt.Errorf("mở bản restore lỗi (%v) và mở lại DB cũ cũng lỗi: %w", err, err2)
+		}
+		return fmt.Errorf("mở bản restore: %w (đã trả lại DB cũ)", err)
+	}
+	return nil
 }
 
 // Close đóng cả hai pool.

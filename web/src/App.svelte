@@ -9,12 +9,17 @@
   import Servers from './pages/Servers.svelte';
   import Switches from './pages/Switches.svelte';
   import Settings from './pages/Settings.svelte';
+  import Overview from './pages/Overview.svelte';
+  import History from './pages/History.svelte';
+  import SwitchPorts from './pages/SwitchPorts.svelte';
 
   const pages = [
+    { id: 'overview', label: 'Tổng quan', hash: '#/' },
     { id: 'server', label: 'Server', hash: '#/server' },
     { id: 'rack', label: 'Layout', hash: '#/rack' },
     { id: 'range', label: 'Range / VLAN', hash: '#/range' },
     { id: 'switch', label: 'Switch', hash: '#/switch' },
+    { id: 'history', label: 'Lịch sử', hash: '#/history' },
     { id: 'settings', label: 'Settings', hash: '#/settings' },
   ];
 
@@ -28,11 +33,14 @@
     const h = location.hash;
     let m = /^#\/server\/(\d+)$/.exec(h);
     if (m) return { page: 'server', id: Number(m[1]) };
+    m = /^#\/switch\/(\d+)$/.exec(h);
+    if (m) return { page: 'switch', id: Number(m[1]) };
     m = /^#\/rack(\/wide(?:\/(\d+))?)?$/.exec(h);
     if (m) return { page: 'rack', id: null, mode: m[1] ? 'wide' : 'grid', focusId: m[2] ? Number(m[2]) : null };
-    m = /^#\/settings(?:\/(sites|buildings|server-models|switch-models))?$/.exec(h);
+    m = /^#\/settings(?:\/(sites|buildings|server-models|switch-models|users|backup|issues))?$/.exec(h);
     if (m) return { page: 'settings', id: null, section: m[1] ?? 'general' };
-    return { page: pages.find((p) => p.hash === h)?.id ?? 'server', id: null };
+    // Màn mở đầu là Tổng quan (#/, hoặc chưa có hash).
+    return { page: pages.find((p) => p.hash === h)?.id ?? 'overview', id: null };
   }
 
   onMount(() => {
@@ -86,12 +94,20 @@
   </header>
 
   <main>
-    {#if page === 'switch'}
-      <Switches {user} />
+    {#if page === 'overview'}
+      <Overview {user} />
+    {:else if page === 'history'}
+      <History />
+    {:else if page === 'switch'}
+      {#if route.id}
+        {#key route.id}<SwitchPorts id={route.id} {user} />{/key}
+      {:else}
+        <Switches {user} />
+      {/if}
     {:else if page === 'settings'}
       <Settings {user} section={route.section} />
     {:else if page === 'range'}
-      <Ranges />
+      <Ranges {user} />
     {:else if page === 'rack'}
       <Racks mode={route.mode} focusId={route.focusId} />
     {:else if route.id}

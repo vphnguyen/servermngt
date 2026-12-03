@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/vphnguyen/servermngt/internal/auth"
+	"github.com/vphnguyen/servermngt/internal/backup"
 	"github.com/vphnguyen/servermngt/internal/db"
 	"github.com/vphnguyen/servermngt/internal/domain"
 )
@@ -23,13 +24,16 @@ type API struct {
 	Auth         *auth.Service
 	SecureCookie bool // true khi chạy sau HTTPS (Traefik)
 	Log          *slog.Logger
+	Backup       *backup.Service // nil = tắt chức năng backup (test)
 }
 
 // Register gắn các route vào mux.
 func (a *API) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/login", a.login)
-	mux.HandleFunc("POST /api/logout", a.logout)
+	mux.HandleFunc("POST /api/login", a.held(a.login))
+	mux.HandleFunc("POST /api/logout", a.held(a.logout))
 	mux.Handle("GET /api/me", a.require(auth.RoleViewer, a.me))
+	a.registerAdmin(mux)
+	a.registerOps(mux)
 	mux.Handle("GET /api/servers", a.require(auth.RoleViewer, a.servers))
 	mux.Handle("GET /api/switches", a.require(auth.RoleViewer, a.switches))
 	mux.Handle("GET /api/racks", a.require(auth.RoleViewer, a.racks))
@@ -68,7 +72,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Không tìm thấy")
 	})
-	mux.HandleFunc("GET /healthz", a.healthz)
+	mux.HandleFunc("GET /healthz", a.held(a.healthz))
 }
 
 type ctxKey struct{}
@@ -80,7 +84,17 @@ func UserFrom(ctx context.Context) (auth.User, bool) {
 }
 
 // require bọc handler: bắt buộc đăng nhập và role tối thiểu.
+// Giữ DB.Hold() suốt request để restore không thay DB giữa chừng.
 func (a *API) require(min auth.Role, h http.HandlerFunc) http.Handler {
+	return a.auth(min, true, h)
+}
+
+// requireUnheld giống require nhưng nhả DB.Hold() sau khi xác thực: dùng cho restore (tự thay DB).
+func (a *API) requireUnheld(min auth.Role, h http.HandlerFunc) http.Handler {
+	return a.auth(min, false, h)
+}
+
+func (a *API) auth(min auth.Role, hold bool, h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !isJSON(r) {
 			writeError(w, http.StatusUnsupportedMediaType, "Yêu cầu phải là JSON")
@@ -91,7 +105,13 @@ func (a *API) require(min auth.Role, h http.HandlerFunc) http.Handler {
 			writeError(w, http.StatusUnauthorized, "Chưa đăng nhập")
 			return
 		}
+		release := a.DB.Hold()
 		u, err := a.Auth.Authenticate(r.Context(), c.Value)
+		if !hold {
+			release()
+			release = func() {}
+		}
+		defer release()
 		if errors.Is(err, auth.ErrNoSession) {
 			a.clearCookie(w)
 			writeError(w, http.StatusUnauthorized, "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại")
@@ -107,6 +127,14 @@ func (a *API) require(min auth.Role, h http.HandlerFunc) http.Handler {
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
 	})
+}
+
+// held bọc handler không cần đăng nhập (login, logout, healthz) bằng DB.Hold().
+func (a *API) held(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		defer a.DB.Hold()()
+		h(w, r)
+	}
 }
 
 // isJSON: các request ghi phải gửi Content-Type JSON. Trình duyệt không cho

@@ -57,3 +57,40 @@ export function flattenTree(roots, { match = null, expanded = new Set() } = {}) 
   for (const n of roots) walk(n, 0);
   return out;
 }
+
+function ipToInt(a) {
+  const p = a.split('.').map(Number);
+  return ((p[0] * 256 + p[1]) * 256 + p[2]) * 256 + p[3];
+}
+
+function intToIp(n) {
+  return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+}
+
+/**
+ * Ô của lưới IP từ dữ liệu /api/ranges/{id}/ips.
+ * state: reserved (network / gateway / broadcast) | used | warn (IP bị gắn cờ) | free.
+ * label: octet cuối; range lớn hơn /24 thì "octet3.octet4".
+ * @returns {{ address: string, label: string, state: string, reason?: string, ip?: object }[]}
+ */
+export function ipCells(data) {
+  const used = new Map(data.ips.map((ip) => [ip.address, ip]));
+  const start = ipToInt(data.network);
+  const end = ipToInt(data.broadcast);
+  const wide = end - start + 1 > 256;
+  const out = [];
+  for (let n = start; n <= end; n++) {
+    const address = intToIp(n);
+    const parts = address.split('.');
+    const label = wide ? `${parts[2]}.${parts[3]}` : parts[3];
+    const ip = used.get(address);
+    let state = 'free';
+    let reason;
+    if (address === data.network) [state, reason] = ['reserved', 'network'];
+    else if (address === data.broadcast) [state, reason] = ['reserved', 'broadcast'];
+    else if (address === data.gateway) [state, reason] = ['reserved', 'gateway'];
+    if (ip) state = ip.warning ? 'warn' : 'used';
+    out.push({ address, label, state, reason, ip });
+  }
+  return out;
+}
