@@ -2,24 +2,49 @@
   import { onMount } from 'svelte';
   import { api } from '../api.js';
   import { ipCells } from '../ranges.js';
+  import IpPanel from './IpPanel.svelte';
 
-  /** Lưới ô IP của một range: trống / đã dùng / cảnh báo / giữ chỗ. Rê chuột xem server, bấm để mở server. */
-  let { rangeId } = $props();
+  /**
+   * Lưới ô IP của một subnet: trống / đã dùng / cảnh báo / giữ chỗ / IP không gắn server.
+   * Rê chuột xem chi tiết; bấm IP của server để mở server.
+   * `canEdit` (Vận hành): bấm ô trống để thêm IP không gắn server, bấm IP không gắn server để sửa / xóa.
+   */
+  let { rangeId, canEdit = false } = $props();
 
   let data = $state(null);
   let error = $state('');
 
-  onMount(async () => {
+  let panel = $state(null); // { ip, address } đang mở form
+  let notice = $state('');
+
+  async function load() {
     try {
       data = await api(`/api/ranges/${rangeId}/ips`);
     } catch (err) {
       error = err.message;
     }
-  });
+  }
+  onMount(load);
+
+  const editable = $derived(canEdit && data?.freeIps);
+
+  function open(c) {
+    notice = '';
+    panel = { ip: c.ip ?? null, address: c.address, key: c.address };
+  }
+
+  async function done(msg) {
+    panel = null;
+    notice = msg;
+    await load();
+  }
 
   const cells = $derived(data?.grid ? ipCells(data) : []);
   const counts = $derived({
     used: cells.filter((c) => c.state === 'used').length,
+    held: cells.filter((c) => c.state === 'held').length,
+    dhcp: cells.filter((c) => c.state === 'dhcp').length,
+    offline: cells.filter((c) => c.state === 'offline').length,
     warn: cells.filter((c) => c.state === 'warn').length,
     free: cells.filter((c) => c.state === 'free').length,
     reserved: cells.filter((c) => c.state === 'reserved').length,
@@ -28,6 +53,8 @@
 
   function title(c) {
     if (c.state === 'reserved') return `${c.address} — ${c.reason} (giữ chỗ, không cấp)`;
+    if (c.ip && c.ip.serverId == null)
+      return [c.address, c.ip.status, c.ip.hostname, c.ip.mac, c.ip.owner, c.ip.note].filter(Boolean).join(' — ') + ' (không gắn server)';
     if (c.ip) return `${c.address} — ${c.ip.serial}${c.ip.retired ? ' (đã thu hồi)' : ''}${c.ip.warning ? ` ⚠ ${c.ip.warning}` : ''}`;
     return `${c.address} — trống`;
   }
@@ -45,27 +72,55 @@
     </p>
     <div class="list">
       {#each data.ips as ip (ip.address)}
-        <a class="chip mono" class:warn={ip.warning} href="#/server/{ip.serverId}" title={ip.serial}>{ip.address}</a>
+        {#if ip.serverId != null}
+          <a class="chip mono" class:warn={ip.warning} href="#/server/{ip.serverId}" title={ip.serial}>{ip.address}</a>
+        {:else}
+          <button
+            class="chip mono free-ip"
+            disabled={!editable}
+            title={[ip.status, ip.hostname, ip.owner].filter(Boolean).join(' — ')}
+            onclick={() => open({ ip, address: ip.address })}>{ip.address}</button
+          >
+        {/if}
       {:else}<span class="muted">không có</span>{/each}
+      {#if editable}<button class="add" onclick={() => open({ address: '' })}>+ Thêm IP</button>{/if}
     </div>
   {:else}
     <div class="legend">
       <span><i class="c used"></i> Đã dùng {counts.used}</span>
       <span><i class="c warn"></i> Cảnh báo {counts.warn}</span>
+      {#if counts.held}<span><i class="c held"></i> Reserved {counts.held}</span>{/if}
+      {#if counts.dhcp}<span><i class="c dhcp"></i> DHCP {counts.dhcp}</span>{/if}
+      {#if counts.offline}<span><i class="c offline"></i> Offline {counts.offline}</span>{/if}
       <span><i class="c free"></i> Trống {counts.free}</span>
       <span><i class="c reserved"></i> Giữ chỗ {counts.reserved}</span>
-      {#if !data.assignable}<span class="badge">Range không cấp IP</span>{/if}
+      {#if !data.assignable}<span class="badge">{data.freeIps ? 'Chỉ nhận IP không gắn server' : 'Subnet không cấp IP'}</span>{/if}
       {#if firstFree && data.assignable}<span class="muted">IP trống đầu tiên: <b class="mono">{firstFree}</b></span>{/if}
+      {#if editable}<span class="muted">Bấm ô trống để thêm IP không gắn server</span>{/if}
+      {#if notice}<span class="ok" role="status">{notice}</span>{/if}
     </div>
     <div class="cells" class:big={cells.length > 256}>
       {#each cells as c (c.address)}
-        {#if c.ip}
+        {#if c.ip && c.ip.serverId != null}
           <a class="cell {c.state}" href="#/server/{c.ip.serverId}" title={title(c)} aria-label={title(c)}>{c.label}</a>
+        {:else if editable && (c.ip || c.state === 'free')}
+          <button
+            class="cell {c.state}"
+            class:sel={panel?.key === c.address}
+            title={title(c)}
+            aria-label={title(c)}
+            onclick={() => open(c)}>{c.label}</button
+          >
         {:else}
           <span class="cell {c.state}" title={title(c)}>{c.label}</span>
         {/if}
       {/each}
     </div>
+  {/if}
+  {#if panel}
+    {#key panel.key}
+      <IpPanel {rangeId} ip={panel.ip} address={panel.address} onDone={done} onCancel={() => (panel = null)} />
+    {/key}
   {/if}
 </div>
 
@@ -142,8 +197,55 @@
     color: var(--text-muted);
   }
 
-  a.cell:hover {
+  button.cell {
+    width: 100%;
+    min-height: 0;
+    padding: 0;
+    font: inherit;
+    font-size: 10px;
+    cursor: pointer;
+  }
+
+  .cells.big button.cell {
+    font-size: 0;
+  }
+
+  .held {
+    background: var(--warn-soft);
+    color: var(--warn);
+    border: 1px solid var(--warn);
+  }
+
+  .dhcp {
+    background: var(--ok);
+    color: var(--surface);
+  }
+
+  .offline {
+    background: var(--border);
+    color: var(--text-muted);
+    text-decoration: line-through;
+  }
+
+  a.cell:hover,
+  button.cell:hover,
+  button.cell.sel {
     outline: 2px solid var(--text);
+  }
+
+  .ok {
+    color: var(--ok);
+  }
+
+  .free-ip {
+    border: 1px solid var(--border);
+    cursor: pointer;
+  }
+
+  .add {
+    min-height: 0;
+    padding: 1px 8px;
+    font-size: 12px;
   }
 
   .list {

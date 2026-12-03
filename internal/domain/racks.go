@@ -224,7 +224,7 @@ func attachFirstIPs(ctx context.Context, q Querier, racks []RackView) error {
 		return nil
 	}
 	rows, err := q.QueryContext(ctx,
-		`SELECT i.server_id, i.address, r.kind FROM ips i JOIN ip_ranges r ON r.id = i.range_id`)
+		`SELECT i.server_id, i.address, r.kind FROM ips i JOIN ip_ranges r ON r.id = i.range_id WHERE i.server_id IS NOT NULL`)
 	if err != nil {
 		return err
 	}

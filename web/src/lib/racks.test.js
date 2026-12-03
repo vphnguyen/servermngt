@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   fitLines,
+  rackLayout,
+  validFont,
+  validSize,
   formatAmps,
   groupByRow,
   itemKey,
@@ -81,5 +84,20 @@ describe('validFields / fitLines', () => {
     expect(fitLines(['a', 'b', 'c'], 3)).toEqual(['a', 'b', 'c']);
     expect(fitLines(['a', 'b', 'c'], 2)).toEqual(['a', 'b · c']);
     expect(fitLines(['a', '', 'c'], 1)).toEqual(['a · c']);
+  });
+});
+
+describe('rackLayout', () => {
+  it('Auto cỡ Vừa giữ như cũ: 1U 15px, chữ 10px', () => {
+    expect(rackLayout('m', 'auto')).toEqual({ unitPx: 15, rackPx: 196, fontPx: 10, linePx: 11 });
+  });
+  it('% theo chiều cao 1U, tối thiểu 6px', () => {
+    expect(rackLayout('l', '100').fontPx).toBe(20);
+    expect(rackLayout('s', '50').fontPx).toBe(6);
+  });
+  it('giá trị lạ về mặc định', () => {
+    expect(validSize('xl')).toBe('m');
+    expect(validFont('7')).toBe('auto');
+    expect(rackLayout('?', '?').unitPx).toBe(15);
   });
 });

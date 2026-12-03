@@ -109,7 +109,7 @@
     {:else if page === 'range'}
       <Ranges {user} />
     {:else if page === 'rack'}
-      <Racks mode={route.mode} focusId={route.focusId} />
+      <Racks {user} mode={route.mode} focusId={route.focusId} />
     {:else if route.id}
       {#key route.id}
         <ServerDetail id={route.id} {user} />

@@ -1,0 +1,158 @@
+package domain_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/vphnguyen/servermngt/internal/dbtest"
+	"github.com/vphnguyen/servermngt/internal/domain"
+)
+
+func TestNormalizeMAC(t *testing.T) {
+	for in, want := range map[string]string{
+		"AA:BB:CC:DD:EE:FF": "aa:bb:cc:dd:ee:ff",
+		"aa-bb-cc-dd-ee-ff": "aa:bb:cc:dd:ee:ff",
+		"aabb.ccdd.eeff":    "aa:bb:cc:dd:ee:ff",
+		"aabbccddeeff":      "aa:bb:cc:dd:ee:ff",
+		"":                  "",
+	} {
+		if got, ok := domain.NormalizeMAC(in); !ok || got != want {
+			t.Errorf("%q → %q %v", in, got, ok)
+		}
+	}
+	if _, ok := domain.NormalizeMAC("aa:bb:cc"); ok {
+		t.Error("MAC thiếu phải lỗi")
+	}
+}
+
+// IP không gắn server: miễn quy tắc 1, vẫn giữ quy tắc 2 (giữ chỗ, subnet chưa gắn / không còn dùng),
+// địa chỉ và hostname không trùng; Anycast chỉ nhận IP không gắn server.
+func TestFreeIPs(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+
+	// Range 2 (cụm 2): server 1 không cắm cụm 2 nhưng IP không gắn server vẫn thêm được.
+	id, err := domain.CreateIP(ctx, d, op, 2, domain.IPSave{Address: "10.9.0.3", MAC: "AABB.CCDD.EEFF", Hostname: "Printer-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := domain.GetRangeIPs(ctx, d.R, 2)
+	if err != nil || len(r.IPs) != 1 || r.IPs[0].ServerID != nil || r.IPs[0].Status != "Reserved" ||
+		r.IPs[0].MAC == nil || *r.IPs[0].MAC != "aa:bb:cc:dd:ee:ff" {
+		t.Fatalf("%v %+v", err, r.IPs)
+	}
+
+	for name, c := range map[string]struct {
+		rng int64
+		ip  domain.IPSave
+	}{
+		"gateway":              {2, domain.IPSave{Address: "10.9.0.1"}},
+		"broadcast":            {2, domain.IPSave{Address: "10.9.0.7"}},
+		"ngoài subnet":         {2, domain.IPSave{Address: "10.9.1.3"}},
+		"trùng địa chỉ":        {1, domain.IPSave{Address: "10.0.0.10"}},
+		"trùng hostname":       {2, domain.IPSave{Address: "10.9.0.4", Hostname: "printer-1"}},
+		"subnet chưa gắn":      {3, domain.IPSave{Address: "10.1.0.3"}},
+		"không còn dùng":       {4, domain.IPSave{Address: "10.2.0.3"}},
+		"trạng thái sai":       {2, domain.IPSave{Address: "10.9.0.4", Status: "Busy"}},
+		"hostname sai":         {2, domain.IPSave{Address: "10.9.0.4", Hostname: "a b"}},
+		"MAC sai":              {2, domain.IPSave{Address: "10.9.0.4", MAC: "xyz"}},
+		"địa chỉ không hợp lệ": {2, domain.IPSave{Address: "10.9.0"}},
+	} {
+		if _, err := domain.CreateIP(ctx, d, op, c.rng, c.ip); !isRule(err) {
+			t.Errorf("%s phải bị chặn: %v", name, err)
+		}
+	}
+
+	// IP đã giữ chỗ không cấp cho server được.
+	if _, err := domain.AssignIPs(ctx, d, op, 1, domain.AssignRequest{RangeID: 1, Address: "10.0.0.10"}); !isRule(err) {
+		t.Errorf("trùng IP server: %v", err)
+	}
+
+	// Sửa: đổi trạng thái, bỏ MAC; hostname trùng IP khác bị chặn.
+	if err := domain.UpdateIP(ctx, d, op, id, domain.IPSave{Status: "DHCP", Owner: "NOC", Hostname: "printer-1"}); err != nil {
+		t.Fatal(err)
+	}
+	var status, owner string
+	var mac *string
+	if err := d.R.QueryRow(`SELECT status, owner, mac FROM ips WHERE id = ?`, id).Scan(&status, &owner, &mac); err != nil ||
+		status != "DHCP" || owner != "NOC" || mac != nil {
+		t.Fatalf("%v %s %s %v", err, status, owner, mac)
+	}
+	var serverIP int64
+	if err := d.R.QueryRow(`SELECT id FROM ips WHERE address = '10.0.0.10'`).Scan(&serverIP); err != nil {
+		t.Fatal(err)
+	}
+	if err := domain.UpdateIP(ctx, d, op, serverIP, domain.IPSave{Hostname: "PRINTER-1"}); !isRule(err) {
+		t.Errorf("hostname trùng: %v", err)
+	}
+	if err := domain.UpdateIP(ctx, d, op, serverIP, domain.IPSave{Hostname: "web-01"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.R.QueryRow(`SELECT status FROM ips WHERE id = ?`, serverIP).Scan(&status); err != nil || status != "Used" {
+		t.Errorf("IP server mặc định Used: %v %s", err, status)
+	}
+
+	// Xóa: IP của server phải gỡ ở trang server.
+	if err := domain.DeleteIP(ctx, d, op, serverIP); !isRule(err) {
+		t.Errorf("xóa IP server: %v", err)
+	}
+	if err := domain.DeleteIP(ctx, d, op, id); err != nil {
+		t.Fatal(err)
+	}
+	var hist int
+	if err := d.R.QueryRow(`SELECT count(*) FROM history WHERE object_type = 'range' AND object_id = 2 AND action IN ('Thêm IP', 'Sửa IP', 'Xóa IP')`).Scan(&hist); err != nil || hist != 3 {
+		t.Errorf("lịch sử: %v %d", err, hist)
+	}
+
+	// Anycast: thêm IP không gắn server được, cấp cho server thì không.
+	if _, err := d.W.Exec(`UPDATE ip_ranges SET link = 'Anycast', cluster_id = NULL, vlan_id = NULL, zone_id = NULL WHERE id = 3`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.CreateIP(ctx, d, op, 3, domain.IPSave{Address: "10.1.0.3", Status: "Used"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.AssignIPs(ctx, d, op, 1, domain.AssignRequest{RangeID: 3}); !isRule(err) {
+		t.Errorf("Anycast không cấp cho server: %v", err)
+	}
+	// Danh sách server, rack vẫn đọc được khi có IP không gắn server.
+	if _, err := domain.ListServers(ctx, d.R); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Ghi đè ngưỡng công suất rack: kiểm tra khoảng, 0 = mặc định, ghi lịch sử, rack tính lại "vượt ngưỡng".
+func TestRackPowerLimit(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	for _, bad := range []float64{50, 200000} {
+		if err := domain.SetRackPowerLimit(ctx, d, op, 1, bad); !isRule(err) {
+			t.Errorf("%v phải bị chặn: %v", bad, err)
+		}
+	}
+	if err := domain.SetRackPowerLimit(ctx, d, op, 999, 3000); err != domain.ErrNotFound {
+		t.Errorf("rack không có: %v", err)
+	}
+	if err := domain.SetRackPowerLimit(ctx, d, op, 1, 100); err != nil {
+		t.Fatal(err)
+	}
+	var limit float64
+	var hist int
+	if err := d.R.QueryRow(`SELECT power_limit_w FROM racks WHERE id = 1`).Scan(&limit); err != nil || limit != 100 {
+		t.Fatalf("%v %v", err, limit)
+	}
+	if err := d.R.QueryRow(`SELECT count(*) FROM history WHERE object_type = 'rack' AND object_id = 1`).Scan(&hist); err != nil || hist != 1 {
+		t.Errorf("lịch sử: %v %d", err, hist)
+	}
+	if err := domain.SetRackPowerLimit(ctx, d, op, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.R.QueryRow(`SELECT power_limit_w FROM racks WHERE id = 1`).Scan(&limit); err != nil || limit != domain.DefaultRackLimitW {
+		t.Errorf("0 phải về mặc định: %v", limit)
+	}
+	h, err := domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectType: "rack"})
+	if err != nil || len(h.Items) == 0 || h.Items[0].ObjectLabel == "" {
+		t.Errorf("nhãn rack trong lịch sử: %v %+v", err, h)
+	}
+}

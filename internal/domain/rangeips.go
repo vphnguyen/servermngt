@@ -14,12 +14,18 @@ import (
 // MaxGridBits: range từ /22 trở xuống (≤ 1024 địa chỉ) mới vẽ lưới ô IP.
 const MaxGridBits = 22
 
-// RangeIP là một IP đã cấp trong range.
+// RangeIP là một IP đã cấp trong range: gán cho server (ServerID) hoặc không gắn server.
 type RangeIP struct {
+	ID       int64   `json:"id"`
 	Address  string  `json:"address"`
-	ServerID int64   `json:"serverId"`
-	Serial   string  `json:"serial"`
+	ServerID *int64  `json:"serverId"`
+	Serial   *string `json:"serial"`
 	Retired  bool    `json:"retired"`
+	Status   string  `json:"status"`
+	MAC      *string `json:"mac"`
+	Owner    *string `json:"owner"`
+	Hostname *string `json:"hostname"`
+	Note     *string `json:"note"`
 	Warning  *string `json:"warning"`
 }
 
@@ -31,9 +37,10 @@ type RangeIPs struct {
 	Broadcast  string    `json:"broadcast"`
 	Gateway    string    `json:"gateway"` // "" khi không có
 	Size       int       `json:"size"`
-	Assignable bool      `json:"assignable"`
-	Grid       bool      `json:"grid"` // false: range quá lớn để vẽ lưới, chỉ có danh sách IP đã cấp
-	IPs        []RangeIP `json:"ips"`  // xếp theo địa chỉ
+	Assignable bool      `json:"assignable"` // cấp IP cho server được
+	FreeIPs    bool      `json:"freeIps"`    // thêm IP không gắn server được (gắn cụm hoặc Anycast)
+	Grid       bool      `json:"grid"`       // false: range quá lớn để vẽ lưới, chỉ có danh sách IP đã cấp
+	IPs        []RangeIP `json:"ips"`        // xếp theo địa chỉ
 }
 
 // GetRangeIPs trả về các IP đã cấp trong range id.
@@ -61,14 +68,17 @@ func GetRangeIPs(ctx context.Context, q Querier, id int64) (RangeIPs, error) {
 	}
 	out := RangeIPs{
 		ID: id, CIDR: pr.Prefix.String(), Network: pr.Network().String(), Broadcast: pr.Broadcast().String(),
-		Size: row.Size, Assignable: row.Assignable, Grid: pr.Prefix.Bits() >= MaxGridBits, IPs: []RangeIP{},
+		Size: row.Size, Assignable: row.Assignable,
+		FreeIPs: (row.Link == "Cluster" || row.Link == "Anycast") && (row.Status == nil || *row.Status != "Không còn dùng"),
+		Grid:    pr.Prefix.Bits() >= MaxGridBits, IPs: []RangeIP{},
 	}
 	if pr.Gateway.IsValid() && pr.Contains(pr.Gateway) {
 		out.Gateway = pr.Gateway.String()
 	}
 	rows, err := q.QueryContext(ctx, `
-SELECT i.address, s.id, s.serial, s.rack_id IS NULL OR coalesce(s.manual_status, '') = 'Thu hồi', i.warning
-  FROM ips i JOIN servers s ON s.id = i.server_id
+SELECT i.id, i.address, s.id, s.serial, s.id IS NOT NULL AND (s.rack_id IS NULL OR coalesce(s.manual_status, '') = 'Thu hồi'),
+       i.status, i.mac, i.owner, i.hostname, i.note, i.warning
+  FROM ips i LEFT JOIN servers s ON s.id = i.server_id
  WHERE i.range_id = ?`, id)
 	if err != nil {
 		return RangeIPs{}, err
@@ -76,7 +86,8 @@ SELECT i.address, s.id, s.serial, s.rack_id IS NULL OR coalesce(s.manual_status,
 	defer rows.Close()
 	for rows.Next() {
 		var ip RangeIP
-		if err := rows.Scan(&ip.Address, &ip.ServerID, &ip.Serial, &ip.Retired, &ip.Warning); err != nil {
+		if err := rows.Scan(&ip.ID, &ip.Address, &ip.ServerID, &ip.Serial, &ip.Retired,
+			&ip.Status, &ip.MAC, &ip.Owner, &ip.Hostname, &ip.Note, &ip.Warning); err != nil {
 			return RangeIPs{}, err
 		}
 		out.IPs = append(out.IPs, ip)

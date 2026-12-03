@@ -235,7 +235,7 @@ SELECT i.server_id, i.id, i.address, r.kind, r.id, r.cidr, ` + vlanLabelSQL + `,
   FROM ips i
   JOIN ip_ranges r ON r.id = i.range_id` + vlanJoinSQL + `
   LEFT JOIN switch_clusters cl ON cl.id = r.cluster_id
- WHERE (?1 IS NULL OR i.server_id = ?1)`
+ WHERE i.server_id IS NOT NULL AND (?1 IS NULL OR i.server_id = ?1)`
 
 func attachIPs(ctx context.Context, q Querier, id any, out []ServerRow, idx map[int64]int) error {
 	rows, err := q.QueryContext(ctx, ipsSQL, id)

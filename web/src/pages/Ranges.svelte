@@ -346,7 +346,7 @@
             {#if ipOpen === r.id}
               <tr class="grid-row">
                 <td {colspan} style:padding-left="{34 + depth * 22}px">
-                  {#key r.id}<IPGrid rangeId={r.id} />{/key}
+                  {#key r.id}<IPGrid rangeId={r.id} {canEdit} />{/key}
                 </td>
               </tr>
             {/if}
