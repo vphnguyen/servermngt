@@ -1,13 +1,16 @@
 <script>
   import Modal from '../Modal.svelte';
   import RangeEditPanel from './RangeEditPanel.svelte';
+  import SubnetOps from './SubnetOps.svelte';
+  import SubnetStats from './SubnetStats.svelte';
   import { deviceText, vlanText } from './subnetView.js';
 
   /**
    * Popup xem thông tin một subnet (bấm vào CIDR ở bảng Subnet) và sửa ngay trong đó (Vận hành).
    * `master`: CIDR subnet mẹ, `switches`: switch của cụm subnet gắn (tên + tọa độ).
+   * Có thống kê IP (subnet lá) và thao tác Chia / Đổi mask / Xóa; `onChanged(thông báo)` sau khi thao tác xong.
    */
-  let { r, master = '', switches = [], canEdit = false, onClose, onSaved } = $props();
+  let { r, master = '', switches = [], canEdit = false, isAdmin = false, onClose, onSaved, onChanged } = $props();
 
   const pct = (n, t) => (t > 0 ? Math.round((n / t) * 100) : 0);
   const leaf = $derived(r.childCount === 0 && r.link !== 'Parent');
@@ -37,12 +40,28 @@
     {/if}
   </dl>
 
+  {#if leaf}
+    <h3>IP trong subnet</h3>
+    <SubnetStats rangeId={r.id} />
+  {/if}
+
+  {#if canEdit || isAdmin}
+    <h3>Thao tác</h3>
+    <SubnetOps {r} {canEdit} {isAdmin} onDone={onChanged} />
+  {/if}
+
   {#if canEdit}
+    <h3>Sửa thông tin</h3>
     <RangeEditPanel ranges={[r]} onClear={onClose} onDone={onSaved} />
   {/if}
 </Modal>
 
 <style>
+  h3 {
+    margin: 16px 0 8px;
+    font-size: 14px;
+  }
+
   .info {
     display: grid;
     grid-template-columns: max-content 1fr;

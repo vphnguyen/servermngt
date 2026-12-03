@@ -16,6 +16,7 @@
   import RangeDialog from '../lib/ranges/RangeDialog.svelte';
   import RangeEditPanel from '../lib/ranges/RangeEditPanel.svelte';
   import SubnetDialog from '../lib/ranges/SubnetDialog.svelte';
+  import FindSubnetDialog from '../lib/ranges/FindSubnetDialog.svelte';
   import { deviceText, groupMgmt, vlanText } from '../lib/ranges/subnetView.js';
   import { loadLocations, place } from '../lib/location.svelte.js';
   import { loc as locText } from '../lib/settings.svelte.js';
@@ -27,6 +28,7 @@
   let editing = $state(false);
   let adding = $state(null); // {} hoặc { cidr, parent } điền sẵn
   let viewing = $state(null); // subnet đang xem trong popup
+  let finding = $state(false); // hộp Tìm subnet trống
   const selected = new SvelteSet();
   const canBulk = $derived(canEdit && editing);
   const selectedRanges = $derived(rows.filter((r) => selected.has(r.id)));
@@ -40,6 +42,14 @@
   function toggleOne(id) {
     if (selected.has(id)) selected.delete(id);
     else selected.add(id);
+  }
+
+  // Sau Chia / Đổi mask / Xóa trong popup.
+  async function changed(msg) {
+    viewing = null;
+    ipOpen = 0;
+    notice = msg;
+    await load();
   }
 
   async function saved(res, what) {
@@ -250,6 +260,7 @@
     <button onclick={expandAll} disabled={filtering}>Mở hết</button>
     <button onclick={collapseAll} disabled={filtering}>Thu gọn</button>
   {/if}
+  <button onclick={() => (finding = true)} title="Tìm khối subnet còn trống theo mask">Tìm subnet trống</button>
   <DataMenu count={matchCount} noun="subnet" onCsv={exportCsv} onImport={isAdmin ? () => (importing = true) : null} />
   {#if canEdit}
     <button class="primary" onclick={() => (adding = {})}>+ Thêm subnet</button>
@@ -277,8 +288,19 @@
     master={masterOf(viewing)}
     switches={switchesOf(viewing)}
     {canEdit}
+    {isAdmin}
     onClose={() => (viewing = null)}
     onSaved={(res) => { viewing = null; saved(res, 'lưu'); }}
+    onChanged={changed}
+  />
+{/if}
+
+{#if finding}
+  <FindSubnetDialog
+    masters={tabRows.filter((r) => r.link === 'Parent' || r.childCount > 0)}
+    {canEdit}
+    onClose={() => (finding = false)}
+    onAdd={(pre) => { finding = false; adding = pre; }}
   />
 {/if}
 

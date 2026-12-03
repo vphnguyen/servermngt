@@ -155,3 +155,44 @@ export function ipCells(data) {
   }
   return out;
 }
+
+/**
+ * Số liệu IP của một subnet (từ /api/ranges/{id}/ips) cho biểu đồ tròn:
+ * used = IP đã cấp (server, Used, DHCP, Offline); reserved = network / gateway / broadcast + IP trạng thái Reserved; free = còn lại.
+ */
+export function ipSummary(data) {
+  const total = ipToInt(data.broadcast) - ipToInt(data.network) + 1;
+  const held = new Set([data.network, data.broadcast]);
+  if (data.gateway) held.add(data.gateway);
+  let used = 0;
+  let reserved = held.size;
+  for (const ip of data.ips) {
+    if (held.has(ip.address)) continue;
+    if (ip.serverId == null && ip.status === 'Reserved') reserved++;
+    else used++;
+  }
+  return { total, used, reserved, free: Math.max(0, total - used - reserved) };
+}
+
+/**
+ * Danh sách IP của subnet, gộp các IP trống liền nhau thành một dòng "đầu – cuối".
+ * Không duyệt từng địa chỉ nên dùng được cho subnet lớn.
+ * @returns {({ kind: 'ip', address: string, ip?: object, reason?: string } | { kind: 'free', first: string, last: string, count: number })[]}
+ */
+export function ipListRows(data) {
+  const marks = new Map();
+  const put = (address, row) => marks.set(ipToInt(address), { kind: 'ip', address, ...row });
+  put(data.network, { reason: 'network' });
+  if (data.gateway) put(data.gateway, { reason: 'gateway' });
+  for (const ip of data.ips) put(ip.address, { ip, reason: marks.get(ipToInt(ip.address))?.reason });
+  put(data.broadcast, { reason: 'broadcast' });
+  const keys = [...marks.keys()].sort((a, b) => a - b);
+  const out = [];
+  let cur = ipToInt(data.network);
+  for (const k of keys) {
+    if (k > cur) out.push({ kind: 'free', first: intToIp(cur), last: intToIp(k - 1), count: k - cur });
+    out.push(marks.get(k));
+    cur = k + 1;
+  }
+  return out;
+}
