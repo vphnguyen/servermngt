@@ -310,9 +310,7 @@
               </td>
               <td>{r.vlan ?? ''}</td>
               <td>
-                {r.zone ?? ''}
-                {#if r.zoneDmz}<span class="badge danger">DMZ</span>{/if}
-                {#if r.vlanPublic}<span class="badge accent">Public</span>{/if}
+                {#if r.zone}{r.zone}{#if r.zoneDmz} <span class="badge danger">DMZ</span>{/if}{:else}<span class="muted" title={r.vlanPublic ? 'VLAN Public: không thuộc zone' : 'Chưa có zone'}>—</span>{/if}
               </td>
               <td>
                 {linkText(r)}

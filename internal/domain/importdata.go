@@ -817,7 +817,11 @@ func (im *importer) ranges(rows []ImportRange) error {
 		if in.Zone == ClearMark {
 			next.zone = ""
 		} else if in.Zone != "" {
-			next.zone = in.Zone
+			if IsReservedZoneName(in.Zone) {
+				r.Errors = append(r.Errors, "Không có zone \"Public\": Public là thuộc tính của VLAN (chọn VLAN Public ở cột VLAN, bỏ trống cột Zone)")
+			} else {
+				next.zone = in.Zone
+			}
 		}
 		switch {
 		case in.VLAN == ClearMark:
