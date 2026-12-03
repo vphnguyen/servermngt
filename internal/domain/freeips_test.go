@@ -195,3 +195,43 @@ func TestNoPublicZone(t *testing.T) {
 		t.Errorf("không được tạo zone Public: %v %d", err, n)
 	}
 }
+
+// Nhãn VLAN: Public / DMZ tự suy ra; zone không DMZ thì dùng nhãn tự đặt; không đặt tay nhãn tự suy ra.
+func TestVLANTag(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	zid, err := domain.CreateZone(ctx, d, op, domain.ZoneSave{Name: "Web"}) // không DMZ
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 300, ZoneID: &zid, Label: "dmz"}); !isRule(err) {
+		t.Errorf("nhãn DMZ đặt tay phải bị chặn: %v", err)
+	}
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 300, ZoneID: &zid, Label: " Web  front "}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 301, Public: true, Label: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	vs, err := domain.ListVLANs(ctx, d.R)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[int]string{}
+	for _, v := range vs {
+		names[v.No] = v.Name
+	}
+	if names[300] != "vlan-300 | Web front" || names[301] != "vlan-301 | Public" || names[100] != "vlan-100 | DMZ" {
+		t.Errorf("%v", names)
+	}
+	// Zone DMZ: nhãn tự đặt bị bỏ.
+	z1 := int64(1)
+	if err := domain.UpdateVLAN(ctx, d, op, 1, domain.VLANSave{No: 100, ZoneID: &z1, Label: "abc"}); err != nil {
+		t.Fatal(err)
+	}
+	var label *string
+	if err := d.R.QueryRow(`SELECT label FROM vlans WHERE id = 1`).Scan(&label); err != nil || label != nil {
+		t.Errorf("zone DMZ không giữ nhãn tự đặt: %v %v", err, label)
+	}
+}

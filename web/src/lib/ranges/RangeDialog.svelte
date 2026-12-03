@@ -7,15 +7,15 @@
 
   /**
    * Thêm một subnet. Kiểm tra giống import Excel (CIDR, Master Subnet, gateway, Anycast không có zone…).
-   * `kind`: loại mặc định theo tab đang mở.
+   * `kind`: loại mặc định theo tab đang mở. `cidr`, `parent`: điền sẵn (bấm "+" ở dòng khoảng IP trống).
    */
-  let { kind = 'Data', onClose, onDone } = $props();
+  let { kind = 'Data', cidr = '', parent: parentCidr = '', onClose, onDone } = $props();
 
   let clusters = $state([]);
   let zones = $state([]);
   let vlans = $state([]);
   let form = $state({
-    cidr: '', parent: '', kind: untrack(() => kind), link: '', zone: '', vlan: '', gateway: '', status: 'Đang dùng', purpose: '', ticket: '', note: '',
+    cidr: untrack(() => cidr), parent: untrack(() => parentCidr), kind: untrack(() => kind), link: '', zone: '', vlan: '', gateway: '', status: 'Đang dùng', purpose: '', ticket: '', note: '',
   });
   let result = $state(null);
   let busy = $state(false);
@@ -110,7 +110,7 @@
       VLAN
       <select bind:value={form.vlan} disabled={anycast}>
         <option value="">{anycast ? 'Anycast không có VLAN' : parent ? '(không bắt buộc)' : '— chọn VLAN —'}</option>
-        {#each vlans as v (v.id)}<option value={String(v.no)}>{v.no} · {v.name}</option>{/each}
+        {#each vlans as v (v.id)}<option value={String(v.no)}>{v.name}{v.zone ? ` · ${v.zone}` : ''}</option>{/each}
       </select>
       {#if !vlans.length}<span class="muted small">Chưa có VLAN: tạo ở tab VLAN trước</span>{/if}
     </label>

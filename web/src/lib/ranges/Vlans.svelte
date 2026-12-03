@@ -35,12 +35,12 @@
   }
   onMount(load);
 
-  const shown = $derived(vlans.filter((v) => matches({ ...v, noText: String(v.no) }, query, ['name', 'zone', 'note', 'noText'])));
+  const shown = $derived(vlans.filter((v) => matches({ ...v, noText: String(v.no) }, query, ['name', 'zone', 'tag', 'note', 'noText'])));
 
   function start(v) {
     editing = v
-      ? { id: v.id, no: String(v.no), public: v.public, zoneId: v.zoneId ? String(v.zoneId) : '', note: v.note ?? '' }
-      : { id: null, no: '', public: true, zoneId: '', note: '' };
+      ? { id: v.id, no: String(v.no), public: v.public, zoneId: v.zoneId ? String(v.zoneId) : '', label: v.label ?? '', note: v.note ?? '' }
+      : { id: null, no: '', public: true, zoneId: '', label: '', note: '' };
     editError = '';
     notice = '';
     confirming = 0;
@@ -54,6 +54,7 @@
       no: Number(editing.no),
       public: editing.public,
       zoneId: editing.public || !editing.zoneId ? null : Number(editing.zoneId),
+      label: labelFree ? editing.label : '',
       note: editing.note,
     };
     try {
@@ -84,6 +85,11 @@
   }
 
   const pct = (n, t) => (t > 0 ? Math.round((n / t) * 100) : 0);
+
+  // Nhãn tự suy ra: Public (tick Public), DMZ (zone DMZ). Chỉ zone không DMZ mới đặt nhãn tay.
+  const editZone = $derived(editing && !editing.public ? zones.find((z) => String(z.id) === editing.zoneId) : null);
+  const autoTag = $derived(!editing ? '' : editing.public ? 'Public' : editZone?.dmz ? 'DMZ' : '');
+  const labelFree = $derived(editing != null && !editing.public && editZone != null && !editZone.dmz);
 </script>
 
 {#snippet form()}
@@ -99,13 +105,20 @@
         {#each zones as z (z.id)}<option value={String(z.id)}>{z.name}{z.dmz ? ' · DMZ' : ''}</option>{/each}
       </select>
     </td>
+    <td>
+      {#if labelFree}
+        <input class="label-in" bind:value={editing.label} maxlength="50" placeholder="Nhãn tự đặt" aria-label="Nhãn VLAN" />
+      {:else}
+        <span class="muted" title="Nhãn tự suy ra">{autoTag || '— chọn zone —'}</span>
+      {/if}
+    </td>
     <td colspan="2"><input class="note" bind:value={editing.note} maxlength="500" placeholder="Ghi chú" aria-label="Ghi chú" /></td>
     <td class="actions">
       <button class="primary" disabled={busy} onclick={save}>{busy ? 'Đang lưu…' : editing.id ? 'Lưu' : 'Thêm'}</button>
       <button disabled={busy} onclick={() => (editing = null)}>Hủy</button>
     </td>
   </tr>
-  {#if editError}<tr><td colspan="6" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
+  {#if editError}<tr><td colspan="7" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
 {/snippet}
 
 <div class="toolbar">
@@ -124,7 +137,8 @@
         <tr>
           <th class="num">VLAN</th>
           <th>Tên</th>
-          <th>Public / Zone</th>
+          <th>Zone</th>
+          <th>Nhãn</th>
           <th class="num">Subnet</th>
           <th>IP đã cấp</th>
           <th></th>
@@ -133,9 +147,9 @@
       <tbody>
         {#if editing && !editing.id}{@render form()}{/if}
         {#if loading}
-          <tr><td colspan="6" class="empty">Đang tải…</td></tr>
+          <tr><td colspan="7" class="empty">Đang tải…</td></tr>
         {:else if shown.length === 0}
-          <tr><td colspan="6" class="empty">{vlans.length ? 'Không có VLAN nào khớp' : 'Chưa có VLAN nào'}</td></tr>
+          <tr><td colspan="7" class="empty">{vlans.length ? 'Không có VLAN nào khớp' : 'Chưa có VLAN nào'}</td></tr>
         {:else}
           {#each shown as v (v.id)}
             {#if editing?.id === v.id}
@@ -147,10 +161,8 @@
                   {v.name}
                   {#if v.note}<div class="muted small">{v.note}</div>{/if}
                 </td>
-                <td>
-                  {#if v.public}<span class="badge accent">Public</span>
-                  {:else}{v.zone}{#if v.zoneDmz} <span class="badge danger">DMZ</span>{/if}{/if}
-                </td>
+                <td>{#if v.zone}{v.zone}{:else}<span class="muted">—</span>{/if}</td>
+                <td>{#if v.tag}<span class="badge" class:accent={v.tag === 'Public'} class:danger={v.tag === 'DMZ'}>{v.tag}</span>{/if}</td>
                 <td class="num">
                   {#if v.subnets}<button class="link" onclick={() => onFilter?.(v.no)} title="Xem các subnet của VLAN">{v.subnets}</button>{:else}0{/if}
                 </td>
@@ -169,7 +181,7 @@
                   {/if}
                 </td>
               </tr>
-              {#if confirming === v.id && editError}<tr><td colspan="6" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
+              {#if confirming === v.id && editError}<tr><td colspan="7" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
             {/if}
           {/each}
         {/if}
@@ -196,6 +208,10 @@
 
   .no {
     width: 90px;
+  }
+
+  .label-in {
+    width: 130px;
   }
 
   .note {

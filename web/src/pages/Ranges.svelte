@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api.js';
-  import { buildRangeTree, flattenTree, LINK_LABEL } from '../lib/ranges.js';
+  import { buildRangeTree, flattenTree } from '../lib/ranges.js';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
   import { selectedRooms } from '../lib/location.svelte.js';
   import { clusterRooms, rangeInRooms } from '../lib/location.js';
@@ -15,17 +15,22 @@
   import Vlans from '../lib/ranges/Vlans.svelte';
   import RangeDialog from '../lib/ranges/RangeDialog.svelte';
   import RangeEditPanel from '../lib/ranges/RangeEditPanel.svelte';
+  import SubnetDialog from '../lib/ranges/SubnetDialog.svelte';
+  import { deviceText, groupMgmt, vlanText } from '../lib/ranges/subnetView.js';
+  import { loadLocations, place } from '../lib/location.svelte.js';
+  import { loc as locText } from '../lib/settings.svelte.js';
 
   let { user } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
   const canEdit = $derived(canOperate(user));
   // Chế độ chỉnh sửa: chỉ khi bật mới hiện ô chọn từng subnet để sửa một / hàng loạt.
   let editing = $state(false);
-  let adding = $state(false);
+  let adding = $state(null); // {} hoặc { cidr, parent } điền sẵn
+  let viewing = $state(null); // subnet đang xem trong popup
   const selected = new SvelteSet();
   const canBulk = $derived(canEdit && editing);
   const selectedRanges = $derived(rows.filter((r) => selected.has(r.id)));
-  const colspan = $derived(canBulk ? 9 : 8);
+  const colspan = $derived((kind === 'Mgmt' ? 7 : 8) + (canBulk ? 1 : 0));
 
   function toggleEditing() {
     editing = !editing;
@@ -53,14 +58,21 @@
   let zone = $state('');
   let zoneType = $state(''); // '' | dmz | public | novlan
   let vlanNo = $state(0); // lọc theo VLAN (từ tab VLAN), 0 = không lọc
-  let kind = $state('Data'); // tab: Data | Mgmt | Zone
+  let kind = $state('Data'); // tab: Data | VLAN | Zone | Mgmt
+  const TABS = [
+    ['Data', 'Subnet Data'],
+    ['VLAN', 'VLAN'],
+    ['Zone', 'Zone'],
+    ['Mgmt', 'Subnet MGMT'],
+  ];
   let expanded = $state(new Set());
   let ipOpen = $state(0); // range đang mở lưới IP
 
   // Lọc theo loại: [giá trị, nhãn, điều kiện].
   const ZONE_TYPES = [
-    ['dmz', 'Zone DMZ', (r) => r.zoneDmz],
-    ['public', 'VLAN Public', (r) => r.vlanPublic],
+    ['public', 'Public', (r) => r.vlanPublic],
+    ['dmz', 'DMZ', (r) => r.zoneDmz],
+    ['anycast', 'Anycast', (r) => r.link === 'Anycast'],
     ['novlan', 'Thiếu VLAN', (r) => !r.vlanId && (r.link === 'Cluster' || r.link === 'Unlinked')],
   ];
   const zoneTypeTest = (t) => ZONE_TYPES.find((x) => x[0] === t)?.[2] ?? (() => true);
@@ -85,13 +97,15 @@
     vlanNo = no;
   }
 
-  // Cụm switch → DC/Hall có switch của cụm, để lọc subnet theo vị trí.
-  let byCluster = $state.raw(new Map());
+  // Switch (để lọc subnet theo vị trí cụm và hiện switch MGMT).
+  let switches = $state.raw([]);
+  const byCluster = $derived(clusterRooms(switches));
 
   async function load() {
     try {
       rows = await api('/api/ranges');
-      api('/api/switches').then((s) => (byCluster = clusterRooms(s))).catch(() => {});
+      api('/api/switches').then((s) => (switches = s)).catch(() => {});
+      loadLocations();
       error = '';
     } catch (err) {
       error = err.message;
@@ -105,10 +119,10 @@
   const CSV_COLUMNS = [
     { label: 'CIDR', value: (r) => r.cidr },
     { label: 'Master Subnet', value: (r) => rows.find((x) => x.id === r.parentId)?.cidr },
-    { label: 'VLAN', value: (r) => r.vlan },
+    { label: 'VLAN', value: (r) => vlanText(r) },
     { label: 'Loại', value: (r) => r.kind },
     { label: 'Zone', value: (r) => r.zone },
-    { label: 'Gắn với', value: (r) => (r.link === 'Cluster' ? r.cluster : LINK_LABEL[r.link] ?? r.link) },
+    { label: 'Device', value: (r) => deviceText(r) },
     { label: 'Gateway', value: (r) => r.gateway },
     { label: 'Trạng thái', value: (r) => r.status },
     { label: 'Tổng địa chỉ', value: (r) => r.size },
@@ -149,12 +163,22 @@
     (!zone || r.zone === zone) && (!zoneType || zoneTypeTest(zoneType)(r)) && (!vlanNo || r.vlanNo === vlanNo) && matches(r, query, SEARCH_FIELDS);
 
   // Khi đang lọc: hiện range khớp và mọi range mẹ của nó (tự mở). Không lọc: theo nút mở/đóng.
-  const lines = $derived(flattenTree(tree, { match: filtering ? match : null, expanded }));
+  const lines = $derived(flattenTree(tree, { match: filtering ? match : null, expanded, gaps: true }));
+
+  // Subnet MGMT: luôn hiện hết (không thu gọn), nhóm theo Site / Building / DC-Hall của switch trong cụm.
+  const mgmtGroups = $derived(
+    kind === 'Mgmt' ? groupMgmt(tabRows.filter((r) => !filtering || match(r)), switches, place.rooms, naturalCompare) : [],
+  );
+
+  const byId = $derived(new Map(rows.map((r) => [r.id, r])));
+  const masterOf = (r) => byId.get(r.parentId)?.cidr ?? '';
+  const switchesOf = (r) => (r.link === 'Cluster' && r.cluster ? switches.filter((s) => s.cluster === r.cluster) : []);
   const matchCount = $derived(filtering ? tabRows.filter(match).length : tabRows.length);
 
   function selectTab(k) {
     kind = k;
     selected.clear();
+    ipOpen = 0;
     if (zone && !rows.some((r) => r.kind === k && r.zone === zone)) zone = '';
   }
 
@@ -185,19 +209,14 @@
     return { n: r.used, total: r.usable, label: 'IP đã cấp' };
   }
 
-  function linkText(r) {
-    return r.link === 'Cluster' ? `Cụm ${r.cluster ?? '?'}` : LINK_LABEL[r.link] ?? r.link;
-  }
 </script>
 
-<div class="tabs" role="tablist" aria-label="Loại range">
-  {#each [['Data', 'Subnet Data'], ['Mgmt', 'Subnet MGMT']] as [k, label] (k)}
+<div class="tabs" role="tablist" aria-label="Loại subnet">
+  {#each TABS as [k, label] (k)}
     <button role="tab" aria-selected={kind === k} class:active={kind === k} onclick={() => selectTab(k)}>
-      {label} <span class="badge">{counts[k]}</span>
+      {label}{#if counts[k] != null} <span class="badge">{counts[k]}</span>{/if}
     </button>
   {/each}
-  <button role="tab" aria-selected={kind === 'Zone'} class:active={kind === 'Zone'} onclick={() => (kind = 'Zone')}>Zone</button>
-  <button role="tab" aria-selected={kind === 'VLAN'} class:active={kind === 'VLAN'} onclick={() => (kind = 'VLAN')}>VLAN</button>
 </div>
 
 {#if kind === 'Zone'}
@@ -210,39 +229,56 @@
     class="search"
     type="search"
     placeholder="Tìm CIDR, VLAN, zone, mục đích, ghi chú…"
-    aria-label="Tìm range"
+    aria-label="Tìm subnet"
     bind:value={query}
   />
   <PlaceFilter />
-  <select bind:value={zone} aria-label="Lọc theo zone">
-    <option value="">Tất cả zone</option>
-    {#each zones as z (z)}
-      <option value={z}>{z}</option>
-    {/each}
-  </select>
-  <select bind:value={zoneType} aria-label="Lọc theo loại zone">
-    <option value="">Mọi loại</option>
-    {#each ZONE_TYPES as [v, label] (v)}<option value={v}>{label}</option>{/each}
-  </select>
+  {#if kind === 'Data'}
+    <select bind:value={zone} aria-label="Lọc theo zone">
+      <option value="">Tất cả zone</option>
+      {#each zones as z (z)}
+        <option value={z}>{z}</option>
+      {/each}
+    </select>
+    <select bind:value={zoneType} aria-label="Lọc theo nhãn">
+      <option value="">Mọi nhãn</option>
+      {#each ZONE_TYPES as [v, label] (v)}<option value={v}>{label}</option>{/each}
+    </select>
+  {/if}
   {#if vlanNo}<button class="chip-btn" onclick={() => (vlanNo = 0)} title="Bỏ lọc VLAN">VLAN {vlanNo} ✕</button>{/if}
-  <button onclick={expandAll} disabled={filtering}>Mở hết</button>
-  <button onclick={collapseAll} disabled={filtering}>Thu gọn</button>
-  <DataMenu count={matchCount} noun="range" onCsv={exportCsv} onImport={isAdmin ? () => (importing = true) : null} />
+  {#if kind === 'Data'}
+    <button onclick={expandAll} disabled={filtering}>Mở hết</button>
+    <button onclick={collapseAll} disabled={filtering}>Thu gọn</button>
+  {/if}
+  <DataMenu count={matchCount} noun="subnet" onCsv={exportCsv} onImport={isAdmin ? () => (importing = true) : null} />
   {#if canEdit}
-    <button class="primary" onclick={() => (adding = true)}>+ Thêm subnet</button>
+    <button class="primary" onclick={() => (adding = {})}>+ Thêm subnet</button>
     <button aria-pressed={editing} onclick={toggleEditing}>{editing ? 'Xong' : 'Chỉnh sửa'}</button>
   {/if}
   {#if notice}<span class="ok" role="status">{notice}</span>{/if}
   <span class="count">
-    {#if filtering}{matchCount} / {tabRows.length} range khớp{:else}{tree.length} range gốc · {tabRows.length} range{/if}
+    {#if filtering}{matchCount} / {tabRows.length} subnet khớp{:else}{tree.length} subnet gốc · {tabRows.length} subnet{/if}
   </span>
 </div>
 
 {#if adding}
   <RangeDialog
     kind={kind === 'Mgmt' ? 'Mgmt' : 'Data'}
-    onClose={() => (adding = false)}
-    onDone={(res) => { adding = false; saved(res, 'thêm subnet'); }}
+    cidr={adding.cidr ?? ''}
+    parent={adding.parent ?? ''}
+    onClose={() => (adding = null)}
+    onDone={(res) => { adding = null; saved(res, 'thêm subnet'); }}
+  />
+{/if}
+
+{#if viewing}
+  <SubnetDialog
+    r={viewing}
+    master={masterOf(viewing)}
+    switches={switchesOf(viewing)}
+    {canEdit}
+    onClose={() => (viewing = null)}
+    onSaved={(res) => { viewing = null; saved(res, 'lưu'); }}
   />
 {/if}
 
@@ -250,8 +286,116 @@
   <RangeEditPanel ranges={selectedRanges} onClear={() => selected.clear()} onDone={(res) => { selected.clear(); saved(res, 'lưu'); }} />
 {/if}
 
+{#snippet usageCell(r)}
+  {@const u = usage(r)}
+  <div class="usage" title={u.total > 0 ? `${u.n} / ${u.total} ${u.label}` : undefined}>
+    {#if u.total > 0}
+      <div class="bar" aria-hidden="true">
+        <div class="fill" class:full={pct(u.n, u.total) >= 90} style:width="{pct(u.n, u.total)}%"></div>
+      </div>
+      <span class="num pct">{pct(u.n, u.total)}%</span>
+      <span class="muted small num ratio">{u.n}/{u.total}</span>
+    {/if}
+    {#if r.warnings > 0}<span class="badge warn" title="IP bị gắn cờ cảnh báo">⚠ {r.warnings}</span>{/if}
+  </div>
+{/snippet}
+
+{#snippet statusCell(r)}
+  {#if r.status === 'Không còn dùng'}<span class="badge danger">{r.status}</span>
+  {:else if r.status === 'Dự định'}<span class="badge warn">{r.status}</span>
+  {:else}{r.status ?? ''}{/if}
+{/snippet}
+
+{#snippet cidrCell(r)}
+  <button class="cidr-link mono" title="Xem / sửa subnet {r.cidr}" onclick={() => (viewing = r)}>{r.cidr}</button>
+  {#if r.childCount > 0}<span class="badge" title="Số subnet con">{r.childCount} con</span>{/if}
+  {#if isLeaf(r)}
+    <button
+      class="ipbtn"
+      class:on={ipOpen === r.id}
+      aria-expanded={ipOpen === r.id}
+      title="Xem lưới ô IP"
+      onclick={() => (ipOpen = ipOpen === r.id ? 0 : r.id)}>IP {ipOpen === r.id ? '▴' : '▾'}</button
+    >
+  {/if}
+{/snippet}
+
+{#snippet selCell(r)}
+  {#if canBulk}
+    <td class="sel">
+      <input type="checkbox" aria-label="Chọn subnet {r.cidr}" checked={selected.has(r.id)} onchange={() => toggleOne(r.id)} />
+    </td>
+  {/if}
+{/snippet}
+
+{#snippet noteCell(r)}
+  <td class="wrap">{[r.purpose, r.note, r.ticket && `Ticket ${r.ticket}`].filter(Boolean).join(' · ')}</td>
+{/snippet}
+
+{#snippet gridRow(r, pad)}
+  {#if ipOpen === r.id}
+    <tr class="grid-row">
+      <td {colspan} style:padding-left="{pad}px">
+        {#key r.id}<IPGrid rangeId={r.id} {canEdit} />{/key}
+      </td>
+    </tr>
+  {/if}
+{/snippet}
+
 {#if error}
   <div class="error-box" role="alert">{error}</div>
+{:else if kind === 'Mgmt'}
+  <!-- Subnet MGMT: không zone, không cột Gắn với; luôn mở hết; nhóm theo vị trí switch của cụm. -->
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          {#if canBulk}<th class="sel" aria-label="Chọn"></th>{/if}
+          <th>Subnet</th>
+          <th>VLAN</th>
+          <th>Master Subnet</th>
+          <th>Switch MGMT</th>
+          <th>Trạng thái</th>
+          <th>Đã dùng</th>
+          <th>Mục đích / ghi chú</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#if loading}
+          <tr><td {colspan} class="empty">Đang tải…</td></tr>
+        {:else if mgmtGroups.length === 0}
+          <tr><td {colspan} class="empty">Không có subnet nào khớp bộ lọc</td></tr>
+        {:else}
+          {#each mgmtGroups as g (g.key)}
+            <tr class="group-row">
+              <td {colspan}>
+                {#if g.key === '~'}<b>Không gắn switch</b>
+                {:else}<span class="muted">{g.site}{g.building ? ` / ${g.building}` : ''} /</span> <b>{g.room}</b>{/if}
+                <span class="muted small">· {g.items.length} subnet</span>
+              </td>
+            </tr>
+            {#each g.items as { r, switches: sws } (r.id)}
+              <tr class:picked={selected.has(r.id)}>
+                {@render selCell(r)}
+                <td><div class="cidr">{@render cidrCell(r)}</div></td>
+                <td>{vlanText(r)}</td>
+                <td class="mono">{masterOf(r)}</td>
+                <td>
+                  {#each sws as s (s.id)}
+                    <div class="sw"><a class="mono" href="#/switch/{s.id}">{s.name}</a> <span class="muted mono small">{locText(s)}</span></div>
+                  {:else}<span class="muted">{deviceText(r)}</span>{/each}
+                </td>
+                <td>{@render statusCell(r)}</td>
+                <td>{@render usageCell(r)}</td>
+                {@render noteCell(r)}
+              </tr>
+              {@render gridRow(r, 34)}
+            {/each}
+          {/each}
+        {/if}
+      </tbody>
+    </table>
+  </div>
 {:else}
   <div class="table-wrap">
     <table>
@@ -261,10 +405,10 @@
           <th>Subnet</th>
           <th>VLAN</th>
           <th>Zone</th>
-          <th>Gắn với</th>
+          <th>Master Subnet</th>
+          <th>Device</th>
           <th>Trạng thái</th>
           <th>Đã dùng</th>
-          <th>Còn trống</th>
           <th>Mục đích / ghi chú</th>
         </tr>
       </thead>
@@ -272,91 +416,58 @@
         {#if loading}
           <tr><td {colspan} class="empty">Đang tải…</td></tr>
         {:else if lines.length === 0}
-          <tr><td {colspan} class="empty">Không có range nào khớp bộ lọc</td></tr>
+          <tr><td {colspan} class="empty">Không có subnet nào khớp bộ lọc</td></tr>
         {:else}
-          {#each lines as { r, depth, open, dim } (r.id)}
-            {@const u = usage(r)}
-            <tr class:root={depth === 0} class:dim class:picked={selected.has(r.id)}>
-              {#if canBulk}
-                <td class="sel">
-                  <input type="checkbox" aria-label="Chọn subnet {r.cidr}" checked={selected.has(r.id)} onchange={() => toggleOne(r.id)} />
-                </td>
-              {/if}
-              <td style:padding-left="{12 + depth * 22}px">
-                <div class="cidr">
-                {#if r.childCount > 0}
-                  <button
-                    class="twisty"
-                    aria-expanded={open}
-                    aria-label="{open ? 'Thu gọn' : 'Mở'} {r.cidr}"
-                    disabled={filtering}
-                    onclick={() => toggle(r.id)}>{open ? '▾' : '▸'}</button
-                  >
-                {:else}
-                  <span class="twisty-space"></span>
-                {/if}
-                <span class="mono cidr-text">{r.cidr}</span>
-                {#if r.childCount > 0}<span class="badge" title="Số range con">{r.childCount} con</span>{/if}
-                {#if isLeaf(r)}
-                  <button
-                    class="ipbtn"
-                    class:on={ipOpen === r.id}
-                    aria-expanded={ipOpen === r.id}
-                    title="Xem lưới ô IP"
-                    onclick={() => (ipOpen = ipOpen === r.id ? 0 : r.id)}>IP {ipOpen === r.id ? '▴' : '▾'}</button
-                  >
-                {/if}
-                </div>
-              </td>
-              <td>{r.vlan ?? ''}</td>
-              <td>
-                {#if r.zone}{r.zone}{#if r.zoneDmz} <span class="badge danger">DMZ</span>{/if}{:else}<span class="muted" title={r.vlanPublic ? 'VLAN Public: không thuộc zone' : 'Chưa có zone'}>—</span>{/if}
-              </td>
-              <td>
-                {linkText(r)}
-                {#if !r.assignable && r.link !== 'Parent' && r.childCount === 0}
-                  <span class="badge" title="Range này chỉ xem, không cấp IP">không cấp IP</span>
-                {/if}
-              </td>
-              <td>
-                {#if r.status === 'Không còn dùng'}<span class="badge danger">{r.status}</span>
-                {:else if r.status === 'Dự định'}<span class="badge warn">{r.status}</span>
-                {:else}{r.status ?? ''}{/if}
-              </td>
-              <td>
-                <div class="usage" title={u.total > 0 ? `${u.n} / ${u.total} ${u.label}` : undefined}>
-                  {#if u.total > 0}
-                    <div class="bar" aria-hidden="true">
-                      <div class="fill" class:full={pct(u.n, u.total) >= 90} style:width="{pct(u.n, u.total)}%"></div>
-                    </div>
-                    <span class="num pct">{pct(u.n, u.total)}%</span>
-                    <span class="muted small num ratio">{u.n}/{u.total}</span>
-                  {/if}
-                  {#if r.warnings > 0}<span class="badge warn" title="IP bị gắn cờ cảnh báo">⚠ {r.warnings}</span>{/if}
-                </div>
-              </td>
-              <td class="free">
-                {#if r.childCount > 0 || r.link === 'Parent'}
-                  {#if r.free.length === 0}
-                    <span class="muted">đã chia hết</span>
-                  {:else}
-                    {#each r.free.slice(0, 6) as f (f)}<span class="chip mono">{f}</span>{/each}
-                    {#if r.free.length > 6}<span class="muted small" title={r.free.slice(6).join(', ')}>+{r.free.length - 6} khối</span>{/if}
-                  {/if}
-                {:else if u.total > 0}
-                  <span class="num">{u.total - u.n}</span> <span class="muted small">IP</span>
-                {/if}
-              </td>
-              <td class="wrap">
-                {[r.purpose, r.note, r.ticket && `Ticket ${r.ticket}`].filter(Boolean).join(' · ')}
-              </td>
-            </tr>
-            {#if ipOpen === r.id}
-              <tr class="grid-row">
-                <td {colspan} style:padding-left="{34 + depth * 22}px">
-                  {#key r.id}<IPGrid rangeId={r.id} {canEdit} />{/key}
+          {#each lines as line (line.gap ? `gap:${line.parent.id}:${line.gap.start}` : line.r.id)}
+            {#if line.gap}
+              <!-- Khoảng IP trống giữa các subnet con: bấm + để thêm subnet (điền sẵn khối CIDR lớn nhất đầu khoảng). -->
+              <tr class="gap-row">
+                {#if canBulk}<td></td>{/if}
+                <td style:padding-left="{12 + line.depth * 22}px" colspan={colspan - (canBulk ? 1 : 0)}>
+                  <div class="cidr">
+                    <span class="twisty-space"></span>
+                    <span class="mono gap-text">{line.gap.first} – {line.gap.last}</span>
+                    <span class="muted small">trống {line.gap.count.toLocaleString('vi-VN')} địa chỉ</span>
+                    {#if canEdit}
+                      <button
+                        class="add-gap"
+                        title="Thêm subnet {line.gap.suggest} trong {line.parent.cidr}"
+                        aria-label="Thêm subnet trong khoảng {line.gap.first} – {line.gap.last}"
+                        onclick={() => (adding = { cidr: line.gap.suggest, parent: line.parent.cidr })}>+</button
+                      >
+                    {/if}
+                  </div>
                 </td>
               </tr>
+            {:else}
+              {@const { r, depth, open, dim } = line}
+              <tr class:root={depth === 0} class:dim class:picked={selected.has(r.id)}>
+                {@render selCell(r)}
+                <td style:padding-left="{12 + depth * 22}px">
+                  <div class="cidr">
+                    {#if r.childCount > 0}
+                      <button
+                        class="twisty"
+                        aria-expanded={open}
+                        aria-label="{open ? 'Thu gọn' : 'Mở'} {r.cidr}"
+                        disabled={filtering}
+                        onclick={() => toggle(r.id)}>{open ? '▾' : '▸'}</button
+                      >
+                    {:else}
+                      <span class="twisty-space"></span>
+                    {/if}
+                    {@render cidrCell(r)}
+                  </div>
+                </td>
+                <td>{vlanText(r)}</td>
+                <td>{r.zone ?? ''}</td>
+                <td class="mono">{masterOf(r)}</td>
+                <td>{deviceText(r)}</td>
+                <td>{@render statusCell(r)}</td>
+                <td>{@render usageCell(r)}</td>
+                {@render noteCell(r)}
+              </tr>
+              {@render gridRow(r, 34 + depth * 22)}
             {/if}
           {/each}
         {/if}
@@ -371,6 +482,61 @@
 {/if}
 
 <style>
+  .cidr-link {
+    border: none;
+    background: none;
+    padding: 0;
+    min-height: 0;
+    min-width: 9.5em;
+    text-align: left;
+    color: var(--accent);
+    cursor: pointer;
+  }
+
+  .cidr-link:hover {
+    text-decoration: underline;
+  }
+
+  tr.root .cidr-link {
+    font-weight: 700;
+  }
+
+  tr.gap-row td {
+    background: color-mix(in srgb, var(--ok) 6%, transparent);
+    border-top: 1px dashed var(--border);
+    border-bottom: 1px dashed var(--border);
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+
+  .gap-text {
+    color: var(--text-muted);
+    min-width: 9.5em;
+  }
+
+  .add-gap {
+    min-height: 22px;
+    width: 26px;
+    padding: 0;
+    font-weight: 700;
+    color: var(--ok);
+    border-color: var(--ok);
+  }
+
+  tr.group-row td {
+    background: var(--surface-2);
+    padding: 6px 10px;
+  }
+
+  .sw + .sw {
+    margin-top: 2px;
+  }
+
+  .sw a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+
   tr.picked td {
     background: var(--accent-soft);
   }
@@ -454,10 +620,6 @@
     gap: 6px;
   }
 
-  .cidr-text {
-    min-width: 9.5em;
-  }
-
   td {
     vertical-align: middle;
   }
@@ -528,18 +690,4 @@
     font-size: 12px;
   }
 
-  .free {
-    white-space: normal;
-    max-width: 380px;
-  }
-
-  .chip {
-    display: inline-block;
-    margin: 1px 4px 1px 0;
-    padding: 0 6px;
-    border-radius: 4px;
-    background: var(--ok-soft, var(--surface-2));
-    border: 1px dashed var(--border);
-    font-size: 12px;
-  }
 </style>

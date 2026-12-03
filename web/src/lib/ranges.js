@@ -26,10 +26,12 @@ export function buildRangeTree(rows) {
 /**
  * Trải cây thành các dòng để vẽ bảng.
  * - Không lọc (`match` null): hiện gốc; con chỉ hiện khi id cha nằm trong `expanded`.
- * - Có lọc: hiện range khớp và mọi range tổ tiên của nó (tổ tiên không khớp thì `dim`).
- * @returns {{ r: object, depth: number, open: boolean, dim: boolean }[]}
+ * - Có lọc: hiện range khớp, mọi range tổ tiên của nó (tổ tiên không khớp thì `dim`)
+ *   và toàn bộ range con của range khớp (tìm một Master Subnet → thấy hết subnet bên trong).
+ * - `gaps`: giữa các subnet con của range đang mở, chèn dòng khoảng IP trống { gap, depth, parent }.
+ * @returns {({ r: object, depth: number, open: boolean, dim: boolean } | { gap: object, depth: number, parent: object })[]}
  */
-export function flattenTree(roots, { match = null, expanded = new Set() } = {}) {
+export function flattenTree(roots, { match = null, expanded = new Set(), gaps = false } = {}) {
   const out = [];
   const keep = new Map(); // node → có nút khớp trong cây con
 
@@ -41,20 +43,75 @@ export function flattenTree(roots, { match = null, expanded = new Set() } = {}) 
     return ok;
   }
 
-  function walk(node, depth) {
-    if (match) {
-      if (!hasMatch(node)) return;
-      const open = node.children.some(hasMatch);
-      out.push({ r: node.r, depth, open, dim: !match(node.r) });
-      if (open) for (const c of node.children) walk(c, depth + 1);
+  function children(node, depth, each) {
+    if (!gaps) {
+      for (const c of node.children) each(c);
       return;
     }
-    const open = expanded.has(node.r.id) && node.children.length > 0;
+    const kids = [...node.children].sort((a, b) => cidrStart(a.r.cidr) - cidrStart(b.r.cidr));
+    const holes = childGaps(node.r.cidr, kids.map((c) => c.r.cidr));
+    let h = 0;
+    for (const c of kids) {
+      while (h < holes.length && holes[h].start < cidrStart(c.r.cidr)) out.push({ gap: holes[h++], depth: depth + 1, parent: node.r });
+      each(c);
+    }
+    while (h < holes.length) out.push({ gap: holes[h++], depth: depth + 1, parent: node.r });
+  }
+
+  function walk(node, depth, inMatched = false) {
+    if (match && !inMatched) {
+      if (!hasMatch(node)) return;
+      const self = match(node.r);
+      // Range khớp: mở hết cây con. Không khớp: chỉ mở nhánh có range khớp.
+      const open = node.children.length > 0 && (self || node.children.some(hasMatch));
+      out.push({ r: node.r, depth, open, dim: !self });
+      if (open) children(node, depth, (c) => walk(c, depth + 1, self));
+      return;
+    }
+    const open = node.children.length > 0 && (inMatched || expanded.has(node.r.id));
     out.push({ r: node.r, depth, open, dim: false });
-    if (open) for (const c of node.children) walk(c, depth + 1);
+    if (open) children(node, depth, (c) => walk(c, depth + 1, inMatched));
   }
 
   for (const n of roots) walk(n, 0);
+  return out;
+}
+
+function cidrStart(cidr) {
+  return ipToInt(String(cidr).split('/')[0]);
+}
+
+function cidrEnd(cidr) {
+  const [, bits] = String(cidr).split('/');
+  return cidrStart(cidr) + 2 ** (32 - Number(bits)) - 1;
+}
+
+/** Khối CIDR lớn nhất bắt đầu đúng tại `start`, nằm trọn trong [start, end]. */
+export function largestBlock(start, end) {
+  let size = 1;
+  while (size < 2 ** 32 && start % (size * 2) === 0 && start + size * 2 - 1 <= end) size *= 2;
+  return `${intToIp(start)}/${32 - Math.log2(size)}`;
+}
+
+/**
+ * Khoảng IP trống giữa các subnet con trong subnet mẹ.
+ * @returns {{ start: number, first: string, last: string, count: number, suggest: string }[]}
+ */
+export function childGaps(parentCidr, childCidrs) {
+  const ps = cidrStart(parentCidr);
+  const pe = cidrEnd(parentCidr);
+  const spans = childCidrs.map((c) => [cidrStart(c), cidrEnd(c)]).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let cur = ps;
+  const push = (a, b) => {
+    if (b < a) return;
+    out.push({ start: a, first: intToIp(a), last: intToIp(b), count: b - a + 1, suggest: largestBlock(a, b) });
+  };
+  for (const [s, e] of spans) {
+    if (s > cur) push(cur, Math.min(s - 1, pe));
+    cur = Math.max(cur, e + 1);
+  }
+  push(cur, pe);
   return out;
 }
 
