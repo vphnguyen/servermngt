@@ -17,29 +17,55 @@ import (
 //   - VLAN hoặc Public (không zone), hoặc thuộc đúng một zone.
 //   - Subnet thuộc VLAN thì zone của subnet = zone của VLAN (ip_ranges.zone_id luôn đồng bộ).
 //
-// Tên hiển thị: Public → "vlan-200(public)"; thuộc zone → "<tên zone> (vlan-104)".
+// Tên hiển thị (2026-12-04): "vlan-204 | <nhãn>". Nhãn tự suy ra: Public (VLAN Public), DMZ (thuộc zone DMZ);
+// còn lại là nhãn tự đặt của VLAN (trống → chỉ "vlan-204"). Subnet Anycast không có VLAN, giao diện ghi "Anycast".
 
 // vlanJoinSQL nối VLAN (v) và zone của VLAN (vz) vào truy vấn có ip_ranges r.
 const vlanJoinSQL = `
   LEFT JOIN vlans v ON v.id = r.vlan_id
   LEFT JOIN zones vz ON vz.id = v.zone_id`
 
+// vlanTagSQL là nhãn của VLAN v (zone vz), NULL khi không có.
+const vlanTagSQL = `CASE WHEN v.is_public = 1 THEN 'Public' WHEN coalesce(vz.is_dmz, 0) = 1 THEN 'DMZ'
+       ELSE nullif(trim(coalesce(v.label, '')), '') END`
+
 // vlanLabelSQL là tên hiển thị VLAN của subnet r (cần vlanJoinSQL).
 const vlanLabelSQL = `CASE WHEN v.id IS NULL THEN NULL
-       WHEN v.is_public = 1 THEN 'vlan-' || v.vlan_no || '(public)'
-       ELSE coalesce(vz.name, '?') || ' (vlan-' || v.vlan_no || ')' END`
+       ELSE 'vlan-' || v.vlan_no || coalesce(' | ' || ` + vlanTagSQL + `, '') END`
 
-// VLANName là tên hiển thị VLAN (cùng quy ước với vlanLabelSQL).
-func VLANName(no int, public bool, zone string) string {
-	if public {
-		return fmt.Sprintf("vlan-%d(public)", no)
+// Nhãn VLAN tự suy ra (không đặt làm nhãn tự đặt được).
+const (
+	VLANTagPublic  = "Public"
+	VLANTagDMZ     = "DMZ"
+	VLANTagAnycast = "Anycast"
+)
+
+// VLANTag là nhãn VLAN: Public, DMZ (thuộc zone DMZ), hoặc nhãn tự đặt (có thể "").
+func VLANTag(public, zoneDMZ bool, label string) string {
+	switch {
+	case public:
+		return VLANTagPublic
+	case zoneDMZ:
+		return VLANTagDMZ
 	}
-	return fmt.Sprintf("%s (vlan-%d)", zone, no)
+	return strings.TrimSpace(label)
 }
 
-// ParseVLANNo đọc số VLAN từ chữ: "200", "vlan-200", "VLAN 200", "vlan-200(public)", "DMZ-Zone-4 (vlan-104)".
+// VLANName là tên hiển thị VLAN (cùng quy ước với vlanLabelSQL): "vlan-204 | Public", "vlan-204" khi không nhãn.
+func VLANName(no int, tag string) string {
+	if tag == "" {
+		return fmt.Sprintf("vlan-%d", no)
+	}
+	return fmt.Sprintf("vlan-%d | %s", no, tag)
+}
+
+// ParseVLANNo đọc số VLAN từ chữ: "200", "vlan-200", "VLAN 200", "vlan-204 | Public",
+// và tên cũ "vlan-200(public)", "DMZ-Zone-4 (vlan-104)".
 func ParseVLANNo(s string) (int, bool) {
 	t := strings.ToLower(strings.TrimSpace(s))
+	if i := strings.Index(t, "|"); i >= 0 {
+		t = strings.TrimSpace(t[:i])
+	}
 	if i := strings.LastIndex(t, "vlan"); i >= 0 {
 		t = t[i+len("vlan"):]
 	}
@@ -61,6 +87,8 @@ type VLANRow struct {
 	ZoneID  *int64  `json:"zoneId"`
 	Zone    *string `json:"zone"`
 	ZoneDMZ bool    `json:"zoneDmz"`
+	Label   *string `json:"label"` // nhãn tự đặt (chỉ dùng khi không Public, zone không DMZ)
+	Tag     string  `json:"tag"`   // nhãn hiển thị: Public | DMZ | nhãn tự đặt | ""
 	Name    string  `json:"name"`
 	Note    *string `json:"note"`
 	Subnets int     `json:"subnets"` // số subnet thuộc VLAN
@@ -71,7 +99,7 @@ type VLANRow struct {
 // ListVLANs trả về mọi VLAN, xếp theo số, kèm số subnet và IP.
 func ListVLANs(ctx context.Context, q Querier) ([]VLANRow, error) {
 	rows, err := q.QueryContext(ctx, `
-SELECT v.id, v.vlan_no, v.is_public, v.zone_id, z.name, coalesce(z.is_dmz, 0), v.note
+SELECT v.id, v.vlan_no, v.is_public, v.zone_id, z.name, coalesce(z.is_dmz, 0), v.label, v.note
   FROM vlans v LEFT JOIN zones z ON z.id = v.zone_id ORDER BY v.vlan_no`)
 	if err != nil {
 		return nil, err
@@ -80,11 +108,12 @@ SELECT v.id, v.vlan_no, v.is_public, v.zone_id, z.name, coalesce(z.is_dmz, 0), v
 	idx := map[int64]int{}
 	for rows.Next() {
 		var v VLANRow
-		if err := rows.Scan(&v.ID, &v.No, &v.Public, &v.ZoneID, &v.Zone, &v.ZoneDMZ, &v.Note); err != nil {
+		if err := rows.Scan(&v.ID, &v.No, &v.Public, &v.ZoneID, &v.Zone, &v.ZoneDMZ, &v.Label, &v.Note); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		v.Name = VLANName(v.No, v.Public, deref(v.Zone))
+		v.Tag = VLANTag(v.Public, v.ZoneDMZ, deref(v.Label))
+		v.Name = VLANName(v.No, v.Tag)
 		idx[v.ID] = len(out)
 		out = append(out, v)
 	}
@@ -117,11 +146,24 @@ type VLANSave struct {
 	No     int    `json:"no"`
 	Public bool   `json:"public"`
 	ZoneID *int64 `json:"zoneId"`
+	Label  string `json:"label"` // nhãn tự đặt: bỏ qua khi Public hoặc zone DMZ (nhãn tự suy ra)
 	Note   string `json:"note"`
 }
 
 func (v *VLANSave) normalize() error {
 	v.Note = strings.TrimSpace(v.Note)
+	v.Label = strings.Join(strings.Fields(v.Label), " ")
+	if v.Public {
+		v.Label = ""
+	}
+	if len([]rune(v.Label)) > 50 {
+		return ruleErr("Nhãn VLAN tối đa 50 ký tự")
+	}
+	for _, t := range []string{VLANTagPublic, VLANTagDMZ, VLANTagAnycast} {
+		if strings.EqualFold(v.Label, t) {
+			return ruleErr("Nhãn \"%s\" là nhãn tự suy ra (VLAN Public / zone DMZ / subnet Anycast), không đặt tay được", t)
+		}
+	}
 	if v.No < 1 || v.No > 4094 {
 		return ruleErr("Số VLAN phải từ 1 đến 4094")
 	}
@@ -137,10 +179,11 @@ func (v *VLANSave) normalize() error {
 }
 
 // vlanAudit trả về giá trị ghi lịch sử và tên zone (rỗng nếu Public).
-func vlanAudit(ctx context.Context, tx *sql.Tx, v VLANSave) (map[string]any, string, error) {
-	zone := ""
+// Zone DMZ → nhãn tự suy ra "DMZ", bỏ nhãn tự đặt (v.Label = "").
+func vlanAudit(ctx context.Context, tx *sql.Tx, v *VLANSave) (map[string]any, string, error) {
+	zone, dmz := "", false
 	if v.ZoneID != nil {
-		err := tx.QueryRowContext(ctx, `SELECT name FROM zones WHERE id = ?`, *v.ZoneID).Scan(&zone)
+		err := tx.QueryRowContext(ctx, `SELECT name, is_dmz FROM zones WHERE id = ?`, *v.ZoneID).Scan(&zone, &dmz)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", ruleErr("Zone không tồn tại, hãy tải lại trang")
 		}
@@ -148,7 +191,14 @@ func vlanAudit(ctx context.Context, tx *sql.Tx, v VLANSave) (map[string]any, str
 			return nil, "", err
 		}
 	}
-	return map[string]any{"vlan": VLANName(v.No, v.Public, zone), "ghi chú": v.Note}, zone, nil
+	if dmz {
+		v.Label = ""
+	}
+	m := map[string]any{"vlan": VLANName(v.No, VLANTag(v.Public, dmz, v.Label)), "ghi chú": v.Note}
+	if zone != "" {
+		m["zone"] = zone
+	}
+	return m, zone, nil
 }
 
 func vlanNoTaken(ctx context.Context, tx *sql.Tx, no int, exceptID int64) error {
@@ -175,12 +225,12 @@ func CreateVLAN(ctx context.Context, d *db.DB, actor audit.Actor, req VLANSave) 
 	if err := vlanNoTaken(ctx, tx, req.No, 0); err != nil {
 		return 0, err
 	}
-	newV, _, err := vlanAudit(ctx, tx, req)
+	newV, _, err := vlanAudit(ctx, tx, &req)
 	if err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO vlans(vlan_no, is_public, zone_id, note) VALUES (?, ?, ?, ?)`,
-		req.No, req.Public, req.ZoneID, nullStr(req.Note))
+	res, err := tx.ExecContext(ctx, `INSERT INTO vlans(vlan_no, is_public, zone_id, label, note) VALUES (?, ?, ?, ?, ?)`,
+		req.No, req.Public, req.ZoneID, nullStr(req.Label), nullStr(req.Note))
 	if err != nil {
 		return 0, err
 	}
@@ -205,33 +255,33 @@ func UpdateVLAN(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	}
 	defer tx.Rollback()
 	var old VLANSave
-	var note sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT vlan_no, is_public, zone_id, note FROM vlans WHERE id = ?`, id).
-		Scan(&old.No, &old.Public, &old.ZoneID, &note)
+	var note, label sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT vlan_no, is_public, zone_id, label, note FROM vlans WHERE id = ?`, id).
+		Scan(&old.No, &old.Public, &old.ZoneID, &label, &note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	old.Note = note.String
+	old.Note, old.Label = note.String, label.String
 	sameZone := (old.ZoneID == nil) == (req.ZoneID == nil) && (old.ZoneID == nil || *old.ZoneID == *req.ZoneID)
-	if old.No == req.No && old.Public == req.Public && sameZone && old.Note == req.Note {
+		if err := vlanNoTaken(ctx, tx, req.No, id); err != nil {
+		return err
+	}
+	oldV, _, err := vlanAudit(ctx, tx, &old)
+	if err != nil {
+		return err
+	}
+	newV, _, err := vlanAudit(ctx, tx, &req)
+	if err != nil {
+		return err
+	}
+	if old.No == req.No && old.Public == req.Public && sameZone && old.Note == req.Note && old.Label == req.Label {
 		return nil
 	}
-	if err := vlanNoTaken(ctx, tx, req.No, id); err != nil {
-		return err
-	}
-	oldV, _, err := vlanAudit(ctx, tx, old)
-	if err != nil {
-		return err
-	}
-	newV, _, err := vlanAudit(ctx, tx, req)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE vlans SET vlan_no = ?, is_public = ?, zone_id = ?, note = ? WHERE id = ?`,
-		req.No, req.Public, req.ZoneID, nullStr(req.Note), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE vlans SET vlan_no = ?, is_public = ?, zone_id = ?, label = ?, note = ? WHERE id = ?`,
+		req.No, req.Public, req.ZoneID, nullStr(req.Label), nullStr(req.Note), id); err != nil {
 		return err
 	}
 	if !sameZone {
@@ -270,7 +320,7 @@ func DeleteVLAN(ctx context.Context, d *db.DB, actor audit.Actor, id int64) erro
 	if n > 0 {
 		return ruleErr("VLAN %d còn %d subnet: chuyển các subnet sang VLAN khác rồi mới xóa", v.No, n)
 	}
-	oldV, _, err := vlanAudit(ctx, tx, v)
+	oldV, _, err := vlanAudit(ctx, tx, &v)
 	if err != nil {
 		return err
 	}

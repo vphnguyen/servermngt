@@ -109,7 +109,7 @@
         {:else if k === 'vlan'}
           <select disabled={!form.set.vlan} bind:value={form.vlan} aria-label="VLAN mới">
             <option value="">(bỏ VLAN — chỉ Anycast / Master Subnet)</option>
-            {#each vlans as v (v.id)}<option value={String(v.no)}>{v.no} · {v.name}</option>{/each}
+            {#each vlans as v (v.id)}<option value={String(v.no)}>{v.name}{v.zone ? ` · ${v.zone}` : ''}</option>{/each}
           </select>
         {:else if k === 'zone'}
           <input disabled={!form.set.zone} bind:value={form.zone} list="edit-zone-list" aria-label="Zone mới" title="Chỉ Master Subnet không có VLAN mới đặt zone riêng; subnet khác lấy zone theo VLAN" />

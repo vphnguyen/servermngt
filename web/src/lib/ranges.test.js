@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRangeTree, flattenTree, ipCells } from './ranges.js';
+import { buildRangeTree, childGaps, flattenTree, ipCells, largestBlock } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -67,3 +67,40 @@ describe('ipCells', () => {
     expect(cells[300].address).toBe('10.0.1.44');
   });
 });
+
+describe('tìm Master Subnet', () => {
+  it('range khớp thì hiện toàn bộ cây con', () => {
+    const lines = flattenTree(buildRangeTree(rows()), { match: (r) => r.cidr === '10.0.0.0/23' });
+    expect(ids(lines)).toEqual([1, 2, 3, 4]);
+    expect(lines.filter((l) => l.dim)).toHaveLength(0);
+  });
+});
+
+describe('khoảng IP trống giữa subnet con', () => {
+  it('largestBlock: khối CIDR lớn nhất đầu khoảng', () => {
+    expect(largestBlock(ip('10.0.0.64'), ip('10.0.0.191'))).toBe('10.0.0.64/26');
+    expect(largestBlock(ip('10.0.0.128'), ip('10.0.0.255'))).toBe('10.0.0.128/25');
+    expect(largestBlock(ip('10.0.0.5'), ip('10.0.0.255'))).toBe('10.0.0.5/32');
+  });
+  it('childGaps: đầu, giữa, cuối', () => {
+    const g = childGaps('10.0.0.0/24', ['10.0.0.64/26', '10.0.0.192/27']);
+    expect(g.map((x) => `${x.first}-${x.last} ${x.suggest}`)).toEqual([
+      '10.0.0.0-10.0.0.63 10.0.0.0/26',
+      '10.0.0.128-10.0.0.191 10.0.0.128/26',
+      '10.0.0.224-10.0.0.255 10.0.0.224/27',
+    ]);
+    expect(childGaps('10.0.0.0/24', ['10.0.0.0/24'])).toEqual([]);
+  });
+  it('flattenTree chèn dòng trống giữa các con theo thứ tự địa chỉ', () => {
+    const lines = flattenTree(buildRangeTree(rows()), { expanded: new Set([2]), gaps: true });
+    // range 2 (10.0.0.0/24) chưa mở vì cha 1 đóng → không có dòng trống
+    expect(lines.some((l) => l.gap)).toBe(false);
+    const open = flattenTree(buildRangeTree(rows()), { expanded: new Set([1, 2]), gaps: true });
+    const g = open.filter((l) => l.gap).map((l) => `${l.parent.id}:${l.gap.first}`);
+    expect(g).toEqual(['2:10.0.0.128']); // /23 chia hết bởi 2 con /24; /24 còn nửa sau
+  });
+});
+
+function ip(a) {
+  return a.split('.').reduce((n, o) => n * 256 + Number(o), 0);
+}

@@ -124,7 +124,7 @@ func TestVLANs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(vs) != 3 || vs[0].Name != "vlan-100(public)" || vs[0].Subnets != 2 || vs[0].Used != 2 {
+	if len(vs) != 3 || vs[0].Name != "vlan-100 | Public" || vs[0].Subnets != 2 || vs[0].Used != 2 {
 		t.Errorf("danh sách: %+v", vs)
 	}
 	if err := domain.DeleteVLAN(ctx, d, op, 1); !isRule(err) {
@@ -136,7 +136,7 @@ func TestVLANs(t *testing.T) {
 	if n := count(t, d, `SELECT count(*) FROM history WHERE object_type = 'vlan'`); n != 3 {
 		t.Errorf("lịch sử VLAN = %d", n)
 	}
-	for in, want := range map[string]int{"200": 200, "vlan-200": 200, "VLAN 205": 205, "vlan-200(public)": 200, "DMZ-Zone-4 (vlan-104)": 104} {
+	for in, want := range map[string]int{"200": 200, "vlan-200": 200, "VLAN 205": 205, "vlan-200(public)": 200, "DMZ-Zone-4 (vlan-104)": 104, "vlan-204 | Public": 204, "vlan-7 | Web": 7} {
 		if n, ok := domain.ParseVLANNo(in); !ok || n != want {
 			t.Errorf("ParseVLANNo(%q) = %d %v", in, n, ok)
 		}

@@ -176,7 +176,7 @@ func TestZones(t *testing.T) {
 	}
 	ranges, _ := domain.ListRanges(ctx, d.R)
 	for _, r := range ranges {
-		if r.ID == 3 && (!r.ZoneDMZ || r.VLAN == nil || *r.VLAN != "DMZ-Zone-7 (vlan-10)") {
+		if r.ID == 3 && (!r.ZoneDMZ || r.VLAN == nil || *r.VLAN != "vlan-10 | DMZ") {
 			t.Errorf("range chưa mang cờ zone: %+v", r)
 		}
 	}
