@@ -100,3 +100,31 @@ export function fitLines(lines, max) {
   if (max < 1 || list.length <= max) return list;
   return [...list.slice(0, max - 1), list.slice(max - 1).join(' · ')];
 }
+
+/** Cỡ Rack view: chiều cao 1U (px) và bề rộng một rack (px). */
+export const RACK_SIZES = [
+  { id: 'l', label: 'Lớn', unitPx: 20, rackPx: 250 },
+  { id: 'm', label: 'Vừa', unitPx: 15, rackPx: 196 },
+  { id: 's', label: 'Nhỏ', unitPx: 11, rackPx: 150 },
+];
+
+/** Cỡ chữ trên server: Auto (theo cỡ rack) hoặc % chiều cao 1U. */
+export const RACK_FONTS = [
+  { id: 'auto', label: 'Auto' },
+  ...[50, 60, 70, 80, 90, 100].map((p) => ({ id: String(p), label: `${p}% 1U` })),
+];
+
+export const validSize = (v) => (RACK_SIZES.some((s) => s.id === v) ? v : 'm');
+export const validFont = (v) => (RACK_FONTS.some((f) => f.id === v) ? v : 'auto');
+
+/**
+ * Kích thước vẽ Rack view.
+ * Auto: chữ ≈ 2/3 chiều cao 1U (cỡ Vừa → 10px như trước). "%": chữ = % chiều cao 1U, tối thiểu 6px.
+ * @returns {{ unitPx: number, rackPx: number, fontPx: number, linePx: number }}
+ */
+export function rackLayout(sizeId, fontId) {
+  const s = RACK_SIZES.find((x) => x.id === sizeId) ?? RACK_SIZES[1];
+  const pct = fontId === 'auto' || !Number(fontId) ? 67 : Number(fontId);
+  const fontPx = Math.max(6, Math.round((s.unitPx * pct) / 100));
+  return { unitPx: s.unitPx, rackPx: s.rackPx, fontPx, linePx: Math.max(fontPx + 1, Math.round(fontPx * 1.1)) };
+}

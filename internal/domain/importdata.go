@@ -245,8 +245,8 @@ func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData
 }
 
 type importer struct {
-	ctx   context.Context
-	tx    *sql.Tx
+	ctx    context.Context
+	tx     *sql.Tx
 	actor  audit.Actor
 	res    *ImportResult
 	suffix string // " (import Excel)" hoặc "" khi sửa trên web

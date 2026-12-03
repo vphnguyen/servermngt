@@ -9,7 +9,9 @@ import (
 var ObjectTypeLabels = map[string]string{
 	"server":       "Server",
 	"switch":       "Switch",
-	"range":        "Range",
+	"range":        "Subnet",
+	"rack":         "Rack",
+	"vlan":         "VLAN",
 	"site":         "Site",
 	"building":     "Building",
 	"room":         "DC/Hall",
@@ -55,6 +57,7 @@ CASE h.object_type
   WHEN 'site'         THEN (SELECT name FROM sites WHERE id = h.object_id)
   WHEN 'building'     THEN (SELECT name FROM buildings WHERE id = h.object_id)
   WHEN 'room'         THEN (SELECT code FROM rooms WHERE id = h.object_id)
+  WHEN 'rack'         THEN (SELECT ro.code || '.' || ra.code FROM racks ra JOIN rooms ro ON ro.id = ra.room_id WHERE ra.id = h.object_id)
   WHEN 'zone'         THEN (SELECT name FROM zones WHERE id = h.object_id)
   WHEN 'vlan'         THEN (SELECT 'vlan-' || vlan_no FROM vlans WHERE id = h.object_id)
   WHEN 'server_model' THEN (SELECT name FROM server_models WHERE id = h.object_id)

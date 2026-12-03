@@ -206,7 +206,7 @@ func TestRangeIPsAndIssues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !r.Grid || r.Network != "10.0.0.0" || r.Broadcast != "10.0.0.255" || r.Gateway != "10.0.0.1" || len(r.IPs) != 2 ||
-		r.IPs[0].Serial != "SN-A" || r.IPs[1].Warning == nil {
+		r.IPs[0].Serial == nil || *r.IPs[0].Serial != "SN-A" || r.IPs[0].Status != "Used" || r.IPs[1].Warning == nil || !r.FreeIPs {
 		t.Errorf("%+v", r)
 	}
 	if _, err := domain.GetRangeIPs(ctx, d.R, 99); err != domain.ErrNotFound {

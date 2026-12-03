@@ -8,23 +8,23 @@ import (
 
 // RangeRow là một range trong màn Range/VLAN. Giao diện tự dựng cây theo ParentID.
 type RangeRow struct {
-	ID          int64   `json:"id"`
-	CIDR        string  `json:"cidr"`
-	ParentID    *int64  `json:"parentId"`
-	VLAN        *string `json:"vlan"`   // tên hiển thị VLAN (xem vlanLabelSQL)
-	VLANID      *int64  `json:"vlanId"`
-	VLANNo      *int    `json:"vlanNo"`
-	VLANPublic  bool    `json:"vlanPublic"`
-	Kind        string  `json:"kind"` // Data | Mgmt
-	Zone        *string `json:"zone"`
-	ZoneDMZ     bool    `json:"zoneDmz"`     // zone được đánh dấu DMZ
-	Link        string  `json:"link"`        // Cluster | Unlinked | Anycast | Parent
-	Cluster     *string `json:"cluster"`
-	Gateway     *string `json:"gateway"`
-	Status      *string `json:"status"`
-	Purpose     *string `json:"purpose"`
-	Ticket      *string `json:"ticket"`
-	Note        *string `json:"note"`
+	ID         int64   `json:"id"`
+	CIDR       string  `json:"cidr"`
+	ParentID   *int64  `json:"parentId"`
+	VLAN       *string `json:"vlan"` // tên hiển thị VLAN (xem vlanLabelSQL)
+	VLANID     *int64  `json:"vlanId"`
+	VLANNo     *int    `json:"vlanNo"`
+	VLANPublic bool    `json:"vlanPublic"`
+	Kind       string  `json:"kind"` // Data | Mgmt
+	Zone       *string `json:"zone"`
+	ZoneDMZ    bool    `json:"zoneDmz"` // zone được đánh dấu DMZ
+	Link       string  `json:"link"`    // Cluster | Unlinked | Anycast | Parent
+	Cluster    *string `json:"cluster"`
+	Gateway    *string `json:"gateway"`
+	Status     *string `json:"status"`
+	Purpose    *string `json:"purpose"`
+	Ticket     *string `json:"ticket"`
+	Note       *string `json:"note"`
 
 	Size     int `json:"size"`     // tổng số địa chỉ của CIDR
 	Usable   int `json:"usable"`   // số địa chỉ cấp được (trừ network/gateway/broadcast)

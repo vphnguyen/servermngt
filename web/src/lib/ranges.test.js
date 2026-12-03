@@ -51,9 +51,11 @@ describe('ipCells', () => {
       ips: [
         { address: '10.0.0.2', serial: 'A' },
         { address: '10.0.0.3', serial: 'B', warning: 'Rút dây' },
+        { address: '10.0.0.4', serverId: null, status: 'Reserved' },
+        { address: '10.0.0.5', serverId: null, status: 'DHCP' },
       ],
     });
-    expect(cells.map((c) => c.state)).toEqual(['reserved', 'reserved', 'used', 'warn', 'free', 'free', 'free', 'reserved']);
+    expect(cells.map((c) => c.state)).toEqual(['reserved', 'reserved', 'used', 'warn', 'held', 'dhcp', 'free', 'reserved']);
     expect(cells[0].label).toBe('0');
     expect(cells[1].reason).toBe('gateway');
   });

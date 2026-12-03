@@ -67,9 +67,13 @@ function intToIp(n) {
   return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
 }
 
+/** Trạng thái ô của IP không gắn server theo status. */
+const FREE_IP_STATE = { Used: 'used', Reserved: 'held', DHCP: 'dhcp', Offline: 'offline' };
+
 /**
  * Ô của lưới IP từ dữ liệu /api/ranges/{id}/ips.
- * state: reserved (network / gateway / broadcast) | used | warn (IP bị gắn cờ) | free.
+ * state: reserved (network / gateway / broadcast) | used | warn (IP bị gắn cờ) | free,
+ * hoặc với IP không gắn server: held (Reserved) | dhcp | offline (Used vẫn là used).
  * label: octet cuối; range lớn hơn /24 thì "octet3.octet4".
  * @returns {{ address: string, label: string, state: string, reason?: string, ip?: object }[]}
  */
@@ -89,7 +93,7 @@ export function ipCells(data) {
     if (address === data.network) [state, reason] = ['reserved', 'network'];
     else if (address === data.broadcast) [state, reason] = ['reserved', 'broadcast'];
     else if (address === data.gateway) [state, reason] = ['reserved', 'gateway'];
-    if (ip) state = ip.warning ? 'warn' : 'used';
+    if (ip) state = ip.warning ? 'warn' : ip.serverId == null ? (FREE_IP_STATE[ip.status] ?? 'used') : 'used';
     out.push({ address, label, state, reason, ip });
   }
   return out;

@@ -95,3 +95,68 @@ func (a *API) updateVLAN(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// registerIPs: IP không gắn server (thêm / sửa / xóa) và sửa thông tin IP của server. Vận hành trở lên.
+func (a *API) registerIPs(mux *http.ServeMux) {
+	mux.Handle("POST /api/ranges/{id}/ips", a.require(auth.RoleOperator, a.createIP))
+	mux.Handle("PUT /api/ips/{id}", a.require(auth.RoleOperator, a.updateIP))
+	mux.Handle("DELETE /api/ips/{id}", a.require(auth.RoleOperator, a.deleteIP))
+}
+
+func (a *API) createIP(w http.ResponseWriter, r *http.Request) {
+	rangeID, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req domain.IPSave
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	id, err := domain.CreateIP(r.Context(), a.DB, actorOf(r), rangeID, req)
+	if err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]int64{"id": id})
+}
+
+func (a *API) updateIP(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req domain.IPSave
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := domain.UpdateIP(r.Context(), a.DB, actorOf(r), id, req); err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) deleteIP(w http.ResponseWriter, r *http.Request) { remove(a, w, r, domain.DeleteIP) }
+
+// registerRacks: ghi đè ngưỡng công suất rack (Quản trị).
+func (a *API) registerRacks(mux *http.ServeMux) {
+	mux.Handle("PUT /api/racks/{id}/power-limit", a.require(auth.RoleAdmin, a.setRackPowerLimit))
+}
+
+func (a *API) setRackPowerLimit(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req struct {
+		LimitW float64 `json:"limitW"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := domain.SetRackPowerLimit(r.Context(), a.DB, actorOf(r), id, req.LimitW); err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

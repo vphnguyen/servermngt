@@ -10,26 +10,42 @@
     locations,
     overlappingItems,
     powerLevel,
+    rackLayout,
     racksOfRoom,
+    RACK_FONTS,
+    RACK_SIZES,
     SERVER_FIELDS,
     validFields,
+    validFont,
+    validSize,
   } from '../lib/racks.js';
   import { loc as locText } from '../lib/settings.svelte.js';
   import { formatPower } from '../lib/text.js';
 
-  /** @type {{ mode: 'grid' | 'wide', focusId: number | null }} */
-  let { mode, focusId = null } = $props();
+  /** @type {{ user: object, mode: 'grid' | 'wide', focusId: number | null }} */
+  let { user, mode, focusId = null } = $props();
+
+  const isAdmin = $derived(user?.role === 'Quản trị');
 
   const PREF_ROOM = 'servermngt.racks.room';
   const PREF_FIELDS = 'servermngt.racks.fields';
   const PREF_HORIZONTAL = 'servermngt.racks.horizontal';
-  const UNIT_PX = 15; // chiều cao 1U trong Rack view
-  const LINE_PX = 11; // chiều cao 1 dòng chữ trên server
+  const PREF_SIZE = 'servermngt.racks.size';
+  const PREF_FONT = 'servermngt.racks.font';
 
   let fields = $state(validFields(loadPref(PREF_FIELDS, null)));
   // Rack view: mặc định mỗi dãy một hàng (xếp dọc); tick "chiều ngang" thì mọi dãy nằm trên một hàng ngang.
   let horizontal = $state(loadPref(PREF_HORIZONTAL, false) === true);
   $effect(() => savePref(PREF_HORIZONTAL, horizontal));
+
+  // Cỡ Rack view: chiều cao 1U và bề rộng rack. Chữ trên server: Auto (theo cỡ) hoặc % chiều cao 1U.
+  let size = $state(validSize(loadPref(PREF_SIZE, 'm')));
+  let font = $state(validFont(loadPref(PREF_FONT, 'auto')));
+  $effect(() => savePref(PREF_SIZE, size));
+  $effect(() => savePref(PREF_FONT, font));
+  const layout = $derived(rackLayout(size, font));
+  const UNIT_PX = $derived(layout.unitPx);
+  const LINE_PX = $derived(layout.linePx);
 
   function toggleField(id) {
     fields = validFields(fields.includes(id) ? fields.filter((f) => f !== id) : [...fields, id]);
@@ -63,6 +79,28 @@
   let siteId = $state(null);
   let buildingId = $state(null);
   let roomId = $state(null);
+
+  // Overview: Quản trị ghi đè ngưỡng công suất (W) từng rack. Trống / 0 → về mặc định 4500W.
+  let limitEdit = $state(false);
+  let limitMsg = $state('');
+  let limitErr = $state({}); // rackId → lỗi
+  let limitBusy = $state(0);
+
+  async function saveLimit(r, value) {
+    const w = value === '' ? 0 : Number(value);
+    if (w === r.powerLimitW) return;
+    limitBusy = r.id;
+    limitErr = { ...limitErr, [r.id]: '' };
+    try {
+      await api(`/api/racks/${r.id}/power-limit`, { method: 'PUT', body: { limitW: w } });
+      racks = await api('/api/racks');
+      limitMsg = `Đã đổi ngưỡng rack ${r.code}`;
+    } catch (err) {
+      limitErr = { ...limitErr, [r.id]: err.message };
+    } finally {
+      limitBusy = 0;
+    }
+  }
 
   onMount(async () => {
     try {
@@ -171,7 +209,21 @@
     {#if nearCount > 0}<span class="badge warn">{nearCount} gần ngưỡng</span>{/if}
   </span>
 
+  {#if mode === 'grid' && isAdmin}
+    <button class="right" aria-pressed={limitEdit} onclick={() => ((limitEdit = !limitEdit), (limitMsg = ''))} title="Ghi đè ngưỡng công suất (W) của từng rack">
+      {limitEdit ? 'Xong' : 'Sửa ngưỡng công suất'}
+    </button>
+    {#if limitMsg}<span class="ok-msg" role="status">{limitMsg}</span>{/if}
+  {/if}
   {#if mode === 'wide'}
+    <label class="right compact">
+      Cỡ
+      <select bind:value={size} aria-label="Cỡ rack">{#each RACK_SIZES as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select>
+    </label>
+    <label class="compact" title="Auto: theo cỡ rack. %: cỡ chữ bằng % chiều cao 1U">
+      Chữ
+      <select bind:value={font} aria-label="Cỡ chữ trên server">{#each RACK_FONTS as f (f.id)}<option value={f.id}>{f.label}</option>{/each}</select>
+    </label>
     <label class="stack-toggle" title="Mọi dãy rack nằm trên một hàng ngang, cuộn ngang để xem">
       <input type="checkbox" bind:checked={horizontal} /> Xếp dãy theo chiều ngang
     </label>
@@ -203,6 +255,28 @@
       </h2>
   <div class="grid">
     {#each g.racks as r (r.id)}
+      {#if limitEdit}
+        <div class="tile {powerLevel(r)} editing">
+          <div class="tile-head"><span class="code">{r.code}</span></div>
+          <div class="metric"><span>{formatPower(r.powerW)}</span></div>
+          <label class="limit">
+            Ngưỡng (W)
+            <input
+              type="number"
+              min="100"
+              max="100000"
+              step="100"
+              value={r.powerLimitW}
+              disabled={limitBusy === r.id}
+              placeholder="4500"
+              aria-label="Ngưỡng công suất rack {r.code} (W)"
+              onchange={(e) => saveLimit(r, e.currentTarget.value)}
+            />
+          </label>
+          {@render powerBar(r)}
+          {#if limitErr[r.id]}<div class="lerr" role="alert">{limitErr[r.id]}</div>{/if}
+        </div>
+      {:else}
       <a class="tile {powerLevel(r)}" href="#/rack/wide/{r.id}" title="Mở rack {r.code} trong Rack view">
         <div class="tile-head">
           <span class="code">{r.code}</span>
@@ -222,13 +296,22 @@
             {r.missingPower} server chưa có thông số
           </div>
         {/if}
+        {#if r.powerLimitW !== 4500}<div class="muted small">ngưỡng {formatPower(r.powerLimitW)}</div>{/if}
       </a>
+      {/if}
     {/each}
   </div>
     </section>
   {/each}
 {:else}
-  <div class="wide" class:stacked={!horizontal} style:--u="{UNIT_PX}px">
+  <div
+    class="wide"
+    class:stacked={!horizontal}
+    style:--u="{UNIT_PX}px"
+    style:--rack-w="{layout.rackPx}px"
+    style:--font="{layout.fontPx}px"
+    style:--line="{LINE_PX}px"
+  >
     {#each rows as g (g.row)}
     <div class="wide-row" role="group" aria-label="Dãy {g.row || 'khác'}">
       <div class="wide-row-title">{g.row ? `Dãy ${g.row}` : 'Khác'}</div>
@@ -536,9 +619,45 @@
     min-height: auto;
   }
 
+  .right {
+    margin-left: auto;
+  }
+
+  .compact {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    color: var(--text-muted);
+  }
+
+  .ok-msg {
+    color: var(--ok);
+  }
+
+  .tile.editing {
+    border-style: dashed;
+  }
+
+  .limit {
+    display: grid;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .limit input {
+    width: 100%;
+  }
+
+  .lerr {
+    font-size: 12px;
+    color: var(--danger);
+  }
+
   .rack {
     flex: 0 0 auto;
-    width: 196px;
+    width: var(--rack-w, 196px);
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -593,8 +712,8 @@
     align-items: stretch;
     padding: 0 5px;
     border-radius: 3px;
-    font-size: 10px;
-    line-height: 11px;
+    font-size: var(--font, 10px);
+    line-height: var(--line, 11px);
     overflow: hidden;
     text-decoration: none;
     border: 1px solid transparent;

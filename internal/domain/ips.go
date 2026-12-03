@@ -207,11 +207,7 @@ SELECT r.cidr, r.gateway, r.link, r.cluster_id, cl.name, r.status
 			return nil, ruleErr("%s là địa chỉ giữ chỗ (network, gateway hoặc broadcast)", a)
 		}
 		if used[a] {
-			var holder string
-			_ = tx.QueryRowContext(ctx,
-				`SELECT s.serial FROM ips i JOIN servers s ON s.id = i.server_id WHERE i.address = ?`,
-				a.String()).Scan(&holder)
-			return nil, ruleErr("%s đã được cấp cho server %s", a, holder)
+			return nil, ruleErr("%s đã được cấp %s", a, addrHolder(ctx, tx, a.String()))
 		}
 		addrs = []netip.Addr{a}
 	} else {

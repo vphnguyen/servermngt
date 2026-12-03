@@ -14,14 +14,14 @@ import (
 
 // ZoneRow là một zone trong màn Zone / VLAN.
 type ZoneRow struct {
-	ID      int64    `json:"id"`
-	Name    string   `json:"name"`
-	DMZ     bool     `json:"dmz"`
-	Note    *string  `json:"note"`
-	Ranges  int      `json:"ranges"` // số range thuộc zone
-	VLANs   []string `json:"vlans"`  // các VLAN (vlan-N) của subnet trong zone, xếp tự nhiên
-	Usable  int      `json:"usable"` // IP cấp được trên range đang cấp IP
-	Used    int      `json:"used"`   // IP đã cấp
+	ID     int64    `json:"id"`
+	Name   string   `json:"name"`
+	DMZ    bool     `json:"dmz"`
+	Note   *string  `json:"note"`
+	Ranges int      `json:"ranges"` // số range thuộc zone
+	VLANs  []string `json:"vlans"`  // các VLAN (vlan-N) của subnet trong zone, xếp tự nhiên
+	Usable int      `json:"usable"` // IP cấp được trên range đang cấp IP
+	Used   int      `json:"used"`   // IP đã cấp
 }
 
 // ListZones trả về mọi zone kèm số range, VLAN và IP.
@@ -121,9 +121,9 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // ZoneSave là dữ liệu thêm / sửa zone.
 type ZoneSave struct {
-	Name    string `json:"name"`
-	DMZ     bool   `json:"dmz"`
-	Note    string `json:"note"`
+	Name string `json:"name"`
+	DMZ  bool   `json:"dmz"`
+	Note string `json:"note"`
 }
 
 func (z *ZoneSave) normalize() error {
