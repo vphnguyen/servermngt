@@ -17,6 +17,7 @@
   import RangeEditPanel from '../lib/ranges/RangeEditPanel.svelte';
   import SubnetDialog from '../lib/ranges/SubnetDialog.svelte';
   import VlanTag from '../lib/ranges/VlanTag.svelte';
+  import GapBlocks from '../lib/ranges/GapBlocks.svelte';
   import FindSubnetDialog from '../lib/ranges/FindSubnetDialog.svelte';
   import { deviceText, groupMgmt, vlanText } from '../lib/ranges/subnetView.js';
   import { loadLocations, place } from '../lib/location.svelte.js';
@@ -444,7 +445,7 @@
         {:else}
           {#each lines as line (line.gap ? `gap:${line.parent.id}:${line.gap.start}` : line.r.id)}
             {#if line.gap}
-              <!-- Khoảng IP trống giữa các subnet con: bấm + để thêm subnet (điền sẵn khối CIDR lớn nhất đầu khoảng). -->
+              <!-- Khoảng IP trống giữa các subnet con: liệt kê sẵn các subnet con thêm được, bấm để thêm. -->
               <tr class="gap-row">
                 {#if canBulk}<td></td>{/if}
                 <td style:padding-left="{12 + line.depth * 22}px" colspan={colspan - (canBulk ? 1 : 0)}>
@@ -452,14 +453,7 @@
                     <span class="twisty-space"></span>
                     <span class="mono gap-text">{line.gap.first} – {line.gap.last}</span>
                     <span class="muted small">trống {line.gap.count.toLocaleString('vi-VN')} địa chỉ</span>
-                    {#if canEdit}
-                      <button
-                        class="add-gap"
-                        title="Thêm subnet {line.gap.suggest} trong {line.parent.cidr}"
-                        aria-label="Thêm subnet trong khoảng {line.gap.first} – {line.gap.last}"
-                        onclick={() => (adding = { cidr: line.gap.suggest, parent: line.parent.cidr })}>+</button
-                      >
-                    {/if}
+                    <GapBlocks gap={line.gap} {canEdit} onAdd={(cidr) => (adding = { cidr, parent: line.parent.cidr })} />
                   </div>
                 </td>
               </tr>
@@ -536,15 +530,6 @@
   .gap-text {
     color: var(--text-muted);
     min-width: 9.5em;
-  }
-
-  .add-gap {
-    min-height: 22px;
-    width: 26px;
-    padding: 0;
-    font-weight: 700;
-    color: var(--ok);
-    border-color: var(--ok);
   }
 
   tr.group-row td {

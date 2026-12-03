@@ -95,7 +95,7 @@ export function largestBlock(start, end) {
 
 /**
  * Khoảng IP trống giữa các subnet con trong subnet mẹ.
- * @returns {{ start: number, first: string, last: string, count: number, suggest: string }[]}
+ * @returns {{ start: number, end: number, first: string, last: string, count: number, suggest: string, blocks: string[] }[]}
  */
 export function childGaps(parentCidr, childCidrs) {
   const ps = cidrStart(parentCidr);
@@ -105,7 +105,7 @@ export function childGaps(parentCidr, childCidrs) {
   let cur = ps;
   const push = (a, b) => {
     if (b < a) return;
-    out.push({ start: a, first: intToIp(a), last: intToIp(b), count: b - a + 1, suggest: largestBlock(a, b) });
+    out.push({ start: a, end: b, first: intToIp(a), last: intToIp(b), count: b - a + 1, suggest: largestBlock(a, b), blocks: coverBlocks(a, b) });
   };
   for (const [s, e] of spans) {
     if (s > cur) push(cur, Math.min(s - 1, pe));
@@ -194,5 +194,25 @@ export function ipListRows(data) {
     out.push(marks.get(k));
     cur = k + 1;
   }
+  return out;
+}
+
+/** Phủ khoảng IP [start, end] bằng ít khối CIDR nhất (khối lớn nhất có thể ở mỗi bước). */
+export function coverBlocks(start, end) {
+  const out = [];
+  let cur = start;
+  while (cur <= end) {
+    const b = largestBlock(cur, end);
+    out.push(b);
+    cur += 2 ** (32 - Number(b.split('/')[1]));
+  }
+  return out;
+}
+
+/** Các khối /bits nằm trọn trong [start, end], tối đa `max` khối. */
+export function blocksOfSize(start, end, bits, max = 64) {
+  const size = 2 ** (32 - bits);
+  const out = [];
+  for (let s = Math.ceil(start / size) * size; s + size - 1 <= end && out.length < max; s += size) out.push(`${intToIp(s)}/${bits}`);
   return out;
 }
