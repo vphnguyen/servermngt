@@ -148,17 +148,17 @@ func TestZones(t *testing.T) {
 	ctx := context.Background()
 	d := dbtest.New(t)
 	dbtest.Seed(t, d)
-	id, err := domain.CreateZone(ctx, d, op, domain.ZoneSave{Name: " DMZ-Zone-7 ", DMZ: true, Public: true})
+	id, err := domain.CreateZone(ctx, d, op, domain.ZoneSave{Name: " DMZ-Zone-7 ", DMZ: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := domain.CreateZone(ctx, d, op, domain.ZoneSave{Name: "dmz-zone-7"}); !isRule(err) {
 		t.Errorf("trùng tên: %v", err)
 	}
-	if err := domain.UpdateZone(ctx, d, op, id, domain.ZoneSave{Name: "DMZ-Zone-7", DMZ: true, Anycast: true, Note: "edge"}); err != nil {
+	if err := domain.UpdateZone(ctx, d, op, id, domain.ZoneSave{Name: "DMZ-Zone-7", DMZ: true, Note: "edge"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.W.Exec(`UPDATE ip_ranges SET zone_id = ?, vlan_name = 'VLAN 10' WHERE id = 3`, id); err != nil {
+	if _, err := d.W.Exec(`INSERT INTO vlans(id, vlan_no, zone_id) VALUES (3, 10, ?); UPDATE ip_ranges SET zone_id = ?, vlan_id = 3 WHERE id = 3`, id, id); err != nil {
 		t.Fatal(err)
 	}
 	zs, err := domain.ListZones(ctx, d.R)
@@ -171,19 +171,25 @@ func TestZones(t *testing.T) {
 			z = x
 		}
 	}
-	if !z.DMZ || z.Public || !z.Anycast || z.Ranges != 1 || len(z.VLANs) != 1 || z.VLANs[0] != "VLAN 10" {
+	if !z.DMZ || z.Ranges != 1 || len(z.VLANs) != 1 || z.VLANs[0] != "vlan-10" {
 		t.Errorf("zone: %+v", z)
 	}
 	ranges, _ := domain.ListRanges(ctx, d.R)
 	for _, r := range ranges {
-		if r.ID == 3 && (!r.ZoneDMZ || !r.ZoneAnycast) {
+		if r.ID == 3 && (!r.ZoneDMZ || r.VLAN == nil || *r.VLAN != "DMZ-Zone-7 (vlan-10)") {
 			t.Errorf("range chưa mang cờ zone: %+v", r)
 		}
 	}
 	if err := domain.DeleteZone(ctx, d, op, id); !isRule(err) {
 		t.Errorf("xóa zone còn range: %v", err)
 	}
-	if _, err := d.W.Exec(`UPDATE ip_ranges SET zone_id = NULL WHERE id = 3`); err != nil {
+	if _, err := d.W.Exec(`UPDATE ip_ranges SET zone_id = NULL, vlan_id = NULL WHERE id = 3`); err != nil {
+		t.Fatal(err)
+	}
+	if err := domain.DeleteZone(ctx, d, op, id); !isRule(err) {
+		t.Errorf("xóa zone còn VLAN: %v", err)
+	}
+	if _, err := d.W.Exec(`DELETE FROM vlans WHERE id = 3`); err != nil {
 		t.Fatal(err)
 	}
 	if err := domain.DeleteZone(ctx, d, op, id); err != nil {

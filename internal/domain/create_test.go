@@ -88,3 +88,62 @@ func TestSaveRanges(t *testing.T) {
 		t.Fatalf("không đổi gì: %v", err)
 	}
 }
+
+// Danh mục VLAN: Public hoặc thuộc zone; số không trùng; đổi zone → subnet đổi theo; xóa chặn khi còn subnet.
+func TestVLANs(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	z1 := int64(1)
+
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 200}); !isRule(err) {
+		t.Errorf("không Public, không zone phải lỗi: %v", err)
+	}
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 100, Public: true}); !isRule(err) {
+		t.Errorf("trùng số: %v", err)
+	}
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 5000, Public: true}); !isRule(err) {
+		t.Errorf("số ngoài 1–4094: %v", err)
+	}
+	id, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 200, Public: true, ZoneID: &z1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM vlans WHERE vlan_no = 200 AND is_public = 1 AND zone_id IS NULL`); n != 1 {
+		t.Error("Public thì bỏ zone")
+	}
+
+	// VLAN 100 (Z1) → Public: subnet 1, 4 mất zone.
+	if err := domain.UpdateVLAN(ctx, d, op, 1, domain.VLANSave{No: 100, Public: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM ip_ranges WHERE vlan_id = 1 AND zone_id IS NULL`); n != 2 {
+		t.Errorf("subnet phải đổi zone theo VLAN: %d", n)
+	}
+	vs, err := domain.ListVLANs(ctx, d.R)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 3 || vs[0].Name != "vlan-100(public)" || vs[0].Subnets != 2 || vs[0].Used != 2 {
+		t.Errorf("danh sách: %+v", vs)
+	}
+	if err := domain.DeleteVLAN(ctx, d, op, 1); !isRule(err) {
+		t.Errorf("xóa VLAN còn subnet: %v", err)
+	}
+	if err := domain.DeleteVLAN(ctx, d, op, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM history WHERE object_type = 'vlan'`); n != 3 {
+		t.Errorf("lịch sử VLAN = %d", n)
+	}
+	for in, want := range map[string]int{"200": 200, "vlan-200": 200, "VLAN 205": 205, "vlan-200(public)": 200, "DMZ-Zone-4 (vlan-104)": 104} {
+		if n, ok := domain.ParseVLANNo(in); !ok || n != want {
+			t.Errorf("ParseVLANNo(%q) = %d %v", in, n, ok)
+		}
+	}
+	for _, in := range []string{"", "abc", "vlan-0", "5000"} {
+		if _, ok := domain.ParseVLANNo(in); ok {
+			t.Errorf("ParseVLANNo(%q) phải lỗi", in)
+		}
+	}
+}

@@ -86,10 +86,10 @@ func IPOptionsFor(ctx context.Context, q Querier, serverID int64) (IPOptions, er
 	}
 
 	rows, err := q.QueryContext(ctx, `
-SELECT r.id, r.cidr, r.kind, r.vlan_name, z.name, r.cluster_id, cl.name, r.gateway, r.status, r.purpose
+SELECT r.id, r.cidr, r.kind, `+vlanLabelSQL+`, z.name, r.cluster_id, cl.name, r.gateway, r.status, r.purpose
   FROM ip_ranges r
   JOIN switch_clusters cl ON cl.id = r.cluster_id
-  LEFT JOIN zones z ON z.id = r.zone_id
+  LEFT JOIN zones z ON z.id = r.zone_id`+vlanJoinSQL+`
  WHERE r.link = 'Cluster' AND coalesce(r.status, '') <> 'Không còn dùng'
  ORDER BY r.kind, r.cidr`)
 	if err != nil {

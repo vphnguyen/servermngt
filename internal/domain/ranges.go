@@ -11,12 +11,13 @@ type RangeRow struct {
 	ID          int64   `json:"id"`
 	CIDR        string  `json:"cidr"`
 	ParentID    *int64  `json:"parentId"`
-	VLAN        *string `json:"vlan"`
+	VLAN        *string `json:"vlan"`   // tên hiển thị VLAN (xem vlanLabelSQL)
+	VLANID      *int64  `json:"vlanId"`
+	VLANNo      *int    `json:"vlanNo"`
+	VLANPublic  bool    `json:"vlanPublic"`
 	Kind        string  `json:"kind"` // Data | Mgmt
 	Zone        *string `json:"zone"`
 	ZoneDMZ     bool    `json:"zoneDmz"`     // zone được đánh dấu DMZ
-	ZonePublic  bool    `json:"zonePublic"`  // zone public
-	ZoneAnycast bool    `json:"zoneAnycast"` // zone anycast
 	Link        string  `json:"link"`        // Cluster | Unlinked | Anycast | Parent
 	Cluster     *string `json:"cluster"`
 	Gateway     *string `json:"gateway"`
@@ -38,13 +39,13 @@ type RangeRow struct {
 }
 
 const rangesSQL = `
-SELECT r.id, r.cidr, r.parent_id, r.vlan_name, r.kind, z.name, r.link, cl.name,
+SELECT r.id, r.cidr, r.parent_id, ` + vlanLabelSQL + `, v.id, v.vlan_no, coalesce(v.is_public, 0), r.kind, z.name, r.link, cl.name,
        r.gateway, r.status, r.purpose, r.ticket, r.note,
        (SELECT count(*) FROM ips i WHERE i.range_id = r.id),
        (SELECT count(*) FROM ips i WHERE i.range_id = r.id AND i.warning IS NOT NULL),
-       coalesce(z.is_dmz, 0), coalesce(z.is_public, 0), coalesce(z.is_anycast, 0)
+       coalesce(z.is_dmz, 0)
   FROM ip_ranges r
-  LEFT JOIN zones z ON z.id = r.zone_id
+  LEFT JOIN zones z ON z.id = r.zone_id` + vlanJoinSQL + `
   LEFT JOIN switch_clusters cl ON cl.id = r.cluster_id`
 
 // ListRanges trả về mọi range, xếp theo địa chỉ, kèm số IP đã dùng và
@@ -59,9 +60,9 @@ func ListRanges(ctx context.Context, q Querier) ([]RangeRow, error) {
 	out := []RangeRow{}
 	for rows.Next() {
 		var r RangeRow
-		if err := rows.Scan(&r.ID, &r.CIDR, &r.ParentID, &r.VLAN, &r.Kind, &r.Zone, &r.Link, &r.Cluster,
+		if err := rows.Scan(&r.ID, &r.CIDR, &r.ParentID, &r.VLAN, &r.VLANID, &r.VLANNo, &r.VLANPublic, &r.Kind, &r.Zone, &r.Link, &r.Cluster,
 			&r.Gateway, &r.Status, &r.Purpose, &r.Ticket, &r.Note, &r.Used, &r.Warnings,
-			&r.ZoneDMZ, &r.ZonePublic, &r.ZoneAnycast); err != nil {
+			&r.ZoneDMZ); err != nil {
 			return nil, err
 		}
 		r.Free = []string{}

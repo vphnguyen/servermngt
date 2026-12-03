@@ -4,17 +4,17 @@
   import { matches } from '../text.js';
 
   /**
-   * Zone / VLAN: danh sách zone kèm VLAN và số IP; đánh dấu DMZ / Public / Anycast.
-   * Thêm / sửa / xóa chỉ Quản trị (API kiểm lại). `onFilter(name)` mở danh sách range lọc theo zone.
+   * Zone: danh sách zone kèm VLAN và số IP; đánh dấu DMZ (zone mới mặc định DMZ — sau firewall).
+   * Thêm / sửa / xóa: Vận hành trở lên (API kiểm lại). `onFilter(name)` mở danh sách subnet lọc theo zone.
    */
-  let { isAdmin, onFilter } = $props();
+  let { canEdit, onFilter } = $props();
 
   let zones = $state([]);
   let loading = $state(true);
   let error = $state('');
   let notice = $state('');
   let query = $state('');
-  let editing = $state(null); // { id|null, name, dmz, public, anycast, note }
+  let editing = $state(null); // { id|null, name, dmz, note }
   let editError = $state('');
   let confirming = $state(0);
   let busy = $state(false);
@@ -35,8 +35,8 @@
 
   function start(z) {
     editing = z
-      ? { id: z.id, name: z.name, dmz: z.dmz, public: z.public, anycast: z.anycast, note: z.note ?? '' }
-      : { id: null, name: '', dmz: false, public: false, anycast: false, note: '' };
+      ? { id: z.id, name: z.name, dmz: z.dmz, note: z.note ?? '' }
+      : { id: null, name: '', dmz: true, note: '' };
     editError = '';
     notice = '';
     confirming = 0;
@@ -78,8 +78,6 @@
 
 {#snippet flags(z)}
   {#if z.dmz}<span class="badge danger" title="Vùng DMZ">DMZ</span>{/if}
-  {#if z.public}<span class="badge accent" title="Zone public">Public</span>{/if}
-  {#if z.anycast}<span class="badge warn" title="Zone anycast">Anycast</span>{/if}
 {/snippet}
 
 {#snippet form()}
@@ -89,9 +87,7 @@
       <input bind:value={editing.name} maxlength="100" placeholder="Ví dụ: DMZ-Zone-7" aria-label="Tên zone" autofocus />
     </td>
     <td colspan="2">
-      <label class="tick"><input type="checkbox" bind:checked={editing.dmz} /> DMZ</label>
-      <label class="tick"><input type="checkbox" bind:checked={editing.public} /> Public</label>
-      <label class="tick"><input type="checkbox" bind:checked={editing.anycast} /> Anycast</label>
+      <label class="tick" title="Zone nằm sau firewall"><input type="checkbox" bind:checked={editing.dmz} /> DMZ</label>
     </td>
     <td colspan="2"><input class="note" bind:value={editing.note} maxlength="500" placeholder="Ghi chú" aria-label="Ghi chú" /></td>
     <td class="actions">
@@ -104,7 +100,7 @@
 
 <div class="toolbar">
   <input class="search" type="search" placeholder="Tìm zone, VLAN, ghi chú…" aria-label="Tìm zone" bind:value={query} />
-  {#if isAdmin}<button class="primary" disabled={editing != null} onclick={() => start(null)}>+ Thêm zone</button>{/if}
+  {#if canEdit}<button class="primary" disabled={editing != null} onclick={() => start(null)}>+ Thêm zone</button>{/if}
   {#if notice}<span class="ok" role="status">{notice}</span>{/if}
   <span class="count">{shown.length} / {zones.length} zone</span>
 </div>
@@ -119,7 +115,7 @@
           <th>Zone</th>
           <th>Đánh dấu</th>
           <th>VLAN</th>
-          <th class="num">Range</th>
+          <th class="num">Subnet</th>
           <th>IP đã cấp</th>
           <th></th>
         </tr>
@@ -146,13 +142,13 @@
                   {#if z.vlans.length > 8}<span class="muted small" title={z.vlans.slice(8).join(', ')}>+{z.vlans.length - 8}</span>{/if}
                 </td>
                 <td class="num">
-                  {#if z.ranges}<button class="link" onclick={() => onFilter?.(z.name)} title="Xem các range của zone">{z.ranges}</button>{:else}0{/if}
+                  {#if z.ranges}<button class="link" onclick={() => onFilter?.(z.name)} title="Xem các subnet của zone">{z.ranges}</button>{:else}0{/if}
                 </td>
                 <td>
                   {#if z.usable}{z.used} / {z.usable} <span class="muted small">({pct(z.used, z.usable)}%)</span>{:else if z.used}{z.used}{:else}<span class="muted">—</span>{/if}
                 </td>
                 <td class="actions">
-                  {#if isAdmin}
+                  {#if canEdit}
                     {#if confirming === z.id}
                       <button class="danger" disabled={busy} onclick={() => remove(z)}>Xác nhận xóa</button>
                       <button onclick={() => (confirming = 0)}>Hủy</button>
@@ -171,7 +167,7 @@
     </table>
   </div>
   <p class="muted small hint">
-    DMZ, Public, Anycast đánh dấu độc lập (một zone có thể vừa DMZ vừa Public). VLAN lấy từ các range thuộc zone; gán range vào zone qua Nhập Excel (cột Zone).
+    Zone mới mặc định DMZ (sau firewall). Subnet lấy zone theo VLAN: gán VLAN vào zone ở tab VLAN. Public là thuộc tính của VLAN, không phải của zone.
   </p>
 {/if}
 

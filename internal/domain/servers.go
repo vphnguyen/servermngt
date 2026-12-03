@@ -231,9 +231,9 @@ func attachPorts(ctx context.Context, q Querier, id any, out []ServerRow, idx ma
 }
 
 const ipsSQL = `
-SELECT i.server_id, i.id, i.address, r.kind, r.id, r.cidr, r.vlan_name, coalesce(cl.name, ''), i.warning
+SELECT i.server_id, i.id, i.address, r.kind, r.id, r.cidr, ` + vlanLabelSQL + `, coalesce(cl.name, ''), i.warning
   FROM ips i
-  JOIN ip_ranges r ON r.id = i.range_id
+  JOIN ip_ranges r ON r.id = i.range_id` + vlanJoinSQL + `
   LEFT JOIN switch_clusters cl ON cl.id = r.cluster_id
  WHERE (?1 IS NULL OR i.server_id = ?1)`
 

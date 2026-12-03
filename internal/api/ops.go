@@ -23,9 +23,9 @@ func (a *API) registerOps(mux *http.ServeMux) {
 	mux.Handle("PUT /api/switches/{id}/ports/{portId}", a.require(auth.RoleAdmin, a.setPortUnusable))
 
 	mux.Handle("GET /api/zones", a.require(auth.RoleViewer, a.zones))
-	mux.Handle("POST /api/zones", a.require(auth.RoleAdmin, a.createZone))
-	mux.Handle("PUT /api/zones/{id}", a.require(auth.RoleAdmin, a.updateZone))
-	mux.Handle("DELETE /api/zones/{id}", a.require(auth.RoleAdmin, a.deleteZone))
+	mux.Handle("POST /api/zones", a.require(auth.RoleOperator, a.createZone))
+	mux.Handle("PUT /api/zones/{id}", a.require(auth.RoleOperator, a.updateZone))
+	mux.Handle("DELETE /api/zones/{id}", a.require(auth.RoleOperator, a.deleteZone))
 
 	mux.Handle("GET /api/ranges/{id}/ips", a.require(auth.RoleViewer, a.rangeIPs))
 
