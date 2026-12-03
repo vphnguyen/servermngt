@@ -16,6 +16,10 @@
   import { loc } from '../lib/settings.svelte.js';
   import { compareLocation, sectionByRack, toServerBulkRequest } from '../lib/bulk.js';
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
+  import { csvFileName, downloadText, toCSV } from '../lib/csv.js';
+  import DataMenu from '../lib/import/DataMenu.svelte';
+  import ImportDialog from '../lib/import/ImportDialog.svelte';
+  import PlaceDialog from '../lib/PlaceDialog.svelte';
 
   let { user } = $props();
   const canEdit = $derived(canOperate(user));
@@ -161,6 +165,51 @@
     await load();
   }
 
+  // Xuất CSV: các server đang hiện (theo bộ lọc + thứ tự sắp xếp), đủ cột kể cả cột đang ẩn.
+  const portText = (ports) =>
+    ports.map((p) => (p.switchPort ? `${p.name} → ${p.switch} ${p.switchPort}` : `${p.name} (chưa cắm)`)).join(' | ');
+  const CSV_COLUMNS = [
+    { label: 'STT', value: (s) => indexOf.get(s.id) + 1 },
+    { label: 'Serial', value: (s) => s.serial },
+    { label: 'Serial tạm', value: (s) => (s.serialIsTemp ? 'Có' : '') },
+    { label: 'Nhóm', value: (s) => s.group },
+    { label: 'Model', value: (s) => s.model },
+    { label: 'Trạng thái', value: (s) => (s.retired ? 'Thu hồi' : 'Đang lắp đặt') },
+    { label: 'Vị trí', value: (s) => loc(s) },
+    { label: 'DC/Hall', value: (s) => s.room },
+    { label: 'Rack', value: (s) => s.rack },
+    { label: 'U bắt đầu', value: (s) => s.uStart },
+    { label: 'Số U', value: (s) => s.uHeight },
+    { label: 'Port data', value: (s) => portText(s.dataPorts) },
+    { label: 'Port MGMT', value: (s) => portText(s.mgmtPorts) },
+    { label: 'IP', value: (s) => s.dataIPs.map((i) => i.address).join(' ') },
+    { label: 'IP MGMT', value: (s) => s.mgmtIPs.map((i) => i.address).join(' ') },
+    { label: 'IP cảnh báo', value: (s) => s.ips.filter((i) => i.warning).map((i) => i.address).join(' ') },
+    { label: 'Công suất (W)', value: (s) => (s.powerW == null ? '' : Math.round(s.powerW)) },
+    { label: 'Ghi chú', value: (s) => s.note },
+  ];
+
+  function exportCsv(sep) {
+    downloadText(csvFileName('server'), toCSV(CSV_COLUMNS, visible, sep));
+  }
+
+  let importing = $state(false);
+  let placing = $state(null); // { mode: create | restore, server }
+  async function placed(imp) {
+    const p = placing;
+    placing = null;
+    if (p.mode === 'create') {
+      location.hash = `#/server/${imp.serverId}`;
+      return;
+    }
+    notice = `Đã khôi phục ${p.server.serial} về ${imp.to}`;
+    await load();
+  }
+  async function imported(res) {
+    notice = `Đã nhập Excel: thêm ${res.servers.created}, cập nhật ${res.servers.updated} server`;
+    await load();
+  }
+
   const shown = $derived(cols.filter((c) => c.visible).map((c) => COL_BY_ID.get(c.id)));
 
   const totalPower = $derived(visible.reduce((sum, r) => sum + (r.powerW ?? 0), 0));
@@ -278,6 +327,9 @@
     {/if}
   </div>
 
+  {#if canEdit}<button class="primary" onclick={() => (placing = { mode: 'create', server: null })}>+ Thêm server</button>{/if}
+  <DataMenu count={visible.length} noun="server" onCsv={exportCsv} onImport={canEdit ? () => (importing = true) : null} />
+
   {#if notice}<span class="ok" role="status">{notice}</span>{/if}
   <span class="count">
     {#if selected.size > 0}<b>{selected.size} đã chọn</b> ·{/if}
@@ -318,7 +370,10 @@
     <td>{s.group ?? ''}</td>
   {:else if col.id === 'location'}
     <td class="mono">
-      {#if s.retired}<span class="badge danger">Thu hồi</span>{:else}{loc(s)}{/if}
+      {#if s.retired}
+        <span class="badge danger">Thu hồi</span>
+        {#if canEdit}<button class="mini" onclick={(e) => { e.stopPropagation(); placing = { mode: 'restore', server: s }; }}>Khôi phục…</button>{/if}
+      {:else}{loc(s)}{/if}
     </td>
   {:else if col.id === 'serial'}
     <td>
@@ -396,6 +451,14 @@
     onClear={() => selected.clear()}
     fields={bulkFields}
   />
+{/if}
+
+{#if importing}
+  <ImportDialog isAdmin={user?.role === 'Quản trị'} onClose={() => (importing = false)} onSaved={imported} />
+{/if}
+
+{#if placing}
+  <PlaceDialog mode={placing.mode} server={placing.server} onClose={() => (placing = null)} onDone={placed} />
 {/if}
 
 {#if error}
@@ -492,6 +555,14 @@
 {/if}
 
 <style>
+  button.mini {
+    min-height: 24px;
+    padding: 1px 8px;
+    margin-left: 6px;
+    font-size: 12px;
+    font-family: system-ui, sans-serif;
+  }
+
   tr.clickable {
     cursor: pointer;
   }

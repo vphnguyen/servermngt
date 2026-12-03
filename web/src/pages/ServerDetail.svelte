@@ -3,6 +3,7 @@
   import { api } from '../lib/api.js';
   import AssignIpForm from '../lib/AssignIpForm.svelte';
   import ConnectForm from '../lib/ConnectForm.svelte';
+  import PlaceDialog from '../lib/PlaceDialog.svelte';
   import { canOperate, formatChange, formatPower, formatTime } from '../lib/text.js';
   import { loc } from '../lib/settings.svelte.js';
 
@@ -16,6 +17,13 @@
   let busy = $state(false);
   let connecting = $state(null); // modelPortId đang mở form cắm dây
   let assigning = $state(false);
+  let placing = $state(null); // null | move | restore
+
+  function placed(imp) {
+    const mode = placing;
+    placing = null;
+    done(mode === 'move' ? `Đã chuyển server tới ${imp.to}${imp.ipsDeleted.length ? `, xóa ${imp.ipsDeleted.length} IP` : ''}${imp.cablesRemoved.length ? `, gỡ ${imp.cablesRemoved.length} dây` : ''}` : `Đã khôi phục server về ${imp.to}`);
+  }
 
   const canEdit = $derived(canOperate(user) && srv && !srv.retired);
 
@@ -83,7 +91,20 @@
       {#if srv.serialIsTemp}<span class="badge warn" title="Serial tạm, cần cập nhật serial thật">Serial tạm</span>{/if}
       {#if srv.retired}<span class="badge danger">Thu hồi</span>{/if}
     </h1>
+    {#if canOperate(user)}
+      <div class="head-actions">
+        {#if srv.retired}
+          <button class="primary" onclick={() => (placing = 'restore')}>Khôi phục…</button>
+        {:else}
+          <button onclick={() => (placing = 'move')} title="Chuyển sang vị trí khác: xóa toàn bộ IP và gỡ mọi dây">Chuyển server…</button>
+        {/if}
+      </div>
+    {/if}
   </div>
+
+  {#if placing}
+    <PlaceDialog mode={placing} server={srv} onClose={() => (placing = null)} onDone={placed} />
+  {/if}
 
   <dl class="info">
     <div><dt>Vị trí</dt><dd class="mono">{loc(srv) || '—'}</dd></div>
@@ -224,6 +245,18 @@
 {/if}
 
 <style>
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .head-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
+  }
+
   .back {
     display: inline-block;
     margin-bottom: 10px;

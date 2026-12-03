@@ -164,14 +164,15 @@
           <th>Model</th>
           <th>Vị trí</th>
           <th>Port đã cắm</th>
+          <th class="num">Còn trống</th>
           <th class="num">Không dùng</th>
         </tr>
       </thead>
       <tbody>
         {#if loading}
-          <tr><td colspan="8" class="empty">Đang tải…</td></tr>
+          <tr><td colspan="9" class="empty">Đang tải…</td></tr>
         {:else if visible.length === 0}
-          <tr><td colspan="8" class="empty">Không có switch nào khớp bộ lọc</td></tr>
+          <tr><td colspan="9" class="empty">Không có switch nào khớp bộ lọc</td></tr>
         {:else}
           {#each visible as s (s.id)}
             <tr class:picked={selected.has(s.id)}>
@@ -181,7 +182,7 @@
                 </td>
               {/if}
               <td>
-                <span class="mono">{s.name}</span>
+                <a class="mono name" href="#/switch/{s.id}" title="Xem lỗ cắm">{s.name}</a>
                 {#if s.nameIsTemp}<span class="badge warn" title="Tên tạm, cần cập nhật">Tên tạm</span>{/if}
               </td>
               <td>{s.cluster ?? ''}</td>
@@ -199,6 +200,7 @@
                   <span class="num">{s.portsUsed} / {s.portsTotal - s.portsUnusable}</span>
                 </div>
               </td>
+              <td class="num"><a href="#/switch/{s.id}" class="free">{s.portsTotal - s.portsUsed - s.portsUnusable}</a></td>
               <td class="num">{s.portsUnusable || ''}</td>
             </tr>
           {/each}
@@ -209,6 +211,17 @@
 {/if}
 
 <style>
+  a.name,
+  a.free {
+    color: var(--accent);
+    text-decoration: none;
+  }
+
+  a.name:hover,
+  a.free:hover {
+    text-decoration: underline;
+  }
+
   .usage {
     display: flex;
     align-items: center;

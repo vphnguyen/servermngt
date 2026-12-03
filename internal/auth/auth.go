@@ -89,9 +89,10 @@ func hashToken(token string) string {
 func (s *Service) Login(ctx context.Context, username, password string) (User, string, time.Time, error) {
 	var u User
 	var hash string
+	var disabled bool
 	err := s.db.R.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, role FROM users WHERE username = ?`,
-		strings.TrimSpace(username)).Scan(&u.ID, &u.Username, &hash, &u.Role)
+		`SELECT id, username, password_hash, role, disabled FROM users WHERE username = ?`,
+		strings.TrimSpace(username)).Scan(&u.ID, &u.Username, &hash, &u.Role, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
 		return User{}, "", time.Time{}, ErrInvalidCredentials
@@ -99,7 +100,8 @@ func (s *Service) Login(ctx context.Context, username, password string) (User, s
 	if err != nil {
 		return User{}, "", time.Time{}, err
 	}
-	if !CheckPassword(hash, password) {
+	// Tài khoản bị khóa báo giống sai mật khẩu: không tiết lộ tài khoản có tồn tại.
+	if !CheckPassword(hash, password) || disabled {
 		return User{}, "", time.Time{}, ErrInvalidCredentials
 	}
 
@@ -119,6 +121,9 @@ func (s *Service) Login(ctx context.Context, username, password string) (User, s
 		hashToken(token), u.ID, ts(now), ts(exp)); err != nil {
 		return User{}, "", time.Time{}, err
 	}
+	if _, err := s.db.W.ExecContext(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, ts(now), u.ID); err != nil {
+		return User{}, "", time.Time{}, err
+	}
 	return u, token, exp, nil
 }
 
@@ -131,7 +136,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (User, error) 
 	err := s.db.R.QueryRowContext(ctx,
 		`SELECT u.id, u.username, u.role
 		   FROM sessions s JOIN users u ON u.id = s.user_id
-		  WHERE s.token_hash = ? AND s.expires_at > ?`,
+		  WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0`,
 		hashToken(token), ts(s.Now())).Scan(&u.ID, &u.Username, &u.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNoSession
@@ -163,7 +168,8 @@ func (s *Service) CreateUser(ctx context.Context, actor audit.Actor, username, p
 	defer tx.Rollback()
 
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO users(username, password_hash, role) VALUES (?, ?, ?)`, username, hash, string(role))
+		`INSERT INTO users(username, password_hash, role, created_at) VALUES (?, ?, ?, ?)`,
+		username, hash, string(role), ts(s.Now()))
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return User{}, ErrUserExists

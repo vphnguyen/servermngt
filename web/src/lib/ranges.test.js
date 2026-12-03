@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRangeTree, flattenTree } from './ranges.js';
+import { buildRangeTree, flattenTree, ipCells } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -38,5 +38,30 @@ describe('flattenTree', () => {
     const lines = flattenTree(buildRangeTree(rows()), { match: (r) => r.zone === 'B' });
     expect(ids(lines)).toEqual([1, 2, 3, 5]);
     expect(lines.filter((l) => l.dim).map((l) => l.r.id)).toEqual([1, 2]);
+  });
+});
+
+
+describe('ipCells', () => {
+  it('đánh dấu giữ chỗ, đã dùng, cảnh báo', () => {
+    const cells = ipCells({
+      network: '10.0.0.0',
+      broadcast: '10.0.0.7',
+      gateway: '10.0.0.1',
+      ips: [
+        { address: '10.0.0.2', serial: 'A' },
+        { address: '10.0.0.3', serial: 'B', warning: 'Rút dây' },
+      ],
+    });
+    expect(cells.map((c) => c.state)).toEqual(['reserved', 'reserved', 'used', 'warn', 'free', 'free', 'free', 'reserved']);
+    expect(cells[0].label).toBe('0');
+    expect(cells[1].reason).toBe('gateway');
+  });
+
+  it('range lớn hơn /24 ghi 2 octet cuối', () => {
+    const cells = ipCells({ network: '10.0.0.0', broadcast: '10.0.1.255', gateway: '', ips: [] });
+    expect(cells.length).toBe(512);
+    expect(cells[300].label).toBe('1.44');
+    expect(cells[300].address).toBe('10.0.1.44');
   });
 });

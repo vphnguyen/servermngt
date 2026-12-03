@@ -3,6 +3,14 @@
   import { api } from '../lib/api.js';
   import { buildRangeTree, flattenTree, LINK_LABEL } from '../lib/ranges.js';
   import { matches, naturalCompare } from '../lib/text.js';
+  import { csvFileName, downloadText, toCSV } from '../lib/csv.js';
+  import DataMenu from '../lib/import/DataMenu.svelte';
+  import ImportDialog from '../lib/import/ImportDialog.svelte';
+  import IPGrid from '../lib/ranges/IPGrid.svelte';
+  import Zones from '../lib/ranges/Zones.svelte';
+
+  let { user } = $props();
+  const isAdmin = $derived(user?.role === 'Quản trị');
 
   const SEARCH_FIELDS = ['cidr', 'vlan', 'zone', 'cluster', 'purpose', 'note', 'ticket', 'status'];
 
@@ -13,18 +21,73 @@
 
   let query = $state('');
   let zone = $state('');
-  let kind = $state('Data'); // tab: Data | Mgmt
+  let zoneType = $state(''); // '' | dmz | public | anycast
+  let kind = $state('Data'); // tab: Data | Mgmt | Zone
   let expanded = $state(new Set());
+  let ipOpen = $state(0); // range đang mở lưới IP
 
-  onMount(async () => {
+  const ZONE_TYPES = [
+    ['dmz', 'Zone DMZ', 'zoneDmz'],
+    ['public', 'Zone Public', 'zonePublic'],
+    ['anycast', 'Zone Anycast', 'zoneAnycast'],
+  ];
+  const zoneTypeField = (t) => ZONE_TYPES.find((x) => x[0] === t)?.[2];
+
+  /** Range lá (không có con, không phải dải mẹ) mới có lưới IP. */
+  const isLeaf = (r) => r.childCount === 0 && r.link !== 'Parent';
+
+  // Từ tab Zone: bấm số range của một zone → mở danh sách range lọc theo zone đó.
+  function showZone(name) {
+    const r = rows.find((x) => x.zone === name);
+    kind = r?.kind ?? 'Data';
+    zone = name;
+    zoneType = '';
+  }
+
+  async function load() {
     try {
       rows = await api('/api/ranges');
+      error = '';
     } catch (err) {
       error = err.message;
     } finally {
       loading = false;
     }
-  });
+  }
+  onMount(load);
+
+  // Xuất CSV: range của tab đang chọn, theo bộ lọc, xếp theo địa chỉ.
+  const CSV_COLUMNS = [
+    { label: 'CIDR', value: (r) => r.cidr },
+    { label: 'Dải mẹ', value: (r) => rows.find((x) => x.id === r.parentId)?.cidr },
+    { label: 'VLAN', value: (r) => r.vlan },
+    { label: 'Loại', value: (r) => r.kind },
+    { label: 'Zone', value: (r) => r.zone },
+    { label: 'Gắn với', value: (r) => (r.link === 'Cluster' ? r.cluster : LINK_LABEL[r.link] ?? r.link) },
+    { label: 'Gateway', value: (r) => r.gateway },
+    { label: 'Trạng thái', value: (r) => r.status },
+    { label: 'Tổng địa chỉ', value: (r) => r.size },
+    { label: 'Cấp được', value: (r) => (r.assignable ? r.usable : '') },
+    { label: 'Đã cấp', value: (r) => r.used },
+    { label: '% đã cấp', value: (r) => (r.assignable && r.usable ? Math.round((r.used / r.usable) * 100) : '') },
+    { label: 'IP cảnh báo', value: (r) => r.warnings || '' },
+    { label: 'Khối còn trống để chia', value: (r) => r.free.join(' ') },
+    { label: 'Mục đích', value: (r) => r.purpose },
+    { label: 'Ticket', value: (r) => r.ticket },
+    { label: 'Ghi chú', value: (r) => r.note },
+  ];
+
+  function exportCsv(sep) {
+    const list = tabRows.filter((r) => !filtering || match(r));
+    downloadText(csvFileName(`range-${kind.toLowerCase()}`), toCSV(CSV_COLUMNS, list, sep));
+  }
+
+  let importing = $state(false);
+  let notice = $state('');
+  async function imported(res) {
+    notice = `Đã nhập Excel: thêm ${res.ranges.created}, cập nhật ${res.ranges.updated} range`;
+    await load();
+  }
 
   const counts = $derived({
     Data: rows.filter((r) => r.kind === 'Data').length,
@@ -33,9 +96,10 @@
   const tabRows = $derived(rows.filter((r) => r.kind === kind));
   const zones = $derived([...new Set(tabRows.map((r) => r.zone).filter(Boolean))].sort(naturalCompare));
   const tree = $derived(buildRangeTree(tabRows));
-  const filtering = $derived(Boolean(query.trim() || zone));
+  const filtering = $derived(Boolean(query.trim() || zone || zoneType));
 
-  const match = (r) => (!zone || r.zone === zone) && matches(r, query, SEARCH_FIELDS);
+  const match = (r) =>
+    (!zone || r.zone === zone) && (!zoneType || r[zoneTypeField(zoneType)]) && matches(r, query, SEARCH_FIELDS);
 
   // Khi đang lọc: hiện range khớp và mọi range mẹ của nó (tự mở). Không lọc: theo nút mở/đóng.
   const lines = $derived(flattenTree(tree, { match: filtering ? match : null, expanded }));
@@ -84,8 +148,12 @@
       {label} <span class="badge">{counts[k]}</span>
     </button>
   {/each}
+  <button role="tab" aria-selected={kind === 'Zone'} class:active={kind === 'Zone'} onclick={() => (kind = 'Zone')}>Zone / VLAN</button>
 </div>
 
+{#if kind === 'Zone'}
+  <Zones {isAdmin} onFilter={showZone} />
+{:else}
 <div class="toolbar">
   <input
     class="search"
@@ -100,8 +168,14 @@
       <option value={z}>{z}</option>
     {/each}
   </select>
+  <select bind:value={zoneType} aria-label="Lọc theo loại zone">
+    <option value="">Mọi loại zone</option>
+    {#each ZONE_TYPES as [v, label] (v)}<option value={v}>{label}</option>{/each}
+  </select>
   <button onclick={expandAll} disabled={filtering}>Mở hết</button>
   <button onclick={collapseAll} disabled={filtering}>Thu gọn</button>
+  <DataMenu count={matchCount} noun="range" onCsv={exportCsv} onImport={isAdmin ? () => (importing = true) : null} />
+  {#if notice}<span class="ok" role="status">{notice}</span>{/if}
   <span class="count">
     {#if filtering}{matchCount} / {tabRows.length} range khớp{:else}{tree.length} range gốc · {tabRows.length} range{/if}
   </span>
@@ -148,10 +222,24 @@
                 {/if}
                 <span class="mono cidr-text">{r.cidr}</span>
                 {#if r.childCount > 0}<span class="badge" title="Số range con">{r.childCount} con</span>{/if}
+                {#if isLeaf(r)}
+                  <button
+                    class="ipbtn"
+                    class:on={ipOpen === r.id}
+                    aria-expanded={ipOpen === r.id}
+                    title="Xem lưới ô IP"
+                    onclick={() => (ipOpen = ipOpen === r.id ? 0 : r.id)}>IP {ipOpen === r.id ? '▴' : '▾'}</button
+                  >
+                {/if}
                 </div>
               </td>
               <td>{r.vlan ?? ''}</td>
-              <td>{r.zone ?? ''}</td>
+              <td>
+                {r.zone ?? ''}
+                {#if r.zoneDmz}<span class="badge danger">DMZ</span>{/if}
+                {#if r.zonePublic}<span class="badge accent">Public</span>{/if}
+                {#if r.zoneAnycast}<span class="badge warn">Anycast</span>{/if}
+              </td>
               <td>
                 {linkText(r)}
                 {#if !r.assignable && r.link !== 'Parent' && r.childCount === 0}
@@ -191,14 +279,48 @@
                 {[r.purpose, r.note, r.ticket && `Ticket ${r.ticket}`].filter(Boolean).join(' · ')}
               </td>
             </tr>
+            {#if ipOpen === r.id}
+              <tr class="grid-row">
+                <td colspan="8" style:padding-left="{34 + depth * 22}px">
+                  {#key r.id}<IPGrid rangeId={r.id} />{/key}
+                </td>
+              </tr>
+            {/if}
           {/each}
         {/if}
       </tbody>
     </table>
   </div>
 {/if}
+{/if}
+
+{#if importing}
+  <ImportDialog {isAdmin} onClose={() => (importing = false)} onSaved={imported} />
+{/if}
 
 <style>
+  .ipbtn {
+    min-height: 22px;
+    padding: 0 6px;
+    margin-left: 6px;
+    font-size: 11px;
+    font-family: system-ui, sans-serif;
+  }
+
+  .ipbtn.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  tr.grid-row:hover {
+    background: none;
+  }
+
+  .ok {
+    color: var(--ok);
+  }
+
   tr.root td {
     font-weight: 500;
   }

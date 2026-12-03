@@ -68,7 +68,11 @@ export function formatChange(value) {
   } catch {
     return String(value);
   }
-  const show = (x) => (Array.isArray(x) ? x.join(', ') : String(x));
+  const show = (x) => {
+    if (Array.isArray(x)) return x.join(', ');
+    if (x && typeof x === 'object') return Object.entries(x).map(([k, y]) => `${k} ${show(y)}`).join(', ');
+    return String(x);
+  };
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return show(v);
   return Object.entries(v)
     .map(([k, x]) => `${k}: ${show(x)}`)

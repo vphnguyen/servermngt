@@ -2,11 +2,14 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { setShortLocation, settings } from '../lib/settings.svelte.js';
-  import { matches, naturalCompare } from '../lib/text.js';
+  import { canOperate, matches, naturalCompare } from '../lib/text.js';
   import ServerModels from '../lib/settings/ServerModels.svelte';
   import SwitchModels from '../lib/settings/SwitchModels.svelte';
+  import Users from '../lib/settings/Users.svelte';
+  import Backup from '../lib/settings/Backup.svelte';
+  import Issues from '../lib/settings/Issues.svelte';
 
-  /** @type {{ user: object, section: 'general' | 'sites' | 'buildings' | 'server-models' | 'switch-models' }} */
+  /** @type {{ user: object, section: 'general' | 'sites' | 'buildings' | 'server-models' | 'switch-models' | 'users' | 'backup' | 'issues' }} */
   let { user, section = 'general' } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
 
@@ -16,6 +19,9 @@
     { id: 'buildings', label: 'Buildings', hash: '#/settings/buildings' },
     { id: 'server-models', label: 'Model server', hash: '#/settings/server-models' },
     { id: 'switch-models', label: 'Model switch', hash: '#/settings/switch-models' },
+    { id: 'issues', label: 'Cần chuẩn hóa', hash: '#/settings/issues' },
+    { id: 'users', label: 'Người dùng', hash: '#/settings/users', admin: true },
+    { id: 'backup', label: 'Backup', hash: '#/settings/backup', admin: true },
   ];
 
   let sites = $state([]);
@@ -157,7 +163,7 @@
 
 <div class="layout">
   <nav class="side" aria-label="Mục cài đặt">
-    {#each SECTIONS as s (s.id)}
+    {#each SECTIONS.filter((s) => !s.admin || isAdmin) as s (s.id)}
       <a href={s.hash} class:active={section === s.id} aria-current={section === s.id ? 'page' : undefined}>{s.label}</a>
     {/each}
   </nav>
@@ -181,6 +187,16 @@
           </span>
         </label>
       </section>
+    {:else if section === 'issues'}
+      <Issues canEdit={canOperate(user)} />
+    {:else if section === 'users' || section === 'backup'}
+      {#if !isAdmin}
+        <div class="error-box" role="alert">Chỉ role Quản trị xem được mục này</div>
+      {:else if section === 'users'}
+        <Users me={user} />
+      {:else}
+        <Backup />
+      {/if}
     {:else if section === 'server-models'}
       <ServerModels {isAdmin} />
     {:else if section === 'switch-models'}

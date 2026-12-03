@@ -1,7 +1,9 @@
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, data = null) {
     super(message);
     this.status = status;
+    /** Toàn bộ phản hồi JSON (ví dụ import lỗi trả kèm `result`). */
+    this.data = data;
   }
 }
 
@@ -37,7 +39,7 @@ export async function api(path, { method = 'GET', body, silent401 = false } = {}
   }
   if (!res.ok) {
     if (res.status === 401 && !silent401) dispatchEvent(new Event(UNAUTHORIZED_EVENT));
-    throw new ApiError(res.status, data?.error ?? `Lỗi ${res.status}`);
+    throw new ApiError(res.status, data?.error ?? `Lỗi ${res.status}`, data);
   }
   return data;
 }

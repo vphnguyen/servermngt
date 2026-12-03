@@ -10,7 +10,7 @@ Việc hẹn làm sau: `docs/backlog.md` (ví dụ backup/restore DB lên S3).
 - Backend: Go (1.27+, do thư viện yêu cầu), `net/http` (ServeMux có pattern), SQLite qua `modernc.org/sqlite` (pure Go, không CGO).
 - Frontend: Svelte 5 + Vite, build tĩnh ra `web/dist`, nhúng vào binary bằng `go:embed`.
 - Một binary duy nhất. Chạy trên K8s: **1 replica**, PVC, strategy `Recreate`, sau Traefik ingress.
-- Backup: CronJob đẩy file SQLite lên S3 hằng ngày, kèm checksum.
+- Backup: lịch trong app đẩy file SQLite (VACUUM INTO + SHA-256) lên S3/MinIO hằng ngày; cấu hình ở Settings → Backup hoặc env `SERVERMNGT_S3_*`; restore từng bản trên web hoặc `servermngt restore -key ...`.
 
 ## Lệnh
 - Máy dev Windows (Go 1.27+, Node 22+ cài sẵn, không có `make`) — chạy thẳng, không qua Docker:
@@ -20,6 +20,7 @@ Việc hẹn làm sau: `docs/backlog.md` (ví dụ backup/restore DB lên S3).
 - `make import XLSX=...` — nạp Excel đã chuẩn hóa vào DB (`tools/import_xlsx.py`)
 - Docker chỉ cần khi đóng gói để deploy: `docker build -f deploy/Dockerfile -t servermngt .`
   (các lệnh `make docker-*` vẫn dùng được trên máy không có Go/Node).
+- Backup tay: `servermngt backup`, liệt kê `servermngt backups`, restore `servermngt restore -key KEY` (dừng app trước).
 - Tạo tài khoản: `servermngt adduser -username NAME -role "Quản trị"` (mật khẩu nhập tay hoặc `SERVERMNGT_PASSWORD`). Quên mật khẩu: `servermngt passwd -username NAME`.
 - DB thật: `data/servermngt.db` (bị .gitignore). Test dùng `internal/dbtest` (DB tạm + dữ liệu mẫu).
 
@@ -31,7 +32,8 @@ internal/domain/       QUY TẮC NGHIỆP VỤ (thuần Go, không HTTP, có uni
 internal/api/          handler JSON /api/..., chỉ gọi domain
 internal/auth/         đăng nhập, session cookie, bcrypt, 3 role
 internal/audit/        ghi bảng history cho MỌI thao tác ghi
-internal/export/       CSV (UTF-8 BOM, dấu phân cách mặc định ';')
+internal/backup/       backup/restore S3 (minio-go), lịch tự động; DB.Hold()/Replace() để thay DB khi đang chạy
+internal/xlsx/         template Excel (Server, Range, Danh mục) + đọc file nhập lại (kiểm tra nghiệp vụ ở domain/importdata.go)
 migrations/            0001_init.sql = db/schema.sql
 web/                   Svelte app
 deploy/                Dockerfile, k8s manifests, cronjob backup
@@ -75,7 +77,8 @@ scripts/               dev.ps1, test.ps1, build.ps1 (chạy trên Windows, khôn
 - Tiền tệ/đơn vị: W, kW, A; IP dạng chuỗi chuẩn hóa.
 
 ## Không làm (giai đoạn 1)
-AD/LDAP, IPv6, PDU/feed A/B, Redfish, quản lý VM riêng, export .xlsx, mobile, trang cảnh báo tổng.
+AD/LDAP, IPv6, PDU/feed A/B, Redfish, quản lý VM riêng, export .xlsx nhiều sheet ngoài template, mobile, trang cảnh báo tổng.
+Export CSV làm ở trình duyệt (`web/src/lib/csv.js`: BOM, `;` mặc định, theo bộ lọc đang hiện).
 
 ## graphify
 
