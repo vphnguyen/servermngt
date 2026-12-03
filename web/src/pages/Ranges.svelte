@@ -9,6 +9,7 @@
   import ImportDialog from '../lib/import/ImportDialog.svelte';
   import IPGrid from '../lib/ranges/IPGrid.svelte';
   import Zones from '../lib/ranges/Zones.svelte';
+  import Vlans from '../lib/ranges/Vlans.svelte';
   import RangeDialog from '../lib/ranges/RangeDialog.svelte';
   import RangeEditPanel from '../lib/ranges/RangeEditPanel.svelte';
 
@@ -47,17 +48,19 @@
 
   let query = $state('');
   let zone = $state('');
-  let zoneType = $state(''); // '' | dmz | public | anycast
+  let zoneType = $state(''); // '' | dmz | public | novlan
+  let vlanNo = $state(0); // lọc theo VLAN (từ tab VLAN), 0 = không lọc
   let kind = $state('Data'); // tab: Data | Mgmt | Zone
   let expanded = $state(new Set());
   let ipOpen = $state(0); // range đang mở lưới IP
 
+  // Lọc theo loại: [giá trị, nhãn, điều kiện].
   const ZONE_TYPES = [
-    ['dmz', 'Zone DMZ', 'zoneDmz'],
-    ['public', 'Zone Public', 'zonePublic'],
-    ['anycast', 'Zone Anycast', 'zoneAnycast'],
+    ['dmz', 'Zone DMZ', (r) => r.zoneDmz],
+    ['public', 'VLAN Public', (r) => r.vlanPublic],
+    ['novlan', 'Thiếu VLAN', (r) => !r.vlanId && (r.link === 'Cluster' || r.link === 'Unlinked')],
   ];
-  const zoneTypeField = (t) => ZONE_TYPES.find((x) => x[0] === t)?.[2];
+  const zoneTypeTest = (t) => ZONE_TYPES.find((x) => x[0] === t)?.[2] ?? (() => true);
 
   /** Range lá (không có con, không phải dải mẹ) mới có lưới IP. */
   const isLeaf = (r) => r.childCount === 0 && r.link !== 'Parent';
@@ -68,6 +71,15 @@
     kind = r?.kind ?? 'Data';
     zone = name;
     zoneType = '';
+  }
+
+  // Từ tab VLAN: bấm số subnet của một VLAN → mở danh sách subnet lọc theo VLAN đó.
+  function showVlan(no) {
+    const r = rows.find((x) => x.vlanNo === no);
+    kind = r?.kind ?? 'Data';
+    zone = '';
+    zoneType = '';
+    vlanNo = no;
   }
 
   async function load() {
@@ -122,10 +134,10 @@
   const tabRows = $derived(rows.filter((r) => r.kind === kind));
   const zones = $derived([...new Set(tabRows.map((r) => r.zone).filter(Boolean))].sort(naturalCompare));
   const tree = $derived(buildRangeTree(tabRows));
-  const filtering = $derived(Boolean(query.trim() || zone || zoneType));
+  const filtering = $derived(Boolean(query.trim() || zone || zoneType || vlanNo));
 
   const match = (r) =>
-    (!zone || r.zone === zone) && (!zoneType || r[zoneTypeField(zoneType)]) && matches(r, query, SEARCH_FIELDS);
+    (!zone || r.zone === zone) && (!zoneType || zoneTypeTest(zoneType)(r)) && (!vlanNo || r.vlanNo === vlanNo) && matches(r, query, SEARCH_FIELDS);
 
   // Khi đang lọc: hiện range khớp và mọi range mẹ của nó (tự mở). Không lọc: theo nút mở/đóng.
   const lines = $derived(flattenTree(tree, { match: filtering ? match : null, expanded }));
@@ -176,10 +188,13 @@
     </button>
   {/each}
   <button role="tab" aria-selected={kind === 'Zone'} class:active={kind === 'Zone'} onclick={() => (kind = 'Zone')}>Zone</button>
+  <button role="tab" aria-selected={kind === 'VLAN'} class:active={kind === 'VLAN'} onclick={() => (kind = 'VLAN')}>VLAN</button>
 </div>
 
 {#if kind === 'Zone'}
-  <Zones {isAdmin} onFilter={showZone} />
+  <Zones {canEdit} onFilter={showZone} />
+{:else if kind === 'VLAN'}
+  <Vlans {canEdit} onFilter={showVlan} />
 {:else}
 <div class="toolbar">
   <input
@@ -196,9 +211,10 @@
     {/each}
   </select>
   <select bind:value={zoneType} aria-label="Lọc theo loại zone">
-    <option value="">Mọi loại zone</option>
+    <option value="">Mọi loại</option>
     {#each ZONE_TYPES as [v, label] (v)}<option value={v}>{label}</option>{/each}
   </select>
+  {#if vlanNo}<button class="chip-btn" onclick={() => (vlanNo = 0)} title="Bỏ lọc VLAN">VLAN {vlanNo} ✕</button>{/if}
   <button onclick={expandAll} disabled={filtering}>Mở hết</button>
   <button onclick={collapseAll} disabled={filtering}>Thu gọn</button>
   <DataMenu count={matchCount} noun="range" onCsv={exportCsv} onImport={isAdmin ? () => (importing = true) : null} />
@@ -286,8 +302,7 @@
               <td>
                 {r.zone ?? ''}
                 {#if r.zoneDmz}<span class="badge danger">DMZ</span>{/if}
-                {#if r.zonePublic}<span class="badge accent">Public</span>{/if}
-                {#if r.zoneAnycast}<span class="badge warn">Anycast</span>{/if}
+                {#if r.vlanPublic}<span class="badge accent">Public</span>{/if}
               </td>
               <td>
                 {linkText(r)}

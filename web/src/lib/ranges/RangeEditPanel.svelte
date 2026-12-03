@@ -22,6 +22,7 @@
 
   let clusters = $state([]);
   let zones = $state([]);
+  let vlans = $state([]);
   let form = $state(emptyEditForm());
   let result = $state(null);
   let busy = $state(false);
@@ -30,6 +31,7 @@
   onMount(() => {
     api('/api/clusters').then((c) => (clusters = c)).catch(() => {});
     api('/api/zones').then((z) => (zones = z.map((x) => x.name))).catch(() => {});
+    api('/api/vlans').then((v) => (vlans = v)).catch(() => {});
   });
 
   // Một subnet: điền sẵn giá trị hiện tại vào các ô chưa tick.
@@ -37,7 +39,7 @@
   $effect(() => {
     const r = single;
     if (!r) return;
-    const cur = { link: linkValue(r), zone: r.zone, vlan: r.vlan, status: r.status, gateway: r.gateway, purpose: r.purpose, ticket: r.ticket, note: r.note };
+    const cur = { link: linkValue(r), zone: r.zone, vlan: r.vlanNo ? String(r.vlanNo) : '', status: r.status, gateway: r.gateway, purpose: r.purpose, ticket: r.ticket, note: r.note };
     for (const [k] of EDIT_FIELDS) if (!form.set[k]) form[k] = cur[k] ?? '';
   });
   // Gateway riêng từng subnet: chọn nhiều thì không sửa gateway.
@@ -104,8 +106,13 @@
             <option value="">(bỏ trống)</option>
             {#each RANGE_STATUSES as s (s)}<option value={s}>{s}</option>{/each}
           </select>
+        {:else if k === 'vlan'}
+          <select disabled={!form.set.vlan} bind:value={form.vlan} aria-label="VLAN mới">
+            <option value="">(bỏ VLAN — chỉ Anycast / Master Subnet)</option>
+            {#each vlans as v (v.id)}<option value={String(v.no)}>{v.no} · {v.name}</option>{/each}
+          </select>
         {:else if k === 'zone'}
-          <input disabled={!form.set.zone} bind:value={form.zone} list="edit-zone-list" aria-label="Zone mới" />
+          <input disabled={!form.set.zone} bind:value={form.zone} list="edit-zone-list" aria-label="Zone mới" title="Chỉ Master Subnet không có VLAN mới đặt zone riêng; subnet khác lấy zone theo VLAN" />
           <datalist id="edit-zone-list">{#each zones as z (z)}<option value={z}></option>{/each}</datalist>
         {:else if k === 'gateway' && !single}
           <span class="muted small">Chỉ sửa khi chọn đúng 1 subnet</span>
@@ -115,8 +122,9 @@
       </div>
     {/each}
     {#if form.set.link && form.link === LINK_ANYCAST}
-      <p class="muted small">Anycast không có zone: zone của subnet sẽ được bỏ.</p>
+      <p class="muted small">Anycast không có VLAN và zone: VLAN, zone của subnet sẽ được bỏ.</p>
     {/if}
+    <p class="muted small">Zone của subnet lấy theo VLAN; chỉ Master Subnet không có VLAN mới đặt zone riêng.</p>
   </div>
   {#if result}<SaveResult {result} />{/if}
   {#if error}<div class="error-box" role="alert">{error}</div>{/if}

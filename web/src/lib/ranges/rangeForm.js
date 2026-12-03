@@ -61,6 +61,11 @@ export function createRow(form) {
     const v = String(form[k] ?? '').trim();
     if (v) row[k] = v;
   }
-  if (row.link === LINK_ANYCAST) delete row.zone;
+  // Anycast: không VLAN, không zone. Có VLAN: zone lấy theo VLAN (server tự điền).
+  if (row.link === LINK_ANYCAST) {
+    delete row.zone;
+    delete row.vlan;
+  }
+  if (row.vlan) delete row.zone;
   return row;
 }

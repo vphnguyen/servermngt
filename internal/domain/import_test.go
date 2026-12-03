@@ -154,16 +154,23 @@ func TestImportRanges(t *testing.T) {
 	dbtest.Seed(t, d)
 	data := domain.ImportData{Ranges: []domain.ImportRange{
 		// Dải con xếp trước dải mẹ trong file: vẫn phải nhận ra dải mẹ (xử lý range lớn trước).
-		{Row: 2, CIDR: "172.16.1.0/25", Kind: "Data", Link: "L03", Zone: "Z-MOI", Gateway: "172.16.1.1"},
-		{Row: 3, CIDR: "172.16.0.0/16", Kind: "Data", Link: "Dải mẹ"},
+		{Row: 2, CIDR: "172.16.1.0/25", Kind: "Data", Link: "L03", VLAN: "100", Gateway: "172.16.1.1"},
+		// Master Subnet không cần VLAN, zone tự do (zone mới được tạo).
+		{Row: 3, CIDR: "172.16.0.0/16", Kind: "Data", Link: "Dải mẹ", Zone: "Z-MOI"},
 		// Range 1 đang có 2 IP: không đổi loại / cách gắn.
 		{Row: 4, CIDR: "10.0.0.0/24", Kind: "Mgmt", Link: "Chưa gắn"},
 		// Range 3 chưa có IP: đổi được, sửa VLAN.
-		{Row: 5, CIDR: "10.1.0.5/29", Link: "mgmt", VLAN: "V100"},
+		{Row: 5, CIDR: "10.1.0.5/29", Link: "mgmt", VLAN: "vlan-900(public)"},
 		{Row: 6, CIDR: "300.1.0.0/24", Kind: "Data", Link: "L03"},
 		{Row: 7, CIDR: "172.17.0.0/24", Kind: "Data", Link: "CUM-LA"},
 		{Row: 8, CIDR: "172.18.0.0/24", Kind: "Data", Link: "L03", Gateway: "10.0.0.1"},
-		{Row: 9, CIDR: "172.19.0.0/24", Kind: "Data", Link: "L03", Parent: "172.16.0.0/16"},
+		{Row: 9, CIDR: "172.19.0.0/24", Kind: "Data", Link: "L03", VLAN: "100", Parent: "172.16.0.0/16"},
+		// VLAN: chưa có trong danh mục / zone khác zone của VLAN / Anycast có VLAN / thiếu VLAN / chữ không đọc được.
+		{Row: 10, CIDR: "172.20.0.0/24", Kind: "Data", Link: "L03", VLAN: "555"},
+		{Row: 11, CIDR: "172.21.0.0/24", Kind: "Data", Link: "L03", VLAN: "100", Zone: "Khác"},
+		{Row: 12, CIDR: "172.22.0.0/24", Kind: "Data", Link: "Anycast", VLAN: "100"},
+		{Row: 13, CIDR: "172.23.0.0/24", Kind: "Data", Link: "L03"},
+		{Row: 14, CIDR: "172.24.0.0/24", Kind: "Data", Link: "L03", VLAN: "V-abc"},
 	}}
 	res, err := domain.PreviewImport(ctx, d, importer, data)
 	if err != nil {
@@ -178,7 +185,8 @@ func TestImportRanges(t *testing.T) {
 	if r := rowFor(t, res, "Range", 5); r.Action != domain.ImportUpdate || r.Key != "10.1.0.0/29" {
 		t.Errorf("dòng 5 phải khớp range 10.1.0.0/29 và cập nhật: %+v", r)
 	}
-	for row, sub := range map[int]string{6: "CIDR không hợp lệ", 7: "CUM-LA", 8: "nằm ngoài", 9: "không chứa"} {
+	for row, sub := range map[int]string{6: "CIDR không hợp lệ", 7: "CUM-LA", 8: "nằm ngoài", 9: "không chứa",
+		10: "VLAN 555 chưa có", 11: "Zone lấy theo VLAN", 12: "Anycast không có VLAN", 13: "Chọn VLAN", 14: "không hợp lệ"} {
 		if r := rowFor(t, res, "Range", row); !hasErr(r, sub) {
 			t.Errorf("dòng %d phải có lỗi %q: %+v", row, sub, r)
 		}
@@ -200,7 +208,7 @@ func TestImportRanges(t *testing.T) {
 		WHERE c.cidr = '172.16.1.0/25' AND p.cidr = '172.16.0.0/16' AND c.link = 'Cluster' AND c.cluster_id = 1`); n != 1 {
 		t.Error("range con chưa đúng dải mẹ / cụm")
 	}
-	if n := count(t, d, `SELECT count(*) FROM ip_ranges WHERE id = 3 AND link = 'Cluster' AND cluster_id = 2 AND vlan_name = 'V100'`); n != 1 {
+	if n := count(t, d, `SELECT count(*) FROM ip_ranges WHERE id = 3 AND link = 'Cluster' AND cluster_id = 2 AND vlan_id = 2 AND zone_id IS NULL`); n != 1 {
 		t.Error("range 3 chưa được cập nhật")
 	}
 	if n := count(t, d, `SELECT count(*) FROM history WHERE object_type IN ('range', 'zone')`); n != 4 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -16,18 +17,16 @@ type ZoneRow struct {
 	ID      int64    `json:"id"`
 	Name    string   `json:"name"`
 	DMZ     bool     `json:"dmz"`
-	Public  bool     `json:"public"`
-	Anycast bool     `json:"anycast"`
 	Note    *string  `json:"note"`
 	Ranges  int      `json:"ranges"` // số range thuộc zone
-	VLANs   []string `json:"vlans"`  // các VLAN của range trong zone, xếp tự nhiên
+	VLANs   []string `json:"vlans"`  // các VLAN (vlan-N) của subnet trong zone, xếp tự nhiên
 	Usable  int      `json:"usable"` // IP cấp được trên range đang cấp IP
 	Used    int      `json:"used"`   // IP đã cấp
 }
 
 // ListZones trả về mọi zone kèm số range, VLAN và IP.
 func ListZones(ctx context.Context, q Querier) ([]ZoneRow, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, name, is_dmz, is_public, is_anycast, note FROM zones ORDER BY name`)
+	rows, err := q.QueryContext(ctx, `SELECT id, name, is_dmz, note FROM zones ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +34,7 @@ func ListZones(ctx context.Context, q Querier) ([]ZoneRow, error) {
 	idx := map[int64]int{}
 	for rows.Next() {
 		var z ZoneRow
-		if err := rows.Scan(&z.ID, &z.Name, &z.DMZ, &z.Public, &z.Anycast, &z.Note); err != nil {
+		if err := rows.Scan(&z.ID, &z.Name, &z.DMZ, &z.Note); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -69,13 +68,14 @@ func ListZones(ctx context.Context, q Querier) ([]ZoneRow, error) {
 			z.Usable += r.Usable
 		}
 		z.Used += r.Used
-		if r.VLAN != nil && *r.VLAN != "" {
+		if r.VLANNo != nil {
+			name := fmt.Sprintf("vlan-%d", *r.VLANNo)
 			if seen[z.ID] == nil {
 				seen[z.ID] = map[string]bool{}
 			}
-			if !seen[z.ID][*r.VLAN] {
-				seen[z.ID][*r.VLAN] = true
-				z.VLANs = append(z.VLANs, *r.VLAN)
+			if !seen[z.ID][name] {
+				seen[z.ID][name] = true
+				z.VLANs = append(z.VLANs, name)
 			}
 		}
 	}
@@ -123,8 +123,6 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 type ZoneSave struct {
 	Name    string `json:"name"`
 	DMZ     bool   `json:"dmz"`
-	Public  bool   `json:"public"`
-	Anycast bool   `json:"anycast"`
 	Note    string `json:"note"`
 }
 
@@ -141,7 +139,7 @@ func (z *ZoneSave) normalize() error {
 }
 
 func (z ZoneSave) audit() map[string]any {
-	return map[string]any{"tên": z.Name, "DMZ": z.DMZ, "Public": z.Public, "Anycast": z.Anycast, "ghi chú": z.Note}
+	return map[string]any{"tên": z.Name, "DMZ": z.DMZ, "ghi chú": z.Note}
 }
 
 func zoneNameTaken(ctx context.Context, tx *sql.Tx, name string, exceptID int64) error {
@@ -156,7 +154,7 @@ func zoneNameTaken(ctx context.Context, tx *sql.Tx, name string, exceptID int64)
 	return err
 }
 
-// CreateZone thêm zone (Quản trị).
+// CreateZone thêm zone (Vận hành). Giao diện mặc định tick DMZ (zone sau firewall).
 func CreateZone(ctx context.Context, d *db.DB, actor audit.Actor, req ZoneSave) (int64, error) {
 	if err := req.normalize(); err != nil {
 		return 0, err
@@ -169,8 +167,8 @@ func CreateZone(ctx context.Context, d *db.DB, actor audit.Actor, req ZoneSave) 
 	if err := zoneNameTaken(ctx, tx, req.Name, 0); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO zones(name, is_dmz, is_public, is_anycast, note) VALUES (?, ?, ?, ?, ?)`,
-		req.Name, req.DMZ, req.Public, req.Anycast, nullStr(req.Note))
+	res, err := tx.ExecContext(ctx, `INSERT INTO zones(name, is_dmz, note) VALUES (?, ?, ?)`,
+		req.Name, req.DMZ, nullStr(req.Note))
 	if err != nil {
 		return 0, err
 	}
@@ -184,7 +182,7 @@ func CreateZone(ctx context.Context, d *db.DB, actor audit.Actor, req ZoneSave) 
 	return id, tx.Commit()
 }
 
-// UpdateZone sửa tên / đánh dấu / ghi chú zone (Quản trị).
+// UpdateZone sửa tên / DMZ / ghi chú zone (Vận hành).
 func UpdateZone(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req ZoneSave) error {
 	if err := req.normalize(); err != nil {
 		return err
@@ -196,8 +194,8 @@ func UpdateZone(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	defer tx.Rollback()
 	var old ZoneSave
 	var note sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT name, is_dmz, is_public, is_anycast, note FROM zones WHERE id = ?`, id).
-		Scan(&old.Name, &old.DMZ, &old.Public, &old.Anycast, &note)
+	err = tx.QueryRowContext(ctx, `SELECT name, is_dmz, note FROM zones WHERE id = ?`, id).
+		Scan(&old.Name, &old.DMZ, &note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -211,8 +209,8 @@ func UpdateZone(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	if err := zoneNameTaken(ctx, tx, req.Name, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE zones SET name = ?, is_dmz = ?, is_public = ?, is_anycast = ?, note = ? WHERE id = ?`,
-		req.Name, req.DMZ, req.Public, req.Anycast, nullStr(req.Note), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE zones SET name = ?, is_dmz = ?, note = ? WHERE id = ?`,
+		req.Name, req.DMZ, nullStr(req.Note), id); err != nil {
 		return err
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "zone", ObjectID: &id, Action: "Sửa zone", Old: old.audit(), New: req.audit()}); err != nil {
@@ -221,7 +219,7 @@ func UpdateZone(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	return tx.Commit()
 }
 
-// DeleteZone xóa zone không còn range nào (Quản trị).
+// DeleteZone xóa zone không còn VLAN / subnet nào (Vận hành).
 func DeleteZone(ctx context.Context, d *db.DB, actor audit.Actor, id int64) error {
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
@@ -236,12 +234,18 @@ func DeleteZone(ctx context.Context, d *db.DB, actor audit.Actor, id int64) erro
 	if err != nil {
 		return err
 	}
-	var n int
+	var n, nv int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM ip_ranges WHERE zone_id = ?`, id).Scan(&n); err != nil {
 		return err
 	}
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM vlans WHERE zone_id = ?`, id).Scan(&nv); err != nil {
+		return err
+	}
+	if nv > 0 {
+		return ruleErr("Zone %s còn %d VLAN: chuyển các VLAN sang zone khác hoặc Public rồi mới xóa", name, nv)
+	}
 	if n > 0 {
-		return ruleErr("Zone %s còn %d range: chuyển các range sang zone khác (qua Excel) rồi mới xóa", name, n)
+		return ruleErr("Zone %s còn %d subnet: chuyển các subnet sang zone khác rồi mới xóa", name, n)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM zones WHERE id = ?`, id); err != nil {
 		return err

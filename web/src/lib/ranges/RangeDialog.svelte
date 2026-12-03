@@ -13,6 +13,7 @@
 
   let clusters = $state([]);
   let zones = $state([]);
+  let vlans = $state([]);
   let form = $state({
     cidr: '', parent: '', kind: untrack(() => kind), link: '', zone: '', vlan: '', gateway: '', status: 'Đang dùng', purpose: '', ticket: '', note: '',
   });
@@ -22,15 +23,24 @@
 
   onMount(async () => {
     try {
-      const [c, z] = await Promise.all([api('/api/clusters'), api('/api/zones')]);
+      const [c, z, v] = await Promise.all([api('/api/clusters'), api('/api/zones'), api('/api/vlans')]);
       clusters = c;
       zones = z.map((x) => x.name);
+      vlans = v;
     } catch (err) {
       error = err.message;
     }
   });
 
   const anycast = $derived(form.link === LINK_ANYCAST);
+  const parent = $derived(form.link === LINK_PARENT);
+  const vlan = $derived(vlans.find((v) => String(v.no) === form.vlan) ?? null);
+  // Zone: theo VLAN; chỉ Master Subnet không có VLAN mới chọn zone tự do.
+  const zoneText = $derived(anycast ? 'Anycast không có zone' : vlan ? (vlan.public ? '(Public: không zone)' : vlan.zone) : parent ? '' : 'Theo VLAN');
+  // Anycast bỏ VLAN đã chọn.
+  $effect(() => {
+    if (anycast && form.vlan) form.vlan = '';
+  });
 
   $effect(() => {
     void JSON.stringify(form);
@@ -38,7 +48,7 @@
     error = '';
   });
 
-  const ready = $derived(form.cidr.trim() && form.kind && form.link);
+  const ready = $derived(form.cidr.trim() && form.kind && form.link && (anycast || parent || form.vlan));
   const canSave = $derived(result && result.ranges.errors === 0 && result.ranges.created > 0);
 
   async function send(preview) {
@@ -89,10 +99,21 @@
     </label>
     <label>
       Zone
-      <input bind:value={form.zone} list="zone-list" disabled={anycast} placeholder={anycast ? 'Anycast không có zone' : 'Chọn hoặc gõ zone mới'} />
+      {#if parent && !vlan}
+        <input bind:value={form.zone} list="zone-list" placeholder="Chọn hoặc gõ zone mới (không bắt buộc)" />
+      {:else}
+        <input value={zoneText} disabled />
+      {/if}
       <datalist id="zone-list">{#each zones as z (z)}<option value={z}></option>{/each}</datalist>
     </label>
-    <label>VLAN <input bind:value={form.vlan} maxlength="100" /></label>
+    <label>
+      VLAN
+      <select bind:value={form.vlan} disabled={anycast}>
+        <option value="">{anycast ? 'Anycast không có VLAN' : parent ? '(không bắt buộc)' : '— chọn VLAN —'}</option>
+        {#each vlans as v (v.id)}<option value={String(v.no)}>{v.no} · {v.name}</option>{/each}
+      </select>
+      {#if !vlans.length}<span class="muted small">Chưa có VLAN: tạo ở tab VLAN trước</span>{/if}
+    </label>
     <label>Gateway <input bind:value={form.gateway} placeholder="Để trống nếu chưa có" class="mono" /></label>
     <label>
       Trạng thái

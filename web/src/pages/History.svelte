@@ -7,8 +7,9 @@
   const TYPES = [
     ['server', 'Server'],
     ['switch', 'Switch'],
-    ['range', 'Range'],
+    ['range', 'Subnet'],
     ['zone', 'Zone'],
+    ['vlan', 'VLAN'],
     ['site', 'Site'],
     ['building', 'Building'],
     ['room', 'DC/Hall'],

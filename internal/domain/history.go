@@ -56,6 +56,7 @@ CASE h.object_type
   WHEN 'building'     THEN (SELECT name FROM buildings WHERE id = h.object_id)
   WHEN 'room'         THEN (SELECT code FROM rooms WHERE id = h.object_id)
   WHEN 'zone'         THEN (SELECT name FROM zones WHERE id = h.object_id)
+  WHEN 'vlan'         THEN (SELECT 'vlan-' || vlan_no FROM vlans WHERE id = h.object_id)
   WHEN 'server_model' THEN (SELECT name FROM server_models WHERE id = h.object_id)
   WHEN 'switch_model' THEN (SELECT name FROM switch_models WHERE id = h.object_id)
   WHEN 'user'         THEN (SELECT username FROM users WHERE id = h.object_id)

@@ -533,7 +533,7 @@ type rangeRef struct {
 	id       int64
 	prefix   netip.Prefix
 	parentID sql.NullInt64
-	vlan     string
+	vlanNo   int // 0 = không có VLAN
 	kind     string
 	zone     string
 	link     string
@@ -556,11 +556,12 @@ func (rf rangeRef) linkText() string {
 
 func (im *importer) loadRanges() ([]*rangeRef, error) {
 	rows, err := im.tx.QueryContext(im.ctx, `
-SELECT r.id, r.cidr, r.parent_id, coalesce(r.vlan_name, ''), r.kind, coalesce(z.name, ''), r.link, coalesce(cl.name, ''),
+SELECT r.id, r.cidr, r.parent_id, coalesce(v.vlan_no, 0), r.kind, coalesce(z.name, ''), r.link, coalesce(cl.name, ''),
        coalesce(r.gateway, ''), coalesce(r.status, ''), coalesce(r.purpose, ''), coalesce(r.ticket, ''), coalesce(r.note, ''),
        (SELECT count(*) FROM ips i WHERE i.range_id = r.id)
   FROM ip_ranges r
   LEFT JOIN zones z ON z.id = r.zone_id
+  LEFT JOIN vlans v ON v.id = r.vlan_id
   LEFT JOIN switch_clusters cl ON cl.id = r.cluster_id`)
 	if err != nil {
 		return nil, err
@@ -570,7 +571,7 @@ SELECT r.id, r.cidr, r.parent_id, coalesce(r.vlan_name, ''), r.kind, coalesce(z.
 	for rows.Next() {
 		var rf rangeRef
 		var cidr string
-		if err := rows.Scan(&rf.id, &cidr, &rf.parentID, &rf.vlan, &rf.kind, &rf.zone, &rf.link, &rf.cluster,
+		if err := rows.Scan(&rf.id, &cidr, &rf.parentID, &rf.vlanNo, &rf.kind, &rf.zone, &rf.link, &rf.cluster,
 			&rf.gateway, &rf.status, &rf.purpose, &rf.ticket, &rf.note, &rf.used); err != nil {
 			return nil, err
 		}
@@ -619,6 +620,46 @@ func (im *importer) ranges(rows []ImportRange) error {
 	}
 	if err := closeRows(cr); err != nil {
 		return err
+	}
+
+	// Danh mục VLAN theo số: id, tên hiển thị, zone ("" nếu Public).
+	type vlanRef struct {
+		id         int64
+		name, zone string
+	}
+	vlans := map[int]vlanRef{}
+	vr, err := tx.QueryContext(ctx, `SELECT v.id, v.vlan_no, v.is_public, coalesce(z.name, '') FROM vlans v LEFT JOIN zones z ON z.id = v.zone_id`)
+	if err != nil {
+		return err
+	}
+	for vr.Next() {
+		var ref vlanRef
+		var no int
+		var public bool
+		if err := vr.Scan(&ref.id, &no, &public, &ref.zone); err != nil {
+			vr.Close()
+			return err
+		}
+		ref.name = VLANName(no, public, ref.zone)
+		vlans[no] = ref
+	}
+	if err := closeRows(vr); err != nil {
+		return err
+	}
+	vlanID := func(no int) sql.NullInt64 {
+		if v, ok := vlans[no]; ok && no != 0 {
+			return sql.NullInt64{Int64: v.id, Valid: true}
+		}
+		return sql.NullInt64{}
+	}
+	vlanText := func(no int) string {
+		if no == 0 {
+			return ""
+		}
+		if v, ok := vlans[no]; ok {
+			return v.name
+		}
+		return fmt.Sprintf("vlan-%d", no)
 	}
 
 	// Parse CIDR trước; xử lý range lớn trước để dải mẹ mới có trước dải con.
@@ -770,7 +811,6 @@ func (im *importer) ranges(rows []ImportRange) error {
 			}
 		}
 
-		next.vlan, _ = textField(in.VLAN, next.vlan)
 		next.purpose, _ = textField(in.Purpose, next.purpose)
 		next.ticket, _ = textField(in.Ticket, next.ticket)
 		next.note, _ = textField(in.Note, next.note)
@@ -779,13 +819,44 @@ func (im *importer) ranges(rows []ImportRange) error {
 		} else if in.Zone != "" {
 			next.zone = in.Zone
 		}
-		// Subnet hoặc thuộc một zone, hoặc là Anycast (quyết định 2026-12-03). Đổi sang Anycast mà không ghi zone → tự bỏ zone.
-		// Dữ liệu cũ vừa Anycast vừa có zone chỉ bị báo khi dòng này đụng tới Gắn với / Zone.
-		if next.link == "Anycast" && next.zone != "" && (in.Link != "" || in.Zone != "") {
-			if in.Zone == "" {
-				next.zone = ""
+		switch {
+		case in.VLAN == ClearMark:
+			next.vlanNo = 0
+		case in.VLAN != "":
+			if n, ok := ParseVLANNo(in.VLAN); ok {
+				next.vlanNo = n
 			} else {
-				r.Errors = append(r.Errors, "Subnet Anycast không thuộc zone nào: bỏ trống Zone hoặc chọn Gắn với khác")
+				r.Errors = append(r.Errors, fmt.Sprintf("VLAN %q không hợp lệ: ghi số 1–4094, ví dụ 200 hoặc vlan-200", in.VLAN))
+			}
+		}
+
+		// VLAN / Zone (quyết định 2026-12-03): Anycast không VLAN, không zone; subnet gắn cụm / chưa gắn bắt buộc có VLAN;
+		// có VLAN thì zone lấy theo VLAN. Dữ liệu cũ chỉ bị kiểm khi dòng này ĐỔI Gắn với / VLAN / Zone
+		// (xuất template rồi nhập lại không bị chặn vì subnet cũ chưa có VLAN).
+		touched := cur == nil || next.link != cur.link || next.cluster != cur.cluster || next.vlanNo != cur.vlanNo ||
+			!strings.EqualFold(next.zone, cur.zone)
+		if touched {
+			switch next.link {
+			case "Anycast":
+				if in.VLAN != "" && in.VLAN != ClearMark || in.Zone != "" && in.Zone != ClearMark {
+					r.Errors = append(r.Errors, "Subnet Anycast không có VLAN và zone: bỏ trống VLAN, Zone")
+				}
+				next.vlanNo, next.zone = 0, ""
+			case "Cluster", "Unlinked":
+				if next.vlanNo == 0 {
+					r.Errors = append(r.Errors, "Chọn VLAN cho subnet (chỉ Anycast và Master Subnet không cần VLAN)")
+				}
+			}
+			if next.vlanNo != 0 {
+				v, ok := vlans[next.vlanNo]
+				switch {
+				case !ok:
+					r.Errors = append(r.Errors, fmt.Sprintf("VLAN %d chưa có: tạo ở tab VLAN trước", next.vlanNo))
+				case in.Zone != "" && in.Zone != ClearMark && !strings.EqualFold(in.Zone, v.zone):
+					r.Errors = append(r.Errors, fmt.Sprintf("Zone lấy theo VLAN: %s (bỏ trống cột Zone)", v.name))
+				default:
+					next.zone = v.zone
+				}
 			}
 		}
 
@@ -819,7 +890,7 @@ func (im *importer) ranges(rows []ImportRange) error {
 			var zname string
 			err := tx.QueryRowContext(ctx, `SELECT id, name FROM zones WHERE lower(name) = lower(?)`, next.zone).Scan(&zid, &zname)
 			if errors.Is(err, sql.ErrNoRows) {
-				res, err := tx.ExecContext(ctx, `INSERT INTO zones(name) VALUES (?)`, next.zone)
+				res, err := tx.ExecContext(ctx, `INSERT INTO zones(name, is_dmz) VALUES (?, 1)`, next.zone) // zone mới mặc định DMZ
 				if err != nil {
 					return err
 				}
@@ -853,9 +924,9 @@ func (im *importer) ranges(rows []ImportRange) error {
 
 		if cur == nil {
 			res, err := tx.ExecContext(ctx, `
-INSERT INTO ip_ranges(cidr, parent_id, vlan_name, kind, zone_id, link, cluster_id, gateway, status, purpose, ticket, note)
+INSERT INTO ip_ranges(cidr, parent_id, vlan_id, kind, zone_id, link, cluster_id, gateway, status, purpose, ticket, note)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				it.prefix.String(), next.parentID, nullStr(next.vlan), next.kind, zoneID, next.link, cluster,
+				it.prefix.String(), next.parentID, vlanID(next.vlanNo), next.kind, zoneID, next.link, cluster,
 				nullStr(next.gateway), nullStr(next.status), nullStr(next.purpose), nullStr(next.ticket), nullStr(next.note))
 			if err != nil {
 				return err
@@ -873,7 +944,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			}
 			if err := im.record("range", next.id, "Thêm range"+im.suffix, nil, map[string]any{
 				"cidr": it.prefix.String(), "loại": next.kind, "gắn với": next.linkText(), "dải mẹ": parentCIDR(next.parentID),
-				"vlan": next.vlan, "zone": next.zone, "gateway": next.gateway, "trạng thái": next.status,
+				"vlan": vlanText(next.vlanNo), "zone": next.zone, "gateway": next.gateway, "trạng thái": next.status,
 			}); err != nil {
 				return err
 			}
@@ -889,7 +960,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			}
 		}
 		diff("Dải mẹ", parentCIDR(cur.parentID), parentCIDR(next.parentID))
-		diff("VLAN", cur.vlan, next.vlan)
+		diff("VLAN", vlanText(cur.vlanNo), vlanText(next.vlanNo))
 		diff("Loại", cur.kind, next.kind)
 		diff("Zone", cur.zone, next.zone)
 		diff("Gắn với", cur.linkText(), next.linkText())
@@ -904,10 +975,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `
-UPDATE ip_ranges SET parent_id = ?, vlan_name = ?, kind = ?, zone_id = ?, link = ?, cluster_id = ?, gateway = ?,
+UPDATE ip_ranges SET parent_id = ?, vlan_id = ?, kind = ?, zone_id = ?, link = ?, cluster_id = ?, gateway = ?,
        status = ?, purpose = ?, ticket = ?, note = ?
  WHERE id = ?`,
-			next.parentID, nullStr(next.vlan), next.kind, zoneID, next.link, cluster, nullStr(next.gateway),
+			next.parentID, vlanID(next.vlanNo), next.kind, zoneID, next.link, cluster, nullStr(next.gateway),
 			nullStr(next.status), nullStr(next.purpose), nullStr(next.ticket), nullStr(next.note), cur.id); err != nil {
 			return err
 		}

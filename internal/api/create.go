@@ -59,3 +59,39 @@ func (a *API) rangeSaveHandler(fn func(context.Context, *db.DB, audit.Actor, []d
 		writeJSON(w, http.StatusOK, res)
 	}
 }
+
+// registerVLANs: danh mục VLAN (xem Viewer, sửa Vận hành).
+func (a *API) registerVLANs(mux *http.ServeMux) {
+	mux.Handle("GET /api/vlans", a.require(auth.RoleViewer, a.vlans))
+	mux.Handle("POST /api/vlans", a.require(auth.RoleOperator, a.createVLAN))
+	mux.Handle("PUT /api/vlans/{id}", a.require(auth.RoleOperator, a.updateVLAN))
+	mux.Handle("DELETE /api/vlans/{id}", a.require(auth.RoleOperator, a.deleteVLAN))
+}
+
+func (a *API) vlans(w http.ResponseWriter, r *http.Request) {
+	rows, err := domain.ListVLANs(r.Context(), a.DB.R)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (a *API) createVLAN(w http.ResponseWriter, r *http.Request) { create(a, w, r, domain.CreateVLAN) }
+func (a *API) deleteVLAN(w http.ResponseWriter, r *http.Request) { remove(a, w, r, domain.DeleteVLAN) }
+
+func (a *API) updateVLAN(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req domain.VLANSave
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := domain.UpdateVLAN(r.Context(), a.DB, actorOf(r), id, req); err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

@@ -69,11 +69,13 @@ INSERT INTO switches(id, name, name_is_temp, cluster_id, model_id, kind) VALUES 
 INSERT INTO switch_members(id, switch_id, member_no, rack_id, u_start, u_height) VALUES (2, 2, 0, 2, 38, 1);
 INSERT INTO switch_ports(id, member_id, port_no, unusable) VALUES (5, 2, 0, 0), (6, 2, 1, 0);
 
-INSERT INTO zones(id, name) VALUES (1, 'Z1');
-INSERT INTO ip_ranges(id, cidr, kind, zone_id, link, cluster_id, gateway, status) VALUES
-  (1, '10.0.0.0/24', 'Data', 1, 'Cluster', 1, '10.0.0.1', 'Đang dùng'),
-  (2, '10.9.0.0/29', 'Mgmt', NULL, 'Cluster', 2, '10.9.0.1', 'Đang dùng'),
-  (3, '10.1.0.0/29', 'Data', NULL, 'Unlinked', NULL, '10.1.0.1', 'Đang dùng'),
-  (4, '10.2.0.0/29', 'Data', NULL, 'Cluster', 1, '10.2.0.1', 'Không còn dùng');
+INSERT INTO zones(id, name, is_dmz) VALUES (1, 'Z1', 1);
+-- VLAN 100 thuộc Z1, VLAN 900 Public; range 3 là dữ liệu cũ chưa có VLAN.
+INSERT INTO vlans(id, vlan_no, is_public, zone_id) VALUES (1, 100, 0, 1), (2, 900, 1, NULL);
+INSERT INTO ip_ranges(id, cidr, kind, zone_id, vlan_id, link, cluster_id, gateway, status) VALUES
+  (1, '10.0.0.0/24', 'Data', 1, 1, 'Cluster', 1, '10.0.0.1', 'Đang dùng'),
+  (2, '10.9.0.0/29', 'Mgmt', NULL, 2, 'Cluster', 2, '10.9.0.1', 'Đang dùng'),
+  (3, '10.1.0.0/29', 'Data', NULL, NULL, 'Unlinked', NULL, '10.1.0.1', 'Đang dùng'),
+  (4, '10.2.0.0/29', 'Data', 1, 1, 'Cluster', 1, '10.2.0.1', 'Không còn dùng');
 INSERT INTO ips(address, range_id, server_id, warning) VALUES ('10.0.0.10', 1, 1, NULL), ('10.0.0.11', 1, 1, 'Rút dây');
 `
