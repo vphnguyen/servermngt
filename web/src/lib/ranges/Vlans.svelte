@@ -108,11 +108,13 @@
       {/if}
     </td>
     <td>
-      <select bind:value={editing.type} aria-label="Loại VLAN" title="Public / Local: không thuộc zone. Thuộc zone: chọn zone (mặc định DMZ)">
-        <option value="public">Public</option>
-        <option value="local">Local</option>
-        <option value="zone">Thuộc zone</option>
-      </select>
+      <!-- Public hoặc Local: chỉ chọn 1 trong 2; bỏ chọn cả hai để chọn zone (DMZ). -->
+      <label class="tick" title="Public: không thuộc zone">
+        <input type="checkbox" checked={editing.type === 'public'} onchange={(e) => (editing.type = e.currentTarget.checked ? 'public' : 'zone')} /> Public
+      </label>
+      <label class="tick" title="Local (mạng nội bộ): không thuộc zone">
+        <input type="checkbox" checked={editing.type === 'local'} onchange={(e) => (editing.type = e.currentTarget.checked ? 'local' : 'zone')} /> Local
+      </label>
       <select bind:value={editing.zoneId} disabled={editing.type !== 'zone'} aria-label="Zone">
         <option value="">{editing.type === 'zone' ? '— chọn zone (DMZ) —' : '(không thuộc zone)'}</option>
         {#each zones as z (z.id)}<option value={String(z.id)}>{z.name}{z.dmz ? ' · DMZ' : ''}</option>{/each}
@@ -199,6 +201,18 @@
 {/if}
 
 <style>
+  .tick {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    margin-right: 10px;
+    cursor: pointer;
+  }
+
+  .tick input {
+    min-height: 0;
+  }
+
   .no {
     width: 90px;
   }
