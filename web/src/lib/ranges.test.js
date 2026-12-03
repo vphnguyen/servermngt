@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRangeTree, childGaps, flattenTree, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
+import { blocksOfSize, buildRangeTree, childGaps, coverBlocks, flattenTree, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -132,5 +132,18 @@ describe('thống kê và danh sách IP của subnet', () => {
       '10.0.0.10-10.0.0.14(5)',
       '10.0.0.15',
     ]);
+  });
+});
+
+describe('subnet con thêm được trong khoảng trống', () => {
+  it('coverBlocks: ít khối nhất phủ hết khoảng', () => {
+    expect(coverBlocks(ip('10.0.0.64'), ip('10.0.0.191'))).toEqual(['10.0.0.64/26', '10.0.0.128/26']);
+    expect(coverBlocks(ip('10.0.0.20'), ip('10.0.0.39'))).toEqual(['10.0.0.20/30', '10.0.0.24/29', '10.0.0.32/29']);
+    expect(childGaps('10.0.0.0/24', ['10.0.0.0/26', '10.0.0.192/26'])[0].blocks).toEqual(['10.0.0.64/26', '10.0.0.128/26']);
+  });
+  it('blocksOfSize: các khối cùng cỡ nằm trọn trong khoảng', () => {
+    expect(blocksOfSize(ip('10.0.0.64'), ip('10.0.0.191'), 27)).toEqual(['10.0.0.64/27', '10.0.0.96/27', '10.0.0.128/27', '10.0.0.160/27']);
+    expect(blocksOfSize(ip('10.0.0.20'), ip('10.0.0.39'), 28)).toEqual([]);
+    expect(blocksOfSize(ip('10.0.0.0'), ip('10.0.255.255'), 30, 5)).toHaveLength(5);
   });
 });
