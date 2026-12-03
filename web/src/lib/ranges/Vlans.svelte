@@ -40,8 +40,8 @@
 
   function start(v) {
     editing = v
-      ? { id: v.id, no: String(v.no), public: v.public, zoneId: v.zoneId ? String(v.zoneId) : '', label: v.label ?? '', note: v.note ?? '' }
-      : { id: null, no: '', public: true, zoneId: '', label: '', note: '' };
+      ? { id: v.id, no: String(v.no), type: v.public ? 'public' : v.local ? 'local' : 'zone', zoneId: v.zoneId ? String(v.zoneId) : '', label: v.label ?? '', note: v.note ?? '' }
+      : { id: null, no: '', type: 'public', zoneId: '', label: '', note: '' };
     editError = '';
     notice = '';
     confirming = 0;
@@ -53,8 +53,9 @@
     const { id } = editing;
     const body = {
       no: Number(editing.no),
-      public: editing.public,
-      zoneId: editing.public || !editing.zoneId ? null : Number(editing.zoneId),
+      public: editing.type === 'public',
+      local: editing.type === 'local',
+      zoneId: editing.type !== 'zone' || !editing.zoneId ? null : Number(editing.zoneId),
       label: labelFree ? editing.label : '',
       note: editing.note,
     };
@@ -88,9 +89,9 @@
   const pct = (n, t) => (t > 0 ? Math.round((n / t) * 100) : 0);
 
   // Nhãn tự suy ra: Public (tick Public), DMZ (zone DMZ). Chỉ zone không DMZ mới đặt nhãn tay.
-  const editZone = $derived(editing && !editing.public ? zones.find((z) => String(z.id) === editing.zoneId) : null);
-  const autoTag = $derived(!editing ? '' : editing.public ? 'Public' : editZone?.dmz ? 'DMZ' : '');
-  const labelFree = $derived(editing != null && !editing.public && editZone != null && !editZone.dmz);
+  const editZone = $derived(editing?.type === 'zone' ? zones.find((z) => String(z.id) === editing.zoneId) : null);
+  const autoTag = $derived(!editing ? '' : editing.type === 'public' ? 'Public' : editing.type === 'local' ? 'Local' : editZone?.dmz ? 'DMZ' : '');
+  const labelFree = $derived(editing?.type === 'zone' && editZone != null && !editZone.dmz);
 </script>
 
 {#snippet form()}
@@ -107,9 +108,13 @@
       {/if}
     </td>
     <td>
-      <label class="tick" title="Public: không thuộc zone. Bỏ tick để chọn zone (DMZ)"><input type="checkbox" bind:checked={editing.public} /> Public</label>
-      <select bind:value={editing.zoneId} disabled={editing.public} aria-label="Zone">
-        <option value="">{editing.public ? '(Public: không thuộc zone)' : '— chọn zone (DMZ) —'}</option>
+      <select bind:value={editing.type} aria-label="Loại VLAN" title="Public / Local: không thuộc zone. Thuộc zone: chọn zone (mặc định DMZ)">
+        <option value="public">Public</option>
+        <option value="local">Local</option>
+        <option value="zone">Thuộc zone</option>
+      </select>
+      <select bind:value={editing.zoneId} disabled={editing.type !== 'zone'} aria-label="Zone">
+        <option value="">{editing.type === 'zone' ? '— chọn zone (DMZ) —' : '(không thuộc zone)'}</option>
         {#each zones as z (z.id)}<option value={String(z.id)}>{z.name}{z.dmz ? ' · DMZ' : ''}</option>{/each}
       </select>
     </td>
@@ -188,23 +193,12 @@
     </table>
   </div>
   <p class="muted small hint">
-    VLAN hoặc là Public, hoặc thuộc một zone. Subnet chọn VLAN thì zone của subnet lấy theo VLAN; đổi zone của VLAN thì mọi subnet của nó đổi theo.
+    VLAN là Public, Local (không thuộc zone) hoặc thuộc một zone. Subnet chọn VLAN thì zone của subnet lấy theo VLAN; đổi zone của VLAN thì mọi subnet của nó đổi theo.
     Anycast không có VLAN; Master Subnet không bắt buộc VLAN.
   </p>
 {/if}
 
 <style>
-  .tick {
-    display: inline-flex;
-    gap: 4px;
-    align-items: center;
-    margin-right: 12px;
-  }
-
-  .tick input {
-    min-height: 0;
-  }
-
   .no {
     width: 90px;
   }

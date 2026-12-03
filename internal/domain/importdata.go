@@ -631,20 +631,20 @@ func (im *importer) ranges(rows []ImportRange) error {
 		name, zone string
 	}
 	vlans := map[int]vlanRef{}
-	vr, err := tx.QueryContext(ctx, `SELECT v.id, v.vlan_no, v.is_public, coalesce(z.name, ''), coalesce(z.is_dmz, 0), coalesce(v.label, '') FROM vlans v LEFT JOIN zones z ON z.id = v.zone_id`)
+	vr, err := tx.QueryContext(ctx, `SELECT v.id, v.vlan_no, v.is_public, v.is_local, coalesce(z.name, ''), coalesce(z.is_dmz, 0), coalesce(v.label, '') FROM vlans v LEFT JOIN zones z ON z.id = v.zone_id`)
 	if err != nil {
 		return err
 	}
 	for vr.Next() {
 		var ref vlanRef
 		var no int
-		var public, dmz bool
+		var public, local, dmz bool
 		var label string
-		if err := vr.Scan(&ref.id, &no, &public, &ref.zone, &dmz, &label); err != nil {
+		if err := vr.Scan(&ref.id, &no, &public, &local, &ref.zone, &dmz, &label); err != nil {
 			vr.Close()
 			return err
 		}
-		ref.name = VLANName(no, VLANTag(public, dmz, label))
+		ref.name = VLANName(no, VLANTag(public, local, dmz, label))
 		vlans[no] = ref
 	}
 	if err := closeRows(vr); err != nil {
