@@ -14,6 +14,7 @@ type SwitchRow struct {
 	Cluster       *string `json:"cluster"`
 	Model         string  `json:"model"`
 	Location      string  `json:"location"`      // vị trí member đầu tiên
+	Room          string  `json:"room"`          // DC/Hall của member đầu tiên, "" khi chưa có vị trí
 	LocationShort string  `json:"locationShort"` // kiểu rút gọn "L03_01.F12.U40"
 	MemberCount   int     `json:"memberCount"`
 	PortsTotal    int     `json:"portsTotal"`
@@ -62,6 +63,7 @@ func ListSwitches(ctx context.Context, q Querier) ([]SwitchRow, error) {
 			&s.MemberCount, &s.PortsTotal, &s.PortsUsed, &s.PortsUnused); err != nil {
 			return nil, err
 		}
+		s.Room = room.String
 		if room.Valid && rack.Valid && uStart.Valid {
 			s.Location = FormatLocation(room.String, rack.String, int(uStart.Int64), int(uH.Int64))
 			s.LocationShort = FormatLocationShort(room.String, rack.String, int(uStart.Int64), int(uH.Int64))

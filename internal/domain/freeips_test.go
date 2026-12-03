@@ -156,3 +156,17 @@ func TestRackPowerLimit(t *testing.T) {
 		t.Errorf("nhãn rack trong lịch sử: %v %+v", err, h)
 	}
 }
+
+func TestListLocations(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	locs, err := domain.ListLocations(ctx, d.R)
+	if err != nil || len(locs) == 0 || locs[0].Code == "" || locs[0].Site == "" {
+		t.Fatalf("%v %+v", err, locs)
+	}
+	sw, err := domain.ListSwitches(ctx, d.R)
+	if err != nil || len(sw) == 0 || sw[0].Room == "" {
+		t.Fatalf("switch phải có DC/Hall: %v %+v", err, sw)
+	}
+}
