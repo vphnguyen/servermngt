@@ -49,3 +49,10 @@ export function groupMgmt(ranges, switches, rooms, compare) {
   }
   return [...groups.values()].sort((a, b) => (a.key === '~' ? 1 : b.key === '~' ? -1 : compare(a.key, b.key)));
 }
+
+/** Tách tên VLAN "vlan-202 | Public" thành { name: 'vlan-202', tag: 'Public' }; Anycast không VLAN → { name: '', tag: 'Anycast' }. */
+export function splitVlan(r) {
+  if (!r.vlan) return { name: '', tag: r.link === 'Anycast' ? 'Anycast' : '' };
+  const i = r.vlan.indexOf(' | ');
+  return i < 0 ? { name: r.vlan, tag: '' } : { name: r.vlan.slice(0, i), tag: r.vlan.slice(i + 3) };
+}

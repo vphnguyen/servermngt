@@ -21,7 +21,8 @@ export const EDIT_FIELDS = [
   ['status', 'Trạng thái'],
   ['gateway', 'Gateway'],
   ['purpose', 'Mục đích'],
-  ['ticket', 'Ticket'],
+  ['ticket', 'Mã ticket'],
+  ['createdOn', 'Ngày tạo'],
   ['note', 'Ghi chú'],
 ];
 
@@ -57,7 +58,7 @@ export function hasEdit(form) {
 /** Dòng thêm subnet mới: trường trống không gửi (Master Subnet trống → server tự chọn range nhỏ nhất chứa nó). */
 export function createRow(form) {
   const row = {};
-  for (const k of ['cidr', 'parent', 'kind', 'link', 'zone', 'vlan', 'gateway', 'status', 'purpose', 'ticket', 'note']) {
+  for (const k of ['cidr', 'parent', 'kind', 'link', 'zone', 'vlan', 'gateway', 'status', 'purpose', 'ticket', 'note', 'createdOn']) {
     const v = String(form[k] ?? '').trim();
     if (v) row[k] = v;
   }

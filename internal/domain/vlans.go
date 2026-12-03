@@ -266,7 +266,7 @@ func UpdateVLAN(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	}
 	old.Note, old.Label = note.String, label.String
 	sameZone := (old.ZoneID == nil) == (req.ZoneID == nil) && (old.ZoneID == nil || *old.ZoneID == *req.ZoneID)
-		if err := vlanNoTaken(ctx, tx, req.No, id); err != nil {
+	if err := vlanNoTaken(ctx, tx, req.No, id); err != nil {
 		return err
 	}
 	oldV, _, err := vlanAudit(ctx, tx, &old)

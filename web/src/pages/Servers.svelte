@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import {
     compareValues,
@@ -14,7 +14,8 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { canOperate, formatPower, matches, naturalCompare } from '../lib/text.js';
   import { loc } from '../lib/settings.svelte.js';
-  import { compareLocation, sectionByRack, toServerBulkRequest } from '../lib/bulk.js';
+  import { autoTick, compareLocation, sectionByRack, SERVER_PAIRS, serverEditForm, toServerBulkRequest } from '../lib/bulk.js';
+  import ServerEditFields from '../lib/bulk/ServerEditFields.svelte';
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
   import { csvFileName, downloadText, toCSV } from '../lib/csv.js';
   import DataMenu from '../lib/import/DataMenu.svelte';
@@ -82,6 +83,21 @@
   let models = $state([]);
   let notice = $state('');
   let bulkForm = $state(emptyBulkForm());
+  // Chọn đúng 1 server: sửa trực tiếp, ô điền sẵn, không tick. Nhiều server: tick trường cần đổi.
+  const singleRow = $derived(selected.size === 1 ? rows.find((r) => selected.has(r.id)) ?? null : null);
+  let singleInit = $state.raw(null);
+  $effect(() => {
+    const r = singleRow;
+    untrack(() => {
+      if (r) {
+        singleInit = serverEditForm(r);
+        bulkForm = serverEditForm(r);
+      } else if (singleInit) {
+        singleInit = null;
+        bulkForm = emptyBulkForm();
+      }
+    });
+  });
 
   function emptyBulkForm() {
     return {
@@ -423,45 +439,7 @@
 {/snippet}
 
 {#snippet bulkFields()}
-  <div class="bf">
-    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setGroup} /> Nhóm</label>
-    <input list="bulk-groups" placeholder="để trống = bỏ nhóm" disabled={!bulkForm.setGroup} bind:value={bulkForm.group} aria-label="Nhóm mới" />
-    <datalist id="bulk-groups">
-      {#each groups as g (g)}<option value={g}></option>{/each}
-    </datalist>
-  </div>
-  <div class="bf">
-    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setNote} /> Ghi chú</label>
-    <textarea rows="2" disabled={!bulkForm.setNote} bind:value={bulkForm.note} aria-label="Ghi chú"></textarea>
-    <div class="radios">
-      <label><input type="radio" value="replace" bind:group={bulkForm.noteMode} disabled={!bulkForm.setNote} /> Ghi đè</label>
-      <label><input type="radio" value="append" bind:group={bulkForm.noteMode} disabled={!bulkForm.setNote} /> Thêm vào cuối</label>
-    </div>
-  </div>
-  <div class="bf">
-    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setStatus} /> Trạng thái</label>
-    <select disabled={!bulkForm.setStatus} bind:value={bulkForm.status} aria-label="Trạng thái mới">
-      <option value="">(để trống)</option>
-      <option value="Đang chạy">Đang chạy</option>
-      <option value="Thu hồi">Thu hồi — xóa IP, gỡ dây, giải phóng U</option>
-    </select>
-  </div>
-  <div class="bf">
-    <label class="tick"><input type="checkbox" bind:checked={bulkForm.setModel} /> Model</label>
-    <select disabled={!bulkForm.setModel} bind:value={bulkForm.modelId} aria-label="Model mới">
-      <option value="">— chọn model —</option>
-      {#each models as m (m.id)}<option value={m.id}>{m.name} ({m.uHeight}U)</option>{/each}
-    </select>
-    <span class="muted small">Chặn nếu port đang có dây không có trong model mới</span>
-  </div>
-  <fieldset class="bf ops">
-    <legend>Thao tác</legend>
-    <label><input type="checkbox" bind:checked={bulkForm.unplugData} /> Gỡ dây data</label>
-    <label><input type="checkbox" bind:checked={bulkForm.unplugMgmt} /> Gỡ dây MGMT</label>
-    <label><input type="checkbox" bind:checked={bulkForm.deleteDataIps} /> Xóa IP data</label>
-    <label><input type="checkbox" bind:checked={bulkForm.deleteMgmtIps} /> Xóa IP MGMT</label>
-    <span class="muted small">Gỡ dây: IP giữ lại, gắn cờ nếu không còn hợp lệ</span>
-  </fieldset>
+  <ServerEditFields bind:form={bulkForm} single={singleRow != null} {groups} {models} />
 {/snippet}
 
 {#if canBulk && selected.size > 0}
@@ -469,7 +447,9 @@
     count={selected.size}
     noun="server"
     endpoint="/api/servers/bulk"
-    buildRequest={() => toServerBulkRequest(selected, bulkForm)}
+    single={singleRow != null}
+    title={singleRow?.serial ?? ''}
+    buildRequest={() => toServerBulkRequest(selected, singleRow ? autoTick(bulkForm, singleInit, SERVER_PAIRS) : bulkForm)}
     onDone={bulkDone}
     onClear={() => selected.clear()}
     fields={bulkFields}
@@ -626,52 +606,6 @@
 
   .ok {
     color: var(--ok);
-  }
-
-  .bf {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 180px;
-  }
-
-  .bf .tick {
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .bf input[type='checkbox'],
-  .bf input[type='radio'] {
-    min-height: auto;
-  }
-
-  .bf textarea {
-    width: 240px;
-    font: inherit;
-  }
-
-  .radios {
-    display: flex;
-    gap: 12px;
-    font-size: 13px;
-  }
-
-  .ops {
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 4px 10px 8px;
-    margin: 0;
-  }
-
-  .ops legend {
-    font-weight: 600;
-    padding: 0 4px;
-  }
-
-  .small {
-    font-size: 12px;
   }
 
   a {

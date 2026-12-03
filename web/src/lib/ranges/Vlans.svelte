@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../api.js';
   import { matches, naturalCompare } from '../text.js';
+  import VlanTag from './VlanTag.svelte';
 
   /**
    * Danh mục VLAN: số 1–4094 duy nhất; hoặc Public (tên "vlan-200(public)"), hoặc thuộc một zone (tên theo zone).
@@ -98,13 +99,6 @@
       <!-- svelte-ignore a11y_autofocus -->
       <input class="no mono" type="number" min="1" max="4094" bind:value={editing.no} placeholder="1–4094" aria-label="Số VLAN" autofocus />
     </td>
-    <td colspan="2">
-      <label class="tick" title="Public: không thuộc zone. Bỏ tick để chọn zone (DMZ)"><input type="checkbox" bind:checked={editing.public} /> Public</label>
-      <select bind:value={editing.zoneId} disabled={editing.public} aria-label="Zone">
-        <option value="">{editing.public ? '(Public: không thuộc zone)' : '— chọn zone (DMZ) —'}</option>
-        {#each zones as z (z.id)}<option value={String(z.id)}>{z.name}{z.dmz ? ' · DMZ' : ''}</option>{/each}
-      </select>
-    </td>
     <td>
       {#if labelFree}
         <input class="label-in" bind:value={editing.label} maxlength="50" placeholder="Nhãn tự đặt" aria-label="Nhãn VLAN" />
@@ -112,13 +106,20 @@
         <span class="muted" title="Nhãn tự suy ra">{autoTag || '— chọn zone —'}</span>
       {/if}
     </td>
+    <td>
+      <label class="tick" title="Public: không thuộc zone. Bỏ tick để chọn zone (DMZ)"><input type="checkbox" bind:checked={editing.public} /> Public</label>
+      <select bind:value={editing.zoneId} disabled={editing.public} aria-label="Zone">
+        <option value="">{editing.public ? '(Public: không thuộc zone)' : '— chọn zone (DMZ) —'}</option>
+        {#each zones as z (z.id)}<option value={String(z.id)}>{z.name}{z.dmz ? ' · DMZ' : ''}</option>{/each}
+      </select>
+    </td>
     <td colspan="2"><input class="note" bind:value={editing.note} maxlength="500" placeholder="Ghi chú" aria-label="Ghi chú" /></td>
     <td class="actions">
       <button class="primary" disabled={busy} onclick={save}>{busy ? 'Đang lưu…' : editing.id ? 'Lưu' : 'Thêm'}</button>
       <button disabled={busy} onclick={() => (editing = null)}>Hủy</button>
     </td>
   </tr>
-  {#if editError}<tr><td colspan="7" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
+  {#if editError}<tr><td colspan="6" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
 {/snippet}
 
 <div class="toolbar">
@@ -138,7 +139,6 @@
           <th class="num">VLAN</th>
           <th>Tên</th>
           <th>Zone</th>
-          <th>Nhãn</th>
           <th class="num">Subnet</th>
           <th>IP đã cấp</th>
           <th></th>
@@ -147,9 +147,9 @@
       <tbody>
         {#if editing && !editing.id}{@render form()}{/if}
         {#if loading}
-          <tr><td colspan="7" class="empty">Đang tải…</td></tr>
+          <tr><td colspan="6" class="empty">Đang tải…</td></tr>
         {:else if shown.length === 0}
-          <tr><td colspan="7" class="empty">{vlans.length ? 'Không có VLAN nào khớp' : 'Chưa có VLAN nào'}</td></tr>
+          <tr><td colspan="6" class="empty">{vlans.length ? 'Không có VLAN nào khớp' : 'Chưa có VLAN nào'}</td></tr>
         {:else}
           {#each shown as v (v.id)}
             {#if editing?.id === v.id}
@@ -158,11 +158,10 @@
               <tr>
                 <td class="num mono"><b>{v.no}</b></td>
                 <td>
-                  {v.name}
+                  <VlanTag no={v.no} tag={v.tag} />
                   {#if v.note}<div class="muted small">{v.note}</div>{/if}
                 </td>
                 <td>{#if v.zone}{v.zone}{:else}<span class="muted">—</span>{/if}</td>
-                <td>{#if v.tag}<span class="badge" class:accent={v.tag === 'Public'} class:danger={v.tag === 'DMZ'}>{v.tag}</span>{/if}</td>
                 <td class="num">
                   {#if v.subnets}<button class="link" onclick={() => onFilter?.(v.no)} title="Xem các subnet của VLAN">{v.subnets}</button>{:else}0{/if}
                 </td>
@@ -181,7 +180,7 @@
                   {/if}
                 </td>
               </tr>
-              {#if confirming === v.id && editError}<tr><td colspan="7" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
+              {#if confirming === v.id && editError}<tr><td colspan="6" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
             {/if}
           {/each}
         {/if}

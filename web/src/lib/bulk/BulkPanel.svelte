@@ -7,8 +7,9 @@
    * Khung đổi hàng loạt dùng chung: luôn "Xem tác động" rồi mới "Xác nhận".
    * `endpoint`: /api/servers/bulk hoặc /api/switches/bulk. `buildRequest()` trả request (đã lọc trường tick).
    * `fields` là snippet chứa các ô tick + giá trị; sửa gì trong đó thì kết quả xem trước bị hủy.
+   * `single`: sửa 1 đối tượng (`title` là tên của nó) — ô điền sẵn, không tick, chỉ trường đổi giá trị được lưu.
    */
-  let { count, noun, endpoint, buildRequest, onDone, onClear, fields } = $props();
+  let { count, noun, endpoint, buildRequest, onDone, onClear, fields, single = false, title = '', clearLabel = 'Bỏ chọn' } = $props();
 
   let impact = $state(null);
   let busy = $state(false);
@@ -30,7 +31,7 @@
   async function preview() {
     const req = buildRequest();
     if (!hasBulkChange(req)) {
-      error = 'Tick ít nhất một trường hoặc thao tác cần đổi';
+      error = single ? 'Chưa đổi gì: sửa ít nhất một ô hoặc chọn thao tác' : 'Tick ít nhất một trường hoặc thao tác cần đổi';
       return;
     }
     busy = true;
@@ -59,11 +60,16 @@
   }
 </script>
 
-<section class="bulk" aria-label="Đổi hàng loạt">
+<section class="bulk" aria-label={single ? `Sửa ${noun}` : 'Đổi hàng loạt'}>
   <header>
-    <strong>Đổi hàng loạt {count} {noun}</strong>
-    <span class="muted small">Tick trường cần đổi rồi nhập giá trị; trường không tick giữ nguyên.</span>
-    <button class="link" onclick={onClear}>Bỏ chọn</button>
+    {#if single}
+      <strong>Sửa {noun} {title}</strong>
+      <span class="muted small">Sửa trực tiếp các ô; chỉ ô đổi giá trị mới được lưu.</span>
+    {:else}
+      <strong>Đổi hàng loạt {count} {noun}</strong>
+      <span class="muted small">Tick trường cần đổi rồi nhập giá trị; trường không tick giữ nguyên.</span>
+    {/if}
+    <button class="link" onclick={onClear}>{clearLabel}</button>
   </header>
   <div class="fields" oninput={invalidate} onchange={invalidate}>
     {@render fields()}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"time"
 )
 
 // IPRange là một range IPv4 cùng gateway (giữ chỗ). Thuần tính toán, không đụng DB.
@@ -104,4 +105,21 @@ func (r IPRange) FreeAddrs(used map[netip.Addr]bool, n int) []netip.Addr {
 		out = append(out, a)
 	}
 	return out
+}
+
+// vnZone: giờ Việt Nam (UTC+7) cho "hôm nay"; không phụ thuộc tzdata trong container.
+var vnZone = time.FixedZone("ICT", 7*3600)
+
+// Today là ngày hôm nay theo giờ VN, dạng YYYY-MM-DD.
+func Today() string { return time.Now().In(vnZone).Format(time.DateOnly) }
+
+// ParseDate nhận YYYY-MM-DD hoặc DD/MM/YYYY, trả về YYYY-MM-DD.
+func ParseDate(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	for _, layout := range []string{time.DateOnly, "02/01/2006", "2/1/2006"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.Format(time.DateOnly), true
+		}
+	}
+	return "", false
 }
