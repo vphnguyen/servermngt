@@ -68,3 +68,41 @@ func TestMgmtSubnetNoVLAN(t *testing.T) {
 		t.Errorf("Data gắn cụm không VLAN phải bị chặn: %v", err)
 	}
 }
+
+// VLAN Local: như Public, không thuộc zone; không vừa Public vừa Local.
+func TestVLANLocal(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	z := int64(1)
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 310, Public: true, Local: true}); !isRule(err) {
+		t.Errorf("vừa Public vừa Local phải bị chặn: %v", err)
+	}
+	id, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 310, Local: true, ZoneID: &z, Label: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs, _ := domain.ListVLANs(ctx, d.R)
+	for _, v := range vs {
+		if v.ID == id && (v.Name != "vlan-310 | Local" || v.ZoneID != nil || !v.Local || v.Label != nil) {
+			t.Errorf("VLAN Local: %+v", v)
+		}
+	}
+	// Subnet thuộc VLAN Local: không zone, tên VLAN có nhãn Local.
+	if _, err := domain.SaveRanges(ctx, d, op, []domain.ImportRange{{Row: 1, CIDR: "10.90.0.0/24", Kind: "Data", Link: "L03", VLAN: "310"}}); err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := domain.ListRanges(ctx, d.R)
+	for _, r := range rs {
+		if r.CIDR == "10.90.0.0/24" && (r.VLAN == nil || *r.VLAN != "vlan-310 | Local" || r.Zone != nil) {
+			t.Errorf("subnet VLAN Local: %v %v", r.VLAN, r.Zone)
+		}
+	}
+	// Đổi sang thuộc zone: subnet lấy zone theo VLAN.
+	if err := domain.UpdateVLAN(ctx, d, op, id, domain.VLANSave{No: 310, ZoneID: &z}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM ip_ranges WHERE cidr = '10.90.0.0/24' AND zone_id = 1`); n != 1 {
+		t.Error("subnet phải theo zone mới của VLAN")
+	}
+}

@@ -83,6 +83,7 @@
   // Lọc theo loại: [giá trị, nhãn, điều kiện].
   const ZONE_TYPES = [
     ['public', 'Public', (r) => r.vlanPublic],
+    ['local', 'Local', (r) => (r.vlan ?? '').endsWith('| Local')],
     ['dmz', 'DMZ', (r) => r.zoneDmz],
     ['anycast', 'Anycast', (r) => r.link === 'Anycast'],
     ['novlan', 'Thiếu VLAN', (r) => !r.vlanId && r.kind === 'Data' && (r.link === 'Cluster' || r.link === 'Unlinked')],

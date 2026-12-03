@@ -2,7 +2,7 @@
   import { splitVlan } from './subnetView.js';
 
   /**
-   * Cột VLAN: "vlan-202" + nhãn dạng badge có viền và màu (Public / DMZ / Anycast / nhãn tự đặt).
+   * Cột VLAN: "vlan-202" + nhãn dạng badge có viền và màu (Public / Local / DMZ / Anycast / nhãn tự đặt).
    * Truyền `r` (subnet: dùng r.vlan, r.link) hoặc `no` + `tag` (tab VLAN).
    */
   let { r = null, no = null, tag = '' } = $props();
@@ -11,7 +11,7 @@
 
 <span class="vlan">
   {#if v.name}<span class="mono">{v.name}</span>{/if}
-  {#if v.tag}<span class="vtag {v.tag.toLowerCase()}" class:custom={!['public', 'dmz', 'anycast'].includes(v.tag.toLowerCase())}>{v.tag}</span>{/if}
+  {#if v.tag}<span class="vtag {v.tag.toLowerCase()}" class:custom={!['public', 'local', 'dmz', 'anycast'].includes(v.tag.toLowerCase())}>{v.tag}</span>{/if}
 </span>
 
 <style>
@@ -35,6 +35,11 @@
   .public {
     color: var(--accent);
     background: var(--accent-soft);
+  }
+
+  .local {
+    color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 12%, transparent);
   }
 
   .dmz {
