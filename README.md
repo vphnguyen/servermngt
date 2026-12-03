@@ -2,7 +2,7 @@
 
 Website nội bộ thay file Excel: quản lý server, rack, switch, đấu nối, range IP, IP và công suất rack.
 
-- Backend: Go 1.26+, `net/http`, SQLite (`modernc.org/sqlite`, không CGO)
+- Backend: Go 1.27+, `net/http`, SQLite (`modernc.org/sqlite`, không CGO)
 - Frontend: Svelte 5 + Vite, nhúng vào binary bằng `go:embed`
 - Triển khai: một binary, K8s 1 replica + PVC, backup SQLite lên S3 hằng ngày
 
@@ -44,7 +44,7 @@ servermngt/
 | `scripts\build.ps1` / `make build` | Build web rồi build `bin/servermngt` |
 | `make import XLSX=...` | Nạp file Excel đã chuẩn hóa vào DB |
 
-Cần Go 1.26+ và Node 22+. Trên Windows chạy script bằng `powershell -ExecutionPolicy Bypass -File scripts\dev.ps1`.
+Cần Go 1.27+ và Node 22+. Trên Windows chạy script bằng `powershell -ExecutionPolicy Bypass -File scripts\dev.ps1`.
 
 ## Chạy bằng Docker (không cần cài Go/Node)
 
@@ -80,7 +80,7 @@ Biến môi trường:
 Chạy test trong container:
 
 ```powershell
-docker run --rm -v "${PWD}:/src" -w /src golang:1.26-alpine go test ./...
+docker run --rm -v "${PWD}:/src" -w /src golang:1.27-alpine go test ./...
 docker run --rm -v "${PWD}/web:/web" -v servermngt-node-modules:/web/node_modules -w /web node:22-alpine sh -c "npm ci && npm test"
 ```
 

@@ -42,3 +42,4 @@ Mới nhất ở trên. Quyết định đánh dấu **(cần duyệt)** là Cla
 | 2026-12-02 | Nâng yêu cầu Go từ 1.22 lên 1.26. | Bản mới của `modernc.org/sqlite`, `golang.org/x/crypto`, `golang.org/x/term` yêu cầu Go ≥ 1.26. |
 | 2026-12-02 | Làm `deploy/Dockerfile` ngay từ mốc 1 (sớm hơn mốc 6). | Máy dev chưa cài Go/Node; build, test, chạy đều qua Docker. Mốc 6 còn lại manifest K8s và backup S3. |
 | 2026-12-02 | Đặc tả chuyển từ Claude Doc vào `docs/spec.md`; bản trong repo là bản chính. | Một nguồn sự thật, đi cùng code và lịch sử git. |
+| 2026-12-03 | Nâng yêu cầu Go từ 1.26 lên 1.27. | Máy dev đã cài Go 1.27.4; dùng bản ổn định mới nhất cho cả dev và image Docker. |

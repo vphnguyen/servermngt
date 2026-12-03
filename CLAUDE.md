@@ -7,13 +7,13 @@ Nhật ký quyết định: `docs/decisions.md` — khi tự chọn cách hiểu
 Việc hẹn làm sau: `docs/backlog.md` (ví dụ backup/restore DB lên S3).
 
 ## Stack
-- Backend: Go (1.26+, do thư viện yêu cầu), `net/http` (ServeMux có pattern), SQLite qua `modernc.org/sqlite` (pure Go, không CGO).
+- Backend: Go (1.27+, do thư viện yêu cầu), `net/http` (ServeMux có pattern), SQLite qua `modernc.org/sqlite` (pure Go, không CGO).
 - Frontend: Svelte 5 + Vite, build tĩnh ra `web/dist`, nhúng vào binary bằng `go:embed`.
 - Một binary duy nhất. Chạy trên K8s: **1 replica**, PVC, strategy `Recreate`, sau Traefik ingress.
 - Backup: CronJob đẩy file SQLite lên S3 hằng ngày, kèm checksum.
 
 ## Lệnh
-- Máy dev Windows (Go 1.26+, Node 22+ cài sẵn, không có `make`) — chạy thẳng, không qua Docker:
+- Máy dev Windows (Go 1.27+, Node 22+ cài sẵn, không có `make`) — chạy thẳng, không qua Docker:
   - `powershell -ExecutionPolicy Bypass -File scripts\dev.ps1` — backend `go run` (:8080, DB `data/servermngt.db`) + Vite (:5173, sửa giao diện tự cập nhật). Mở http://localhost:5173.
   - `scripts\test.ps1` — go vet + go test + vitest. `scripts\build.ps1` — build web + `bin\servermngt.exe`.
 - `make dev` / `make test` / `make build` — tương đương trên Linux/macOS.

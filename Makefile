@@ -1,8 +1,8 @@
-# Cần Go 1.26+, Node 22+. Máy không có Go/Node: dùng các lệnh docker-* bên dưới.
+# Cần Go 1.27+, Node 22+. Máy không có Go/Node: dùng các lệnh docker-* bên dưới.
 DB    ?= data/servermngt.db
 IMAGE ?= servermngt
 
-GO_DOCKER   = docker run --rm -v "$(CURDIR):/src" -v servermngt-gomod:/go/pkg/mod -v servermngt-gocache:/root/.cache/go-build -w /src golang:1.26-alpine
+GO_DOCKER   = docker run --rm -v "$(CURDIR):/src" -v servermngt-gomod:/go/pkg/mod -v servermngt-gocache:/root/.cache/go-build -w /src golang:1.27-alpine
 NODE_DOCKER = docker run --rm -v "$(CURDIR)/web:/web" -v servermngt-node-modules:/web/node_modules -w /web node:22-alpine
 
 .PHONY: dev test build import docker-test docker-build docker-run docker-adduser docker-passwd
