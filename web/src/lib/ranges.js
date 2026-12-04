@@ -1,0 +1,234 @@
+export const LINK_LABEL = {
+  Cluster: 'Cụm switch',
+  Unlinked: 'Chưa gắn',
+  Anycast: 'Anycast',
+  Parent: 'Master Subnet',
+};
+
+/**
+ * Dựng cây từ danh sách phẳng (đã xếp theo địa chỉ). Range có parentId không tồn tại được coi là gốc.
+ * Gắn thêm `childCount` vào từng range.
+ * @returns {{ r: object, children: any[] }[]} các nút gốc
+ */
+export function buildRangeTree(rows) {
+  const nodes = new Map(rows.map((r) => [r.id, { r, children: [] }]));
+  const roots = [];
+  for (const r of rows) {
+    const node = nodes.get(r.id);
+    const parent = r.parentId != null && r.parentId !== r.id ? nodes.get(r.parentId) : null;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+  for (const n of nodes.values()) n.r.childCount = n.children.length;
+  return roots;
+}
+
+/**
+ * Trải cây thành các dòng để vẽ bảng.
+ * - Không lọc (`match` null): hiện gốc; con chỉ hiện khi id cha nằm trong `expanded`.
+ * - Có lọc: hiện range khớp, mọi range tổ tiên của nó (tổ tiên không khớp thì `dim`)
+ *   và toàn bộ range con của range khớp (tìm một Master Subnet → thấy hết subnet bên trong).
+ * - `gaps`: giữa các subnet con của range đang mở, chèn dòng khoảng IP trống { gap, depth, parent }.
+ * @returns {({ r: object, depth: number, open: boolean, dim: boolean } | { gap: object, depth: number, parent: object })[]}
+ */
+export function flattenTree(roots, { match = null, expanded = new Set(), gaps = false } = {}) {
+  const out = [];
+  const keep = new Map(); // node → có nút khớp trong cây con
+
+  function hasMatch(node) {
+    if (keep.has(node)) return keep.get(node);
+    let ok = match(node.r);
+    for (const c of node.children) ok = hasMatch(c) || ok;
+    keep.set(node, ok);
+    return ok;
+  }
+
+  function children(node, depth, each) {
+    if (!gaps) {
+      for (const c of node.children) each(c);
+      return;
+    }
+    const kids = [...node.children].sort((a, b) => cidrStart(a.r.cidr) - cidrStart(b.r.cidr));
+    const holes = childGaps(node.r.cidr, kids.map((c) => c.r.cidr));
+    let h = 0;
+    for (const c of kids) {
+      while (h < holes.length && holes[h].start < cidrStart(c.r.cidr)) out.push({ gap: holes[h++], depth: depth + 1, parent: node.r });
+      each(c);
+    }
+    while (h < holes.length) out.push({ gap: holes[h++], depth: depth + 1, parent: node.r });
+  }
+
+  function walk(node, depth, inMatched = false) {
+    if (match && !inMatched) {
+      if (!hasMatch(node)) return;
+      const self = match(node.r);
+      // Range khớp: mở hết cây con. Không khớp: chỉ mở nhánh có range khớp.
+      const open = node.children.length > 0 && (self || node.children.some(hasMatch));
+      out.push({ r: node.r, depth, open, dim: !self });
+      if (open) children(node, depth, (c) => walk(c, depth + 1, self));
+      return;
+    }
+    const open = node.children.length > 0 && (inMatched || expanded.has(node.r.id));
+    out.push({ r: node.r, depth, open, dim: false });
+    if (open) children(node, depth, (c) => walk(c, depth + 1, inMatched));
+  }
+
+  for (const n of roots) walk(n, 0);
+  return out;
+}
+
+function cidrStart(cidr) {
+  return ipToInt(String(cidr).split('/')[0]);
+}
+
+function cidrEnd(cidr) {
+  const [, bits] = String(cidr).split('/');
+  return cidrStart(cidr) + 2 ** (32 - Number(bits)) - 1;
+}
+
+/** Khối CIDR lớn nhất bắt đầu đúng tại `start`, nằm trọn trong [start, end]. */
+export function largestBlock(start, end) {
+  let size = 1;
+  while (size < 2 ** 32 && start % (size * 2) === 0 && start + size * 2 - 1 <= end) size *= 2;
+  return `${intToIp(start)}/${32 - Math.log2(size)}`;
+}
+
+/**
+ * Khoảng IP trống giữa các subnet con trong subnet mẹ.
+ * @returns {{ start: number, end: number, first: string, last: string, count: number, suggest: string, blocks: string[] }[]}
+ */
+export function childGaps(parentCidr, childCidrs) {
+  const ps = cidrStart(parentCidr);
+  const pe = cidrEnd(parentCidr);
+  const spans = childCidrs.map((c) => [cidrStart(c), cidrEnd(c)]).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let cur = ps;
+  const push = (a, b) => {
+    if (b < a) return;
+    out.push({ start: a, end: b, first: intToIp(a), last: intToIp(b), count: b - a + 1, suggest: largestBlock(a, b), blocks: coverBlocks(a, b) });
+  };
+  for (const [s, e] of spans) {
+    if (s > cur) push(cur, Math.min(s - 1, pe));
+    cur = Math.max(cur, e + 1);
+  }
+  push(cur, pe);
+  return out;
+}
+
+function ipToInt(a) {
+  const p = a.split('.').map(Number);
+  return ((p[0] * 256 + p[1]) * 256 + p[2]) * 256 + p[3];
+}
+
+function intToIp(n) {
+  return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+}
+
+/** Trạng thái ô của IP không gắn server theo status. */
+const FREE_IP_STATE = { Used: 'used', Reserved: 'held', DHCP: 'dhcp', Offline: 'offline' };
+
+/**
+ * Ô của lưới IP từ dữ liệu /api/ranges/{id}/ips.
+ * state: reserved (network / gateway / broadcast) | used | warn (IP bị gắn cờ) | free,
+ * hoặc với IP không gắn server: held (Reserved) | dhcp | offline (Used vẫn là used).
+ * label: octet cuối; range lớn hơn /24 thì "octet3.octet4".
+ * @returns {{ address: string, label: string, state: string, reason?: string, ip?: object }[]}
+ */
+export function ipCells(data) {
+  const used = new Map(data.ips.map((ip) => [ip.address, ip]));
+  const start = ipToInt(data.network);
+  const end = ipToInt(data.broadcast);
+  const wide = end - start + 1 > 256;
+  const out = [];
+  for (let n = start; n <= end; n++) {
+    const address = intToIp(n);
+    const parts = address.split('.');
+    const label = wide ? `${parts[2]}.${parts[3]}` : parts[3];
+    const ip = used.get(address);
+    let state = 'free';
+    let reason;
+    if (address === data.network) [state, reason] = ['reserved', 'network'];
+    else if (address === data.broadcast) [state, reason] = ['reserved', 'broadcast'];
+    else if (address === data.gateway) [state, reason] = ['reserved', 'gateway'];
+    if (ip) state = ip.warning ? 'warn' : ip.serverId == null ? (FREE_IP_STATE[ip.status] ?? 'used') : 'used';
+    out.push({ address, label, state, reason, ip });
+  }
+  return out;
+}
+
+/**
+ * Số liệu IP của một subnet (từ /api/ranges/{id}/ips) cho biểu đồ tròn:
+ * used = IP đã cấp (server, Used, DHCP, Offline); reserved = network / gateway / broadcast + IP trạng thái Reserved; free = còn lại.
+ */
+export function ipSummary(data) {
+  const total = ipToInt(data.broadcast) - ipToInt(data.network) + 1;
+  const held = new Set([data.network, data.broadcast]);
+  if (data.gateway) held.add(data.gateway);
+  let used = 0;
+  let reserved = held.size;
+  for (const ip of data.ips) {
+    if (held.has(ip.address)) continue;
+    if (ip.serverId == null && ip.status === 'Reserved') reserved++;
+    else used++;
+  }
+  return { total, used, reserved, free: Math.max(0, total - used - reserved) };
+}
+
+/**
+ * Danh sách IP của subnet, gộp các IP trống liền nhau thành một dòng "đầu – cuối".
+ * Không duyệt từng địa chỉ nên dùng được cho subnet lớn.
+ * @returns {({ kind: 'ip', address: string, ip?: object, reason?: string } | { kind: 'free', first: string, last: string, count: number })[]}
+ */
+export function ipListRows(data) {
+  const marks = new Map();
+  const put = (address, row) => marks.set(ipToInt(address), { kind: 'ip', address, ...row });
+  put(data.network, { reason: 'network' });
+  if (data.gateway) put(data.gateway, { reason: 'gateway' });
+  for (const ip of data.ips) put(ip.address, { ip, reason: marks.get(ipToInt(ip.address))?.reason });
+  put(data.broadcast, { reason: 'broadcast' });
+  const keys = [...marks.keys()].sort((a, b) => a - b);
+  const out = [];
+  let cur = ipToInt(data.network);
+  for (const k of keys) {
+    if (k > cur) out.push({ kind: 'free', first: intToIp(cur), last: intToIp(k - 1), count: k - cur });
+    out.push(marks.get(k));
+    cur = k + 1;
+  }
+  return out;
+}
+
+/** Phủ khoảng IP [start, end] bằng ít khối CIDR nhất (khối lớn nhất có thể ở mỗi bước). */
+export function coverBlocks(start, end) {
+  const out = [];
+  let cur = start;
+  while (cur <= end) {
+    const b = largestBlock(cur, end);
+    out.push(b);
+    cur += 2 ** (32 - Number(b.split('/')[1]));
+  }
+  return out;
+}
+
+/** Các khối /bits nằm trọn trong [start, end], tối đa `max` khối. */
+export function blocksOfSize(start, end, bits, max = 64) {
+  const size = 2 ** (32 - bits);
+  const out = [];
+  for (let s = Math.ceil(start / size) * size; s + size - 1 <= end && out.length < max; s += size) out.push(`${intToIp(s)}/${bits}`);
+  return out;
+}
+
+/**
+ * Điền sẵn form "Thêm subnet con" của subnet `r`: Master Subnet = r, cùng loại, cùng Gắn với và VLAN
+ * (Master Subnet / Anycast không truyền xuống), CIDR = khối trống đầu tiên nhỏ hơn r (subnet lá: nửa đầu).
+ * @param {object} r subnet mẹ (dòng /api/ranges)
+ * @param {object[]} rows mọi subnet
+ */
+export function childPreset(r, rows) {
+  const bits = Number(r.cidr.split('/')[1]);
+  const kids = rows.filter((x) => x.parentId === r.id).map((x) => x.cidr);
+  let cidr = childGaps(r.cidr, kids)[0]?.blocks[0] ?? '';
+  if (cidr === r.cidr) cidr = bits < 32 ? `${r.cidr.split('/')[0]}/${bits + 1}` : '';
+  const link =
+    r.link === 'Cluster' ? (r.cluster ?? '') : r.link === 'Unlinked' ? 'Chưa gắn' : ''; // Master Subnet, Anycast: chọn lại
+  return { cidr, parent: r.cidr, kind: r.kind, link, vlan: link && r.vlanNo ? String(r.vlanNo) : '' };
+}

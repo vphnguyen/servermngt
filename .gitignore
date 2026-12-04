@@ -1,0 +1,69 @@
+# === Bí mật / thông tin đăng nhập (KHÔNG BAO GIỜ commit) ===
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*.kdbx
+secrets/
+credentials*.json
+
+# === Log & dữ liệu tạm ===
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.bak
+*.swp
+
+# === Hệ điều hành ===
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# === Editor / IDE ===
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# === Node / frontend ===
+node_modules/
+# web/dist do Vite build; giữ .gitkeep để go:embed không lỗi khi chưa build
+web/dist/*
+!web/dist/.gitkeep
+
+# === Go build ===
+bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# === SQLite (dữ liệu thật, không commit) ===
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+
+# === File Excel nguồn (có thể chứa dữ liệu nội bộ) ===
+*.xlsx
+*.xls
+~$*
+
+
+# === graphify ===
+graphify-out/

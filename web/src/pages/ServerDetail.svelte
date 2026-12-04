@@ -1,0 +1,465 @@
+<script>
+  import { onMount } from 'svelte';
+  import { api } from '../lib/api.js';
+  import AssignIpForm from '../lib/AssignIpForm.svelte';
+  import ConnectForm from '../lib/ConnectForm.svelte';
+  import PlaceDialog from '../lib/PlaceDialog.svelte';
+  import { canOperate, formatChange, formatPower, formatTime } from '../lib/text.js';
+  import { loc } from '../lib/settings.svelte.js';
+  import BulkPanel from '../lib/bulk/BulkPanel.svelte';
+  import VlanTag from '../lib/ranges/VlanTag.svelte';
+  import ServerEditFields from '../lib/bulk/ServerEditFields.svelte';
+  import { autoTick, SERVER_PAIRS, serverEditForm, toServerBulkRequest } from '../lib/bulk.js';
+  import { naturalCompare } from '../lib/text.js';
+
+  let { id, user } = $props();
+
+  let srv = $state(null);
+  let loading = $state(true);
+  let error = $state('');
+  let actionError = $state('');
+  let notice = $state('');
+  let busy = $state(false);
+  let connecting = $state(null); // modelPortId đang mở form cắm dây
+  let assigning = $state(false);
+  let placing = $state(null); // null | move | restore
+
+  // Sửa server ngay trong trang chi tiết: ô điền sẵn, không tick, chỉ ô đổi giá trị mới được lưu.
+  let editing = $state(false);
+  let editForm = $state(null);
+  let editInit = null;
+  let models = $state([]);
+  let groups = $state([]);
+
+  async function startEdit() {
+    editInit = serverEditForm(srv);
+    editForm = serverEditForm(srv);
+    editing = true;
+    notice = '';
+    if (!models.length) {
+      api('/api/models/servers').then((m) => (models = m.sort((a, b) => naturalCompare(a.name, b.name)))).catch(() => {});
+      api('/api/servers')
+        .then((all) => (groups = [...new Set(all.map((x) => x.group).filter(Boolean))].sort(naturalCompare)))
+        .catch(() => {});
+    }
+  }
+
+  function edited(res) {
+    editing = false;
+    done(`Đã lưu server ${srv.serial}${res?.changed === 0 ? ' (không có thay đổi)' : ''}`);
+  }
+
+  function placed(imp) {
+    const mode = placing;
+    placing = null;
+    done(mode === 'move' ? `Đã chuyển server tới ${imp.to}${imp.ipsDeleted.length ? `, xóa ${imp.ipsDeleted.length} IP` : ''}${imp.cablesRemoved.length ? `, gỡ ${imp.cablesRemoved.length} dây` : ''}` : `Đã khôi phục server về ${imp.to}`);
+  }
+
+  const canEdit = $derived(canOperate(user) && srv && !srv.retired);
+
+  async function load() {
+    try {
+      srv = await api(`/api/servers/${id}`);
+      error = '';
+    } catch (err) {
+      error = err.message;
+    } finally {
+      loading = false;
+    }
+  }
+
+  onMount(load);
+
+  function done(msg) {
+    connecting = null;
+    assigning = false;
+    actionError = '';
+    notice = msg;
+    load();
+  }
+
+  async function run(fn, msg) {
+    actionError = '';
+    notice = '';
+    busy = true;
+    try {
+      await fn();
+      notice = msg;
+      await load();
+    } catch (err) {
+      actionError = err.message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function disconnect(p) {
+    const ok = confirm(
+      `Rút dây ${p.name} khỏi ${p.switch} ${p.switchPort}?\n\n` +
+        'IP của server được giữ lại. Nếu server không còn cắm vào cụm của range, IP sẽ bị gắn cờ cảnh báo.',
+    );
+    if (!ok) return;
+    run(() => api(`/api/servers/${id}/connections/${p.modelPortId}`, { method: 'DELETE' }), `Đã rút dây ${p.name}`);
+  }
+
+  function release(ip) {
+    if (!confirm(`Gỡ IP ${ip.address} khỏi server?`)) return;
+    run(() => api(`/api/servers/${id}/ips/${ip.id}`, { method: 'DELETE' }), `Đã gỡ IP ${ip.address}`);
+  }
+</script>
+
+<a class="back" href="#/server">← Danh sách server</a>
+
+{#if loading}
+  <div class="muted">Đang tải…</div>
+{:else if error}
+  <div class="error-box" role="alert">{error}</div>
+{:else if srv}
+  <div class="head">
+    <h1>
+      <span class="mono">{srv.serial}</span>
+      {#if srv.serialIsTemp}<span class="badge warn" title="Serial tạm, cần cập nhật serial thật">Serial tạm</span>{/if}
+      {#if srv.retired}<span class="badge danger">Thu hồi</span>{/if}
+    </h1>
+    {#if canOperate(user)}
+      <div class="head-actions">
+        {#if !srv.retired}<button class="primary" aria-pressed={editing} onclick={() => (editing ? (editing = false) : startEdit())}>{editing ? 'Đóng sửa' : 'Sửa'}</button>{/if}
+        {#if srv.retired}
+          <button class="primary" onclick={() => (placing = 'restore')}>Khôi phục…</button>
+        {:else}
+          <button onclick={() => (placing = 'move')} title="Chuyển sang vị trí khác: xóa toàn bộ IP và gỡ mọi dây">Chuyển server…</button>
+        {/if}
+      </div>
+    {/if}
+  </div>
+
+  {#snippet editFields()}
+    <ServerEditFields bind:form={editForm} single {groups} {models} />
+  {/snippet}
+
+  {#if editing && editForm}
+    <BulkPanel
+      count={1}
+      noun="server"
+      endpoint="/api/servers/bulk"
+      single
+      title={srv.serial}
+      clearLabel="Đóng"
+      buildRequest={() => toServerBulkRequest([srv.id], autoTick(editForm, editInit, SERVER_PAIRS))}
+      onDone={edited}
+      onClear={() => (editing = false)}
+      fields={editFields}
+    />
+  {/if}
+
+  {#if placing}
+    <PlaceDialog mode={placing} server={srv} onClose={() => (placing = null)} onDone={placed} />
+  {/if}
+
+  <dl class="info">
+    <div><dt>Vị trí</dt><dd class="mono">{loc(srv) || '—'}</dd></div>
+    <div><dt>Model</dt><dd>{srv.model} · {srv.uHeight}U</dd></div>
+    <div><dt>Nhóm</dt><dd>{srv.group ?? '—'}</dd></div>
+    <div>
+      <dt>Công suất</dt>
+      <dd>{srv.powerW != null ? formatPower(srv.powerW) : 'Model chưa có thông số'}</dd>
+    </div>
+    <div class="wide"><dt>Ghi chú</dt><dd>{srv.note ?? '—'}</dd></div>
+  </dl>
+
+  {#if notice}<div class="notice" role="status">{notice}</div>{/if}
+  {#if actionError}<div class="error-box" role="alert">{actionError}</div>{/if}
+
+  <section class="card">
+    <h2>Đấu nối <span class="muted">{srv.portsConnected}/{srv.portsTotal} port đã cắm</span></h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Port</th>
+          <th>Loại</th>
+          <th>Tốc độ</th>
+          <th>Switch</th>
+          <th>Port switch</th>
+          <th>Cụm</th>
+          {#if canEdit}<th></th>{/if}
+        </tr>
+      </thead>
+      <tbody>
+        {#each srv.ports as p (p.modelPortId)}
+          <tr>
+            <td class="mono"><strong>{p.name}</strong></td>
+            <td>{p.kind}</td>
+            <td>{p.speed}</td>
+            {#if p.switchPort}
+              <td class="mono">{p.switch}</td>
+              <td class="mono">{p.switchPort}</td>
+              <td>{p.cluster}</td>
+            {:else}
+              <td colspan="3" class="muted">Chưa cắm dây</td>
+            {/if}
+            {#if canEdit}
+              <td class="act">
+                {#if p.switchPort}
+                  <button onclick={() => disconnect(p)} disabled={busy}>Rút dây</button>
+                {:else if connecting !== p.modelPortId}
+                  <button onclick={() => (connecting = p.modelPortId)} disabled={busy}>Cắm dây</button>
+                {/if}
+              </td>
+            {/if}
+          </tr>
+          {#if connecting === p.modelPortId}
+            <tr class="form-row">
+              <td colspan="7">
+                <ConnectForm serverId={id} port={p} onDone={done} onCancel={() => (connecting = null)} />
+              </td>
+            </tr>
+          {/if}
+        {/each}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>
+      IP <span class="muted">{srv.ipCount} IP</span>
+      {#if canEdit && !assigning}
+        <button class="primary right" onclick={() => (assigning = true)} disabled={busy}>Gán IP</button>
+      {/if}
+    </h2>
+    {#if assigning}
+      <AssignIpForm serverId={id} onDone={done} onCancel={() => (assigning = false)} />
+    {/if}
+    {#if srv.ips.length === 0}
+      <div class="empty-small muted">Chưa có IP</div>
+    {:else}
+      <table>
+        <thead>
+          <tr>
+            <th>Địa chỉ</th>
+            <th>Loại</th>
+            <th>Range</th>
+            <th>VLAN</th>
+            <th>Cụm</th>
+            <th>Cảnh báo</th>
+            {#if canEdit}<th></th>{/if}
+          </tr>
+        </thead>
+        <tbody>
+          {#each srv.ips as ip (ip.id)}
+            <tr>
+              <td class="mono"><strong>{ip.address}</strong></td>
+              <td>{ip.kind === 'Mgmt' ? 'MGMT' : 'Data'}</td>
+              <td class="mono">{ip.cidr}</td>
+              <td>{#if ip.vlan}<VlanTag r={{ vlan: ip.vlan }} />{/if}</td>
+              <td>{ip.cluster}</td>
+              <td>{#if ip.warning}<span class="badge warn">⚠ {ip.warning}</span>{/if}</td>
+              {#if canEdit}
+                <td class="act"><button onclick={() => release(ip)} disabled={busy}>Gỡ</button></td>
+              {/if}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+  </section>
+
+  <section class="card">
+    <h2>Lịch sử thay đổi</h2>
+    {#if srv.history.length === 0}
+      <div class="empty-small muted">Chưa có thay đổi nào</div>
+    {:else}
+      <table>
+        <thead>
+          <tr>
+            <th>Thời gian</th>
+            <th>Người làm</th>
+            <th>Thao tác</th>
+            <th>Trước</th>
+            <th>Sau</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each srv.history as h (h.id)}
+            <tr>
+              <td>{formatTime(h.at)}</td>
+              <td>{h.actor}</td>
+              <td><strong>{h.action}</strong></td>
+              <td class="wrap muted">{formatChange(h.old)}</td>
+              <td class="wrap">{formatChange(h.new)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+  </section>
+{/if}
+
+<style>
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .head-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
+  }
+
+  .back {
+    display: inline-block;
+    margin-bottom: 10px;
+    color: var(--accent);
+    text-decoration: none;
+  }
+
+  .back:hover {
+    text-decoration: underline;
+  }
+
+  .head h1 {
+    margin: 0;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .subtitle {
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  .info {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 10px 24px;
+    margin: 16px 0;
+  }
+
+  .info div {
+    min-width: 0;
+  }
+
+  .info .wide {
+    grid-column: 1 / -1;
+  }
+
+  dt {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  dd {
+    margin: 2px 0 0;
+    font-weight: 500;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    margin-bottom: 16px;
+    overflow-x: auto;
+  }
+
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    padding: 12px 14px;
+    font-size: 15px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  h2 .muted {
+    font-weight: 400;
+    font-size: 13px;
+  }
+
+  h2 .right {
+    margin-left: auto;
+  }
+
+  th {
+    position: static;
+  }
+
+  td.act {
+    text-align: right;
+    width: 1%;
+  }
+
+  tr.form-row:hover {
+    background: none;
+  }
+
+  .notice {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    margin-bottom: 12px;
+  }
+
+  .error-box {
+    margin-bottom: 12px;
+  }
+
+  .empty-small {
+    padding: 14px;
+  }
+
+  :global(.inline-form) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    background: var(--surface-2);
+    border-radius: var(--radius);
+    margin: 6px 0;
+    white-space: normal;
+  }
+
+  :global(.inline-form .fields) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: flex-end;
+  }
+
+  :global(.inline-form label) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-muted);
+    min-width: 160px;
+  }
+
+  :global(.inline-form label.grow) {
+    flex: 1 1 320px;
+  }
+
+  :global(.inline-form label.small) {
+    min-width: 0;
+    width: 90px;
+  }
+
+  :global(.inline-form .actions) {
+    display: flex;
+    gap: 8px;
+  }
+
+  :global(.inline-form .hint) {
+    font-size: 13px;
+  }
+
+  :global(.inline-form .error-box) {
+    margin: 0;
+  }
+</style>

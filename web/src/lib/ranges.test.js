@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import { blocksOfSize, buildRangeTree, childGaps, childPreset, coverBlocks, flattenTree, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
+
+const rows = () => [
+  { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
+  { id: 2, cidr: '10.0.0.0/24', parentId: 1, zone: 'A' },
+  { id: 3, cidr: '10.0.0.0/25', parentId: 2, zone: 'B' },
+  { id: 4, cidr: '10.0.1.0/24', parentId: 1, zone: 'A' },
+  { id: 5, cidr: '10.9.0.0/29', parentId: null, zone: 'B' },
+  { id: 6, cidr: '10.8.0.0/29', parentId: 99, zone: null }, // cha không tồn tại → gốc
+];
+
+const ids = (lines) => lines.map((l) => l.r.id);
+
+describe('buildRangeTree', () => {
+  it('range mẹ ở gốc, đếm số con', () => {
+    const roots = buildRangeTree(rows());
+    expect(roots.map((n) => n.r.id)).toEqual([1, 5, 6]);
+    expect(roots[0].r.childCount).toBe(2);
+    expect(roots[0].children[0].r.childCount).toBe(1);
+  });
+});
+
+describe('flattenTree', () => {
+  it('mặc định chỉ hiện range gốc', () => {
+    expect(ids(flattenTree(buildRangeTree(rows())))).toEqual([1, 5, 6]);
+  });
+
+  it('mở từng cấp theo expanded', () => {
+    const tree = buildRangeTree(rows());
+    expect(ids(flattenTree(tree, { expanded: new Set([1]) }))).toEqual([1, 2, 4, 5, 6]);
+    const lines = flattenTree(tree, { expanded: new Set([1, 2]) });
+    expect(ids(lines)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(lines.find((l) => l.r.id === 3).depth).toBe(2);
+  });
+
+  it('khi lọc: hiện range khớp kèm range mẹ (mờ), bỏ nhánh không khớp', () => {
+    const lines = flattenTree(buildRangeTree(rows()), { match: (r) => r.zone === 'B' });
+    expect(ids(lines)).toEqual([1, 2, 3, 5]);
+    expect(lines.filter((l) => l.dim).map((l) => l.r.id)).toEqual([1, 2]);
+  });
+});
+
+
+describe('ipCells', () => {
+  it('đánh dấu giữ chỗ, đã dùng, cảnh báo', () => {
+    const cells = ipCells({
+      network: '10.0.0.0',
+      broadcast: '10.0.0.7',
+      gateway: '10.0.0.1',
+      ips: [
+        { address: '10.0.0.2', serial: 'A' },
+        { address: '10.0.0.3', serial: 'B', warning: 'Rút dây' },
+        { address: '10.0.0.4', serverId: null, status: 'Reserved' },
+        { address: '10.0.0.5', serverId: null, status: 'DHCP' },
+      ],
+    });
+    expect(cells.map((c) => c.state)).toEqual(['reserved', 'reserved', 'used', 'warn', 'held', 'dhcp', 'free', 'reserved']);
+    expect(cells[0].label).toBe('0');
+    expect(cells[1].reason).toBe('gateway');
+  });
+
+  it('range lớn hơn /24 ghi 2 octet cuối', () => {
+    const cells = ipCells({ network: '10.0.0.0', broadcast: '10.0.1.255', gateway: '', ips: [] });
+    expect(cells.length).toBe(512);
+    expect(cells[300].label).toBe('1.44');
+    expect(cells[300].address).toBe('10.0.1.44');
+  });
+});
+
+describe('tìm Master Subnet', () => {
+  it('range khớp thì hiện toàn bộ cây con', () => {
+    const lines = flattenTree(buildRangeTree(rows()), { match: (r) => r.cidr === '10.0.0.0/23' });
+    expect(ids(lines)).toEqual([1, 2, 3, 4]);
+    expect(lines.filter((l) => l.dim)).toHaveLength(0);
+  });
+});
+
+describe('khoảng IP trống giữa subnet con', () => {
+  it('largestBlock: khối CIDR lớn nhất đầu khoảng', () => {
+    expect(largestBlock(ip('10.0.0.64'), ip('10.0.0.191'))).toBe('10.0.0.64/26');
+    expect(largestBlock(ip('10.0.0.128'), ip('10.0.0.255'))).toBe('10.0.0.128/25');
+    expect(largestBlock(ip('10.0.0.5'), ip('10.0.0.255'))).toBe('10.0.0.5/32');
+  });
+  it('childGaps: đầu, giữa, cuối', () => {
+    const g = childGaps('10.0.0.0/24', ['10.0.0.64/26', '10.0.0.192/27']);
+    expect(g.map((x) => `${x.first}-${x.last} ${x.suggest}`)).toEqual([
+      '10.0.0.0-10.0.0.63 10.0.0.0/26',
+      '10.0.0.128-10.0.0.191 10.0.0.128/26',
+      '10.0.0.224-10.0.0.255 10.0.0.224/27',
+    ]);
+    expect(childGaps('10.0.0.0/24', ['10.0.0.0/24'])).toEqual([]);
+  });
+  it('flattenTree chèn dòng trống giữa các con theo thứ tự địa chỉ', () => {
+    const lines = flattenTree(buildRangeTree(rows()), { expanded: new Set([2]), gaps: true });
+    // range 2 (10.0.0.0/24) chưa mở vì cha 1 đóng → không có dòng trống
+    expect(lines.some((l) => l.gap)).toBe(false);
+    const open = flattenTree(buildRangeTree(rows()), { expanded: new Set([1, 2]), gaps: true });
+    const g = open.filter((l) => l.gap).map((l) => `${l.parent.id}:${l.gap.first}`);
+    expect(g).toEqual(['2:10.0.0.128']); // /23 chia hết bởi 2 con /24; /24 còn nửa sau
+  });
+});
+
+function ip(a) {
+  return a.split('.').reduce((n, o) => n * 256 + Number(o), 0);
+}
+
+describe('thống kê và danh sách IP của subnet', () => {
+  const data = {
+    network: '10.0.0.0',
+    broadcast: '10.0.0.15',
+    gateway: '10.0.0.1',
+    ips: [
+      { address: '10.0.0.5', serverId: 1, serial: 'A' },
+      { address: '10.0.0.6', serverId: null, status: 'Reserved' },
+      { address: '10.0.0.9', serverId: null, status: 'DHCP' },
+    ],
+  };
+  it('ipSummary: đã dùng / giữ chỗ / trống', () => {
+    expect(ipSummary(data)).toEqual({ total: 16, used: 2, reserved: 4, free: 10 });
+  });
+  it('ipListRows: gộp IP trống liền nhau', () => {
+    const rows = ipListRows(data).map((r) => (r.kind === 'free' ? `${r.first}-${r.last}(${r.count})` : r.address));
+    expect(rows).toEqual([
+      '10.0.0.0',
+      '10.0.0.1',
+      '10.0.0.2-10.0.0.4(3)',
+      '10.0.0.5',
+      '10.0.0.6',
+      '10.0.0.7-10.0.0.8(2)',
+      '10.0.0.9',
+      '10.0.0.10-10.0.0.14(5)',
+      '10.0.0.15',
+    ]);
+  });
+});
+
+describe('subnet con thêm được trong khoảng trống', () => {
+  it('coverBlocks: ít khối nhất phủ hết khoảng', () => {
+    expect(coverBlocks(ip('10.0.0.64'), ip('10.0.0.191'))).toEqual(['10.0.0.64/26', '10.0.0.128/26']);
+    expect(coverBlocks(ip('10.0.0.20'), ip('10.0.0.39'))).toEqual(['10.0.0.20/30', '10.0.0.24/29', '10.0.0.32/29']);
+    expect(childGaps('10.0.0.0/24', ['10.0.0.0/26', '10.0.0.192/26'])[0].blocks).toEqual(['10.0.0.64/26', '10.0.0.128/26']);
+  });
+  it('blocksOfSize: các khối cùng cỡ nằm trọn trong khoảng', () => {
+    expect(blocksOfSize(ip('10.0.0.64'), ip('10.0.0.191'), 27)).toEqual(['10.0.0.64/27', '10.0.0.96/27', '10.0.0.128/27', '10.0.0.160/27']);
+    expect(blocksOfSize(ip('10.0.0.20'), ip('10.0.0.39'), 28)).toEqual([]);
+    expect(blocksOfSize(ip('10.0.0.0'), ip('10.0.255.255'), 30, 5)).toHaveLength(5);
+  });
+});
+
+describe('childPreset', () => {
+  const leaf = { id: 1, cidr: '192.168.9.0/24', kind: 'Data', link: 'Cluster', cluster: 'L03', vlanNo: 177 };
+  it('subnet lá: nửa đầu, giữ cụm và VLAN', () => {
+    expect(childPreset(leaf, [leaf])).toEqual({ cidr: '192.168.9.0/25', parent: '192.168.9.0/24', kind: 'Data', link: 'L03', vlan: '177' });
+  });
+  it('đã có con: khối trống đầu tiên', () => {
+    const kid = { id: 2, parentId: 1, cidr: '192.168.9.0/26' };
+    expect(childPreset(leaf, [leaf, kid]).cidr).toBe('192.168.9.64/26');
+  });
+  it('Master Subnet: không truyền Gắn với / VLAN', () => {
+    const m = { id: 3, cidr: '10.0.0.0/16', kind: 'Data', link: 'Parent', vlanNo: 5 };
+    expect(childPreset(m, [m])).toMatchObject({ cidr: '10.0.0.0/17', link: '', vlan: '' });
+  });
+});

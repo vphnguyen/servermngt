@@ -1,0 +1,1085 @@
+package domain
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/vphnguyen/servermngt/internal/audit"
+	"github.com/vphnguyen/servermngt/internal/db"
+)
+
+// Nhập lại file Excel (template) đã điền.
+//
+// Quy ước ô:
+//   - Ô trống: giữ nguyên giá trị đang có (dòng cập nhật) / không có giá trị (dòng thêm mới).
+//   - Ô chỉ có ClearMark ("-"): xóa giá trị (chỉ áp dụng cho trường không bắt buộc).
+//
+// Server khớp theo serial, range khớp theo CIDR. Có bất kỳ dòng lỗi nào thì không lưu gì.
+// Import KHÔNG chuyển vị trí, khôi phục hay đổi model server (các thao tác này có tác động
+// tới dây và IP, phải làm ở màn hình riêng để xem tác động trước).
+
+// ClearMark: ô chỉ chứa dấu này nghĩa là xóa giá trị.
+const ClearMark = "-"
+
+// MaxImportRows giới hạn số dòng mỗi sheet trong một lần import.
+const MaxImportRows = 5000
+
+// Giá trị cột "Gắn với" của range ngoài tên cụm switch.
+const (
+	LinkTextUnlinked = "Chưa gắn"
+	LinkTextAnycast  = "Anycast"
+	LinkTextParent   = "Dải mẹ"
+)
+
+// Trạng thái range hợp lệ (khớp CHECK trong ip_ranges).
+var RangeStatuses = []string{"Đang dùng", "Dự định", "Không còn dùng"}
+
+// LinkText chuyển (link, cluster) trong DB thành giá trị cột "Gắn với".
+func LinkText(link string, cluster *string) string {
+	switch link {
+	case "Cluster":
+		if cluster != nil {
+			return *cluster
+		}
+	case "Unlinked":
+		return LinkTextUnlinked
+	case "Anycast":
+		return LinkTextAnycast
+	case "Parent":
+		return LinkTextParent
+	}
+	return ""
+}
+
+// ImportServer là một dòng của sheet Server (giá trị thô, đã trim).
+type ImportServer struct {
+	Row    int    `json:"row"`
+	Serial string `json:"serial"`
+	Model  string `json:"model"`
+	Group  string `json:"group"`
+	Note   string `json:"note"`
+	Room   string `json:"room"` // DC/Hall
+	Rack   string `json:"rack"`
+	U      string `json:"u"` // U bắt đầu
+}
+
+// ImportRange là một dòng của sheet Range (giá trị thô, đã trim).
+type ImportRange struct {
+	Row     int    `json:"row"`
+	CIDR    string `json:"cidr"`
+	Parent  string `json:"parent"`
+	VLAN    string `json:"vlan"`
+	Kind    string `json:"kind"`
+	Zone    string `json:"zone"`
+	Link    string `json:"link"`
+	Gateway string `json:"gateway"`
+	Status  string `json:"status"`
+	Purpose string `json:"purpose"`
+	Ticket  string `json:"ticket"`
+	Note    string `json:"note"`
+	// CreatedOn: ngày tạo YYYY-MM-DD (cũng nhận DD/MM/YYYY); trống với subnet mới = hôm nay. Chỉ có trên web, chưa có cột Excel.
+	CreatedOn string `json:"createdOn"`
+}
+
+// ImportData là nội dung đã đọc từ file.
+type ImportData struct {
+	Servers []ImportServer
+	Ranges  []ImportRange
+}
+
+// Hành động của một dòng import.
+const (
+	ImportCreate    = "Thêm"
+	ImportUpdate    = "Cập nhật"
+	ImportUnchanged = "Không đổi"
+	ImportError     = "Lỗi"
+)
+
+// ImportRowResult là kết quả kiểm tra một dòng.
+type ImportRowResult struct {
+	Sheet   string   `json:"sheet"` // Server | Range
+	Row     int      `json:"row"`   // số dòng trong Excel
+	Key     string   `json:"key"`   // serial hoặc CIDR
+	Action  string   `json:"action"`
+	Changes []string `json:"changes"`
+	Errors  []string `json:"errors"`
+}
+
+// ImportSummary đếm số dòng theo hành động.
+type ImportSummary struct {
+	Created   int `json:"created"`
+	Updated   int `json:"updated"`
+	Unchanged int `json:"unchanged"`
+	Errors    int `json:"errors"`
+}
+
+// ImportResult là kết quả xem trước / lưu.
+type ImportResult struct {
+	Servers   ImportSummary     `json:"servers"`
+	Ranges    ImportSummary     `json:"ranges"`
+	Rows      []ImportRowResult `json:"rows"` // chỉ dòng có thay đổi hoặc lỗi
+	Saved     bool              `json:"saved"`
+	ZonesNew  []string          `json:"zonesNew"`  // zone sẽ được tạo
+	RacksOver []RackPowerChange `json:"racksOver"` // rack vượt ngưỡng sau khi thêm server
+}
+
+// HasErrors cho biết có dòng lỗi.
+func (r ImportResult) HasErrors() bool { return r.Servers.Errors+r.Ranges.Errors > 0 }
+
+func (s *ImportSummary) count(action string) {
+	switch action {
+	case ImportCreate:
+		s.Created++
+	case ImportUpdate:
+		s.Updated++
+	case ImportUnchanged:
+		s.Unchanged++
+	case ImportError:
+		s.Errors++
+	}
+}
+
+// PreviewImport kiểm tra và tính kết quả import mà không ghi gì.
+func PreviewImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData) (ImportResult, error) {
+	return runImport(ctx, d, actor, data, false, srcExcel)
+}
+
+// ApplyImport lưu import. Có dòng lỗi → không lưu, trả RuleError kèm kết quả.
+func ApplyImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData) (ImportResult, error) {
+	return runImport(ctx, d, actor, data, true, srcExcel)
+}
+
+// PreviewSaveRanges kiểm tra việc thêm / sửa subnet trên web (cùng quy tắc với import) mà không ghi gì.
+func PreviewSaveRanges(ctx context.Context, d *db.DB, actor audit.Actor, rows []ImportRange) (ImportResult, error) {
+	return runImport(ctx, d, actor, ImportData{Ranges: rows}, false, srcWeb)
+}
+
+// SaveRanges thêm / sửa subnet trên web: mỗi dòng theo CIDR, ô trống = giữ nguyên, ClearMark = xóa giá trị.
+func SaveRanges(ctx context.Context, d *db.DB, actor audit.Actor, rows []ImportRange) (ImportResult, error) {
+	return runImport(ctx, d, actor, ImportData{Ranges: rows}, true, srcWeb)
+}
+
+// importSource phân biệt import Excel với thêm / sửa subnet trên web: cùng quy tắc, khác nhãn lịch sử và lời báo.
+type importSource struct {
+	suffix  string // gắn sau hành động trong lịch sử từng đối tượng
+	action  string // dòng lịch sử tổng ("" = không ghi)
+	empty   string // báo khi không có dòng nào
+	noop    string // báo khi không có thay đổi
+	fixHint string // cách sửa khi còn lỗi
+}
+
+var (
+	srcExcel = importSource{" (import Excel)", "Import Excel",
+		"File không có dòng dữ liệu nào ở sheet Server hoặc Range", "File không có thay đổi nào so với dữ liệu hiện tại", "sửa file rồi tải lên lại"}
+	srcWeb = importSource{"", "",
+		"Chưa có subnet nào", "Không có thay đổi nào so với dữ liệu hiện tại", "sửa rồi thử lại"}
+)
+
+func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData, commit bool, src importSource) (ImportResult, error) {
+	res := ImportResult{Rows: []ImportRowResult{}, ZonesNew: []string{}, RacksOver: []RackPowerChange{}}
+	if len(data.Servers) == 0 && len(data.Ranges) == 0 {
+		return res, ruleErr("%s", src.empty)
+	}
+	if len(data.Servers) > MaxImportRows || len(data.Ranges) > MaxImportRows {
+		return res, ruleErr("Mỗi sheet tối đa %d dòng", MaxImportRows)
+	}
+	tx, err := d.W.BeginTx(ctx, nil)
+	if err != nil {
+		return res, err
+	}
+	defer tx.Rollback()
+
+	before, err := rackPowerMap(ctx, tx)
+	if err != nil {
+		return res, err
+	}
+	imp := &importer{ctx: ctx, tx: tx, actor: actor, res: &res, suffix: src.suffix}
+	// Range trước: server không phụ thuộc range, nhưng giữ thứ tự cố định cho dễ đọc.
+	if err := imp.ranges(data.Ranges); err != nil {
+		return res, err
+	}
+	if err := imp.servers(data.Servers); err != nil {
+		return res, err
+	}
+	after, err := rackPowerMap(ctx, tx)
+	if err != nil {
+		return res, err
+	}
+	res.RacksOver = racksNewlyOver(before, after)
+	if res.RacksOver == nil {
+		res.RacksOver = []RackPowerChange{}
+	}
+	sort.SliceStable(res.Rows, func(a, b int) bool {
+		if res.Rows[a].Sheet != res.Rows[b].Sheet {
+			return res.Rows[a].Sheet == "Range"
+		}
+		return res.Rows[a].Row < res.Rows[b].Row
+	})
+
+	if !commit {
+		return res, nil
+	}
+	if res.HasErrors() {
+		return res, ruleErr("Không lưu được: còn %d dòng lỗi, %s", res.Servers.Errors+res.Ranges.Errors, src.fixHint)
+	}
+	if res.Servers.Created+res.Servers.Updated+res.Ranges.Created+res.Ranges.Updated == 0 {
+		return res, ruleErr("%s", src.noop)
+	}
+	if src.action != "" {
+		if err := audit.Record(ctx, tx, audit.Entry{
+			Actor: actor, ObjectType: "import", Action: src.action,
+			New: map[string]any{"server": res.Servers.vi(), "range": res.Ranges.vi()},
+		}); err != nil {
+			return res, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return res, err
+	}
+	res.Saved = true
+	return res, nil
+}
+
+type importer struct {
+	ctx    context.Context
+	tx     *sql.Tx
+	actor  audit.Actor
+	res    *ImportResult
+	suffix string // " (import Excel)" hoặc "" khi sửa trên web
+}
+
+func (im *importer) add(r ImportRowResult) {
+	if len(r.Errors) > 0 {
+		r.Action = ImportError
+	}
+	if r.Changes == nil {
+		r.Changes = []string{}
+	}
+	if r.Errors == nil {
+		r.Errors = []string{}
+	}
+	if r.Sheet == "Server" {
+		im.res.Servers.count(r.Action)
+	} else {
+		im.res.Ranges.count(r.Action)
+	}
+	if r.Action != ImportUnchanged {
+		im.res.Rows = append(im.res.Rows, r)
+	}
+}
+
+func (im *importer) record(objType string, id int64, action string, oldV, newV any) error {
+	return audit.Record(im.ctx, im.tx, audit.Entry{Actor: im.actor, ObjectType: objType, ObjectID: &id, Action: action, Old: oldV, New: newV})
+}
+
+// textField áp quy ước ô cho trường chữ không bắt buộc: trả về giá trị mới và có đổi hay không.
+func textField(cell string, cur string) (string, bool) {
+	switch cell {
+	case "":
+		return cur, false
+	case ClearMark:
+		return "", cur != ""
+	}
+	return cell, cell != cur
+}
+
+func change(label, oldV, newV string) string {
+	show := func(s string) string {
+		if s == "" {
+			return "(trống)"
+		}
+		return s
+	}
+	return fmt.Sprintf("%s: %s → %s", label, show(oldV), show(newV))
+}
+
+// ---------- Server ----------
+
+type rackRef struct {
+	id     int64
+	label  string
+	uCount int
+}
+
+func (im *importer) servers(rows []ImportServer) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ctx, tx := im.ctx, im.tx
+
+	models := map[string]struct {
+		id      int64
+		name    string
+		uHeight int
+	}{}
+	mr, err := tx.QueryContext(ctx, `SELECT id, name, u_height FROM server_models`)
+	if err != nil {
+		return err
+	}
+	for mr.Next() {
+		var id int64
+		var name string
+		var h int
+		if err := mr.Scan(&id, &name, &h); err != nil {
+			mr.Close()
+			return err
+		}
+		models[strings.ToLower(name)] = struct {
+			id      int64
+			name    string
+			uHeight int
+		}{id, name, h}
+	}
+	if err := closeRows(mr); err != nil {
+		return err
+	}
+
+	racks := map[string]rackRef{} // "l03_01.f12"
+	rr, err := tx.QueryContext(ctx, `SELECT r.id, rm.code, r.code, r.u_count FROM racks r JOIN rooms rm ON rm.id = r.room_id`)
+	if err != nil {
+		return err
+	}
+	for rr.Next() {
+		var ref rackRef
+		var room, code string
+		if err := rr.Scan(&ref.id, &room, &code, &ref.uCount); err != nil {
+			rr.Close()
+			return err
+		}
+		ref.label = room + "." + code
+		racks[strings.ToLower(ref.label)] = ref
+	}
+	if err := closeRows(rr); err != nil {
+		return err
+	}
+
+	units, err := loadUnitItems(ctx, tx)
+	if err != nil {
+		return err
+	}
+
+	seen := map[string]int{}
+	for _, in := range rows {
+		r := ImportRowResult{Sheet: "Server", Row: in.Row, Key: in.Serial}
+		if in.Serial == "" {
+			r.Errors = append(r.Errors, "Thiếu serial")
+			im.add(r)
+			continue
+		}
+		key := strings.ToLower(in.Serial)
+		if first, dup := seen[key]; dup {
+			r.Errors = append(r.Errors, fmt.Sprintf("Serial trùng với dòng %d", first))
+			im.add(r)
+			continue
+		}
+		seen[key] = in.Row
+
+		var (
+			id                 int64
+			serial, model      string
+			group, note        sql.NullString
+			rackID, uStart     sql.NullInt64
+			manual             sql.NullString
+			roomCode, rackCode sql.NullString
+		)
+		err := tx.QueryRowContext(ctx, `
+SELECT s.id, s.serial, m.name, s.group_name, s.note, s.rack_id, s.u_start, s.manual_status, rm.code, r.code
+  FROM servers s JOIN server_models m ON m.id = s.model_id
+  LEFT JOIN racks r ON r.id = s.rack_id LEFT JOIN rooms rm ON rm.id = r.room_id
+ WHERE lower(s.serial) = lower(?)`, in.Serial).
+			Scan(&id, &serial, &model, &group, &note, &rackID, &uStart, &manual, &roomCode, &rackCode)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if err := im.createServer(in, &r, models, racks, &units); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		default:
+			r.Key = serial
+			retired := !rackID.Valid || manual.String == StatusRetired
+			// Model và vị trí: chỉ chấp nhận khi trùng giá trị hiện có.
+			if in.Model != "" && !strings.EqualFold(in.Model, model) {
+				r.Errors = append(r.Errors, fmt.Sprintf("Đổi model (%s → %s) không làm qua import: dùng \"Đổi hàng loạt\" ở màn Server để xem tác động", model, in.Model))
+			}
+			if in.Room != "" || in.Rack != "" || in.U != "" {
+				same := !retired && strings.EqualFold(in.Room, roomCode.String) && strings.EqualFold(in.Rack, rackCode.String) &&
+					in.U == strconv.FormatInt(uStart.Int64, 10)
+				if !same {
+					if retired {
+						r.Errors = append(r.Errors, "Server đã thu hồi: khôi phục (khai báo lại vị trí) không làm qua import, để trống cột vị trí")
+					} else {
+						r.Errors = append(r.Errors, fmt.Sprintf("Chuyển vị trí (%s.%s.U%d) không làm qua import: để trống hoặc giữ đúng vị trí hiện tại",
+							roomCode.String, rackCode.String, uStart.Int64))
+					}
+				}
+			}
+			newGroup, gc := textField(in.Group, group.String)
+			newNote, nc := textField(in.Note, note.String)
+			if len(r.Errors) > 0 {
+				im.add(r)
+				continue
+			}
+			if !gc && !nc {
+				r.Action = ImportUnchanged
+				im.add(r)
+				continue
+			}
+			oldV, newV := map[string]any{}, map[string]any{}
+			if gc {
+				r.Changes = append(r.Changes, change("Nhóm", group.String, newGroup))
+				oldV["nhóm"], newV["nhóm"] = group.String, newGroup
+			}
+			if nc {
+				r.Changes = append(r.Changes, change("Ghi chú", note.String, newNote))
+				oldV["ghi chú"], newV["ghi chú"] = note.String, newNote
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE servers SET group_name = ?, note = ? WHERE id = ?`,
+				nullStr(newGroup), nullStr(newNote), id); err != nil {
+				return err
+			}
+			if err := im.record("server", id, "Sửa"+im.suffix, oldV, newV); err != nil {
+				return err
+			}
+			r.Action = ImportUpdate
+			im.add(r)
+		}
+	}
+	return nil
+}
+
+func (im *importer) createServer(in ImportServer, r *ImportRowResult, models map[string]struct {
+	id      int64
+	name    string
+	uHeight int
+}, racks map[string]rackRef, units *[]UnitItem) error {
+	r.Action = ImportCreate
+	if strings.EqualFold(in.Serial, ClearMark) {
+		r.Errors = append(r.Errors, "Serial không hợp lệ")
+	}
+	m, okModel := models[strings.ToLower(in.Model)]
+	switch {
+	case in.Model == "":
+		r.Errors = append(r.Errors, "Server mới: thiếu model")
+	case !okModel:
+		r.Errors = append(r.Errors, fmt.Sprintf("Model %q không có trong danh mục (xem sheet Danh mục)", in.Model))
+	}
+	var rack rackRef
+	var okRack bool
+	if in.Room == "" || in.Rack == "" || in.U == "" {
+		r.Errors = append(r.Errors, "Server mới: cần đủ DC/Hall, Rack và U bắt đầu")
+	} else if rack, okRack = racks[strings.ToLower(in.Room+"."+in.Rack)]; !okRack {
+		r.Errors = append(r.Errors, fmt.Sprintf("Rack %s.%s không tồn tại", in.Room, in.Rack))
+	}
+	u, errU := strconv.Atoi(in.U)
+	if in.U != "" && (errU != nil || u < 1) {
+		r.Errors = append(r.Errors, fmt.Sprintf("U bắt đầu phải là số nguyên ≥ 1, đang là %q", in.U))
+	}
+	if okModel && okRack && errU == nil && u >= 1 {
+		end := u + max(m.uHeight, 1) - 1
+		if end > rack.uCount {
+			r.Errors = append(r.Errors, fmt.Sprintf("%s: U%d–U%d vượt quá %dU của rack", rack.label, u, end, rack.uCount))
+		}
+		for _, it := range *units {
+			if it.RackID != rack.id {
+				continue
+			}
+			itEnd := it.UStart + max(it.UHeight, 1) - 1
+			if u <= itEnd && it.UStart <= end {
+				r.Errors = append(r.Errors, fmt.Sprintf("%s: U%d–U%d chồng lên %s (U%d–U%d)", rack.label, u, end, it.Label, it.UStart, itEnd))
+			}
+		}
+	}
+	if len(r.Errors) > 0 {
+		im.add(*r)
+		return nil
+	}
+
+	group, _ := textField(in.Group, "")
+	note, _ := textField(in.Note, "")
+	isTemp := strings.HasPrefix(strings.ToUpper(in.Serial), "TMP-")
+	res, err := im.tx.ExecContext(im.ctx,
+		`INSERT INTO servers(serial, serial_is_temp, group_name, note, model_id, rack_id, u_start) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		in.Serial, isTemp, nullStr(group), nullStr(note), m.id, rack.id, u)
+	if err != nil {
+		return err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	loc := FormatLocation(strings.SplitN(rack.label, ".", 2)[0], strings.SplitN(rack.label, ".", 2)[1], u, m.uHeight)
+	r.Changes = append(r.Changes, fmt.Sprintf("Model %s tại %s", m.name, loc))
+	if group != "" {
+		r.Changes = append(r.Changes, "Nhóm: "+group)
+	}
+	*units = append(*units, UnitItem{Kind: "server", ID: id, Label: in.Serial, ModelID: m.id, RackID: rack.id,
+		Rack: rack.label, UCount: rack.uCount, UStart: u, UHeight: m.uHeight})
+	if err := im.record("server", id, "Thêm server"+im.suffix, nil,
+		map[string]any{"serial": in.Serial, "model": m.name, "vị trí": loc, "nhóm": group, "ghi chú": note}); err != nil {
+		return err
+	}
+	im.add(*r)
+	return nil
+}
+
+// ---------- Range ----------
+
+type rangeRef struct {
+	id       int64
+	prefix   netip.Prefix
+	parentID sql.NullInt64
+	vlanNo   int // 0 = không có VLAN
+	kind     string
+	zone     string
+	link     string
+	cluster  string
+	gateway  string
+	status   string
+	purpose  string
+	ticket   string
+	note     string
+	created  string // ngày tạo YYYY-MM-DD
+	used     int
+}
+
+func (rf rangeRef) linkText() string {
+	var c *string
+	if rf.cluster != "" {
+		c = &rf.cluster
+	}
+	return LinkText(rf.link, c)
+}
+
+func (im *importer) loadRanges() ([]*rangeRef, error) {
+	rows, err := im.tx.QueryContext(im.ctx, `
+SELECT r.id, r.cidr, r.parent_id, coalesce(v.vlan_no, 0), r.kind, coalesce(z.name, ''), r.link, coalesce(cl.name, ''),
+       coalesce(r.gateway, ''), coalesce(r.status, ''), coalesce(r.purpose, ''), coalesce(r.ticket, ''), coalesce(r.note, ''),
+       (SELECT count(*) FROM ips i WHERE i.range_id = r.id), coalesce(r.created_on, '')
+  FROM ip_ranges r
+  LEFT JOIN zones z ON z.id = r.zone_id
+  LEFT JOIN vlans v ON v.id = r.vlan_id
+  LEFT JOIN switch_clusters cl ON cl.id = r.cluster_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*rangeRef
+	for rows.Next() {
+		var rf rangeRef
+		var cidr string
+		if err := rows.Scan(&rf.id, &cidr, &rf.parentID, &rf.vlanNo, &rf.kind, &rf.zone, &rf.link, &rf.cluster,
+			&rf.gateway, &rf.status, &rf.purpose, &rf.ticket, &rf.note, &rf.used, &rf.created); err != nil {
+			return nil, err
+		}
+		p, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			continue // dữ liệu cũ lỗi: bỏ qua khi so khớp
+		}
+		rf.prefix = p.Masked()
+		out = append(out, &rf)
+	}
+	return out, rows.Err()
+}
+
+func (im *importer) ranges(rows []ImportRange) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ctx, tx := im.ctx, im.tx
+	all, err := im.loadRanges()
+	if err != nil {
+		return err
+	}
+	byPrefix := map[netip.Prefix]*rangeRef{}
+	for _, rf := range all {
+		byPrefix[rf.prefix] = rf
+	}
+	clusters := map[string]struct {
+		id   int64
+		name string
+	}{}
+	cr, err := tx.QueryContext(ctx, `SELECT id, name FROM switch_clusters`)
+	if err != nil {
+		return err
+	}
+	for cr.Next() {
+		var id int64
+		var n string
+		if err := cr.Scan(&id, &n); err != nil {
+			cr.Close()
+			return err
+		}
+		clusters[strings.ToLower(n)] = struct {
+			id   int64
+			name string
+		}{id, n}
+	}
+	if err := closeRows(cr); err != nil {
+		return err
+	}
+
+	// Danh mục VLAN theo số: id, tên hiển thị, zone ("" nếu Public).
+	type vlanRef struct {
+		id         int64
+		name, zone string
+	}
+	vlans := map[int]vlanRef{}
+	vr, err := tx.QueryContext(ctx, `SELECT v.id, v.vlan_no, v.is_public, v.is_local, coalesce(z.name, ''), coalesce(z.is_dmz, 0), coalesce(v.label, '') FROM vlans v LEFT JOIN zones z ON z.id = v.zone_id`)
+	if err != nil {
+		return err
+	}
+	for vr.Next() {
+		var ref vlanRef
+		var no int
+		var public, local, dmz bool
+		var label string
+		if err := vr.Scan(&ref.id, &no, &public, &local, &ref.zone, &dmz, &label); err != nil {
+			vr.Close()
+			return err
+		}
+		ref.name = VLANName(no, VLANTag(public, local, dmz, label))
+		vlans[no] = ref
+	}
+	if err := closeRows(vr); err != nil {
+		return err
+	}
+	vlanID := func(no int) sql.NullInt64 {
+		if v, ok := vlans[no]; ok && no != 0 {
+			return sql.NullInt64{Int64: v.id, Valid: true}
+		}
+		return sql.NullInt64{}
+	}
+	vlanText := func(no int) string {
+		if no == 0 {
+			return ""
+		}
+		if v, ok := vlans[no]; ok {
+			return v.name
+		}
+		return fmt.Sprintf("vlan-%d", no)
+	}
+
+	// Parse CIDR trước; xử lý range lớn trước để dải mẹ mới có trước dải con.
+	type parsed struct {
+		in     ImportRange
+		prefix netip.Prefix
+		err    string
+	}
+	items := make([]parsed, 0, len(rows))
+	seen := map[netip.Prefix]int{}
+	for _, in := range rows {
+		it := parsed{in: in}
+		if in.CIDR == "" {
+			it.err = "Thiếu CIDR"
+		} else if p, err := netip.ParsePrefix(in.CIDR); err != nil || !p.Addr().Is4() {
+			it.err = fmt.Sprintf("CIDR không hợp lệ (chỉ hỗ trợ IPv4): %q", in.CIDR)
+		} else {
+			it.prefix = p.Masked()
+			if first, dup := seen[it.prefix]; dup {
+				it.err = fmt.Sprintf("CIDR trùng với dòng %d", first)
+			} else {
+				seen[it.prefix] = in.Row
+			}
+		}
+		items = append(items, it)
+	}
+	sort.SliceStable(items, func(a, b int) bool {
+		pa, pb := items[a].prefix, items[b].prefix
+		if pa.IsValid() != pb.IsValid() {
+			return !pa.IsValid()
+		}
+		return pa.IsValid() && pa.Bits() < pb.Bits()
+	})
+
+	for _, it := range items {
+		in := it.in
+		r := ImportRowResult{Sheet: "Range", Row: in.Row, Key: in.CIDR}
+		if it.err != "" {
+			r.Errors = append(r.Errors, it.err)
+			im.add(r)
+			continue
+		}
+		r.Key = it.prefix.String()
+		cur := byPrefix[it.prefix]
+		next := rangeRef{prefix: it.prefix}
+		if cur != nil {
+			next = *cur
+		}
+
+		// Loại.
+		switch {
+		case in.Kind == "":
+			if cur == nil {
+				r.Errors = append(r.Errors, "Range mới: thiếu Loại (Data/Mgmt)")
+			}
+		case strings.EqualFold(in.Kind, "Data"):
+			next.kind = "Data"
+		case strings.EqualFold(in.Kind, "Mgmt"):
+			next.kind = "Mgmt"
+		default:
+			r.Errors = append(r.Errors, fmt.Sprintf("Loại phải là Data hoặc Mgmt, đang là %q", in.Kind))
+		}
+
+		// Gắn với.
+		var clusterID int64
+		switch {
+		case in.Link == "":
+			if cur == nil {
+				r.Errors = append(r.Errors, "Range mới: thiếu cột Gắn với")
+			}
+		case strings.EqualFold(in.Link, LinkTextUnlinked):
+			next.link, next.cluster = "Unlinked", ""
+		case strings.EqualFold(in.Link, LinkTextAnycast):
+			next.link, next.cluster = "Anycast", ""
+		case strings.EqualFold(in.Link, LinkTextParent):
+			next.link, next.cluster = "Parent", ""
+		default:
+			c, ok := clusters[strings.ToLower(in.Link)]
+			if !ok {
+				r.Errors = append(r.Errors, fmt.Sprintf("Gắn với %q: không phải cụm switch nào, cũng không phải %q/%q/%q",
+					in.Link, LinkTextUnlinked, LinkTextAnycast, LinkTextParent))
+			} else {
+				next.link, next.cluster = "Cluster", c.name
+			}
+		}
+		if next.cluster != "" {
+			clusterID = clusters[strings.ToLower(next.cluster)].id
+		}
+
+		// Trạng thái.
+		if in.Status == ClearMark {
+			next.status = ""
+		} else if in.Status != "" {
+			ok := false
+			for _, s := range RangeStatuses {
+				if strings.EqualFold(in.Status, s) {
+					next.status, ok = s, true
+				}
+			}
+			if !ok {
+				r.Errors = append(r.Errors, fmt.Sprintf("Trạng thái %q không hợp lệ (%s)", in.Status, strings.Join(RangeStatuses, ", ")))
+			}
+		}
+
+		// Gateway.
+		if in.Gateway == ClearMark {
+			next.gateway = ""
+		} else if in.Gateway != "" {
+			a, ok := ParseIPv4(in.Gateway)
+			switch {
+			case !ok:
+				r.Errors = append(r.Errors, fmt.Sprintf("Gateway không hợp lệ: %q", in.Gateway))
+			case !it.prefix.Contains(a):
+				r.Errors = append(r.Errors, fmt.Sprintf("Gateway %s nằm ngoài %s", a, it.prefix))
+			default:
+				next.gateway = a.String()
+			}
+		}
+
+		// Dải mẹ: ghi rõ thì phải chứa range này; để trống với range mới thì tự chọn range nhỏ nhất chứa nó.
+		var parent *rangeRef
+		switch {
+		case in.Parent == ClearMark:
+			next.parentID = sql.NullInt64{}
+		case in.Parent != "":
+			pp, err := netip.ParsePrefix(in.Parent)
+			if err != nil || !pp.Addr().Is4() {
+				r.Errors = append(r.Errors, fmt.Sprintf("Dải mẹ không hợp lệ: %q", in.Parent))
+				break
+			}
+			parent = byPrefix[pp.Masked()]
+			switch {
+			case parent == nil:
+				r.Errors = append(r.Errors, fmt.Sprintf("Dải mẹ %s chưa có (thêm dòng cho dải mẹ hoặc tạo trước)", pp.Masked()))
+			case parent.prefix.Bits() >= it.prefix.Bits() || !parent.prefix.Contains(it.prefix.Addr()):
+				r.Errors = append(r.Errors, fmt.Sprintf("Dải mẹ %s không chứa %s", parent.prefix, it.prefix))
+			default:
+				next.parentID = sql.NullInt64{Int64: parent.id, Valid: true}
+			}
+		case cur == nil:
+			for _, rf := range all {
+				if rf.prefix.Bits() < it.prefix.Bits() && rf.prefix.Contains(it.prefix.Addr()) &&
+					(parent == nil || rf.prefix.Bits() > parent.prefix.Bits()) {
+					parent = rf
+				}
+			}
+			if parent != nil {
+				next.parentID = sql.NullInt64{Int64: parent.id, Valid: true}
+			}
+		}
+
+		next.purpose, _ = textField(in.Purpose, next.purpose)
+		next.ticket, _ = textField(in.Ticket, next.ticket)
+		switch c := strings.TrimSpace(in.CreatedOn); {
+		case c == ClearMark:
+			next.created = ""
+		case c != "":
+			if d, ok := ParseDate(c); ok {
+				next.created = d
+			} else {
+				r.Errors = append(r.Errors, fmt.Sprintf("Ngày tạo không hợp lệ: %q (YYYY-MM-DD hoặc DD/MM/YYYY)", c))
+			}
+		case cur == nil:
+			next.created = Today()
+		}
+		next.note, _ = textField(in.Note, next.note)
+		if in.Zone == ClearMark {
+			next.zone = ""
+		} else if in.Zone != "" {
+			if IsReservedZoneName(in.Zone) {
+				r.Errors = append(r.Errors, "Không có zone \"Public\": Public là thuộc tính của VLAN (chọn VLAN Public ở cột VLAN, bỏ trống cột Zone)")
+			} else {
+				next.zone = in.Zone
+			}
+		}
+		switch {
+		case in.VLAN == ClearMark:
+			next.vlanNo = 0
+		case in.VLAN != "":
+			if n, ok := ParseVLANNo(in.VLAN); ok {
+				next.vlanNo = n
+			} else {
+				r.Errors = append(r.Errors, fmt.Sprintf("VLAN %q không hợp lệ: ghi số 1–4094, ví dụ 200 hoặc vlan-200", in.VLAN))
+			}
+		}
+
+		// VLAN / Zone (quyết định 2026-12-03): Anycast không VLAN, không zone; subnet gắn cụm / chưa gắn bắt buộc có VLAN;
+		// có VLAN thì zone lấy theo VLAN. Dữ liệu cũ chỉ bị kiểm khi dòng này ĐỔI Gắn với / VLAN / Zone
+		// (xuất template rồi nhập lại không bị chặn vì subnet cũ chưa có VLAN).
+		// Đổi Loại cũng tính (Mgmt → Data phải có VLAN).
+		touched := cur == nil || next.link != cur.link || next.cluster != cur.cluster || next.vlanNo != cur.vlanNo ||
+			!strings.EqualFold(next.zone, cur.zone) || next.kind != cur.kind
+		if touched {
+			switch next.link {
+			case "Anycast":
+				if in.VLAN != "" && in.VLAN != ClearMark || in.Zone != "" && in.Zone != ClearMark {
+					r.Errors = append(r.Errors, "Subnet Anycast không có VLAN và zone: bỏ trống VLAN, Zone")
+				}
+				next.vlanNo, next.zone = 0, ""
+			case "Cluster", "Unlinked":
+				// Subnet MGMT không bắt buộc VLAN / zone (quyết định 2026-12-04).
+				if next.vlanNo == 0 && next.kind != "Mgmt" {
+					msg := "Chọn VLAN cho subnet Data (chỉ Anycast, Master Subnet và subnet MGMT không cần VLAN)"
+					if cur != nil && cur.vlanNo != 0 {
+						// Bỏ VLAN của subnet đang gắn cụm / chưa gắn: thường là muốn biến nó thành Master Subnet.
+						msg = fmt.Sprintf("Subnet vẫn gắn với %s nên phải có VLAN. Muốn chia subnet con: đổi \"Gắn với\" thành Master Subnet, "+
+							"hoặc giữ VLAN và dùng nút \"+ Subnet con\"", next.linkText())
+					}
+					r.Errors = append(r.Errors, msg)
+				}
+			}
+			if next.vlanNo != 0 {
+				v, ok := vlans[next.vlanNo]
+				switch {
+				case !ok:
+					r.Errors = append(r.Errors, fmt.Sprintf("VLAN %d chưa có: tạo ở tab VLAN trước", next.vlanNo))
+				case in.Zone != "" && in.Zone != ClearMark && !strings.EqualFold(in.Zone, v.zone):
+					r.Errors = append(r.Errors, fmt.Sprintf("Zone lấy theo VLAN: %s (bỏ trống cột Zone)", v.name))
+				default:
+					next.zone = v.zone
+				}
+			} else if next.link == "Cluster" || next.link == "Unlinked" {
+				// Không VLAN (subnet MGMT): không có zone. Chỉ Master Subnet không VLAN mới đặt zone riêng.
+				// Gõ zone mới → lỗi; zone cũ (của VLAN vừa bỏ / dữ liệu cũ) → bỏ theo.
+				curZone := ""
+				if cur != nil {
+					curZone = cur.zone
+				}
+				if in.Zone != "" && in.Zone != ClearMark && !strings.EqualFold(in.Zone, curZone) {
+					r.Errors = append(r.Errors, "Subnet không có VLAN thì không có zone (zone lấy theo VLAN; chỉ Master Subnet đặt zone riêng): bỏ trống cột Zone hoặc chọn VLAN")
+				}
+				next.zone = ""
+			}
+		}
+
+		// Quy tắc với range đang có IP: không đổi loại, không đổi cách gắn; gateway không trùng IP đã cấp.
+		if cur != nil && cur.used > 0 {
+			if next.kind != cur.kind {
+				r.Errors = append(r.Errors, fmt.Sprintf("Range đang có %d IP: không đổi loại %s → %s", cur.used, cur.kind, next.kind))
+			}
+			if next.link != cur.link || next.cluster != cur.cluster {
+				r.Errors = append(r.Errors, fmt.Sprintf("Range đang có %d IP: không đổi Gắn với %s → %s", cur.used, cur.linkText(), next.linkText()))
+			}
+			if next.gateway != "" && next.gateway != cur.gateway {
+				var n int
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM ips WHERE range_id = ? AND address = ?`, cur.id, next.gateway).Scan(&n); err != nil {
+					return err
+				}
+				if n > 0 {
+					r.Errors = append(r.Errors, fmt.Sprintf("Gateway %s đang được cấp cho server", next.gateway))
+				}
+			}
+		}
+		if len(r.Errors) > 0 {
+			im.add(r)
+			continue
+		}
+
+		// Zone: tạo mới nếu chưa có.
+		var zoneID sql.NullInt64
+		if next.zone != "" {
+			var zid int64
+			var zname string
+			err := tx.QueryRowContext(ctx, `SELECT id, name FROM zones WHERE lower(name) = lower(?)`, next.zone).Scan(&zid, &zname)
+			if errors.Is(err, sql.ErrNoRows) {
+				res, err := tx.ExecContext(ctx, `INSERT INTO zones(name, is_dmz) VALUES (?, 1)`, next.zone) // zone mới mặc định DMZ
+				if err != nil {
+					return err
+				}
+				if zid, err = res.LastInsertId(); err != nil {
+					return err
+				}
+				zname = next.zone
+				im.res.ZonesNew = append(im.res.ZonesNew, zname)
+				if err := im.record("zone", zid, "Thêm zone"+im.suffix, nil, map[string]any{"tên": zname}); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
+			next.zone = zname
+			zoneID = sql.NullInt64{Int64: zid, Valid: true}
+		}
+
+		cluster := sql.NullInt64{Int64: clusterID, Valid: next.link == "Cluster"}
+		parentCIDR := func(id sql.NullInt64) string {
+			if !id.Valid {
+				return ""
+			}
+			for _, rf := range all {
+				if rf.id == id.Int64 {
+					return rf.prefix.String()
+				}
+			}
+			return "?"
+		}
+
+		if cur == nil {
+			res, err := tx.ExecContext(ctx, `
+INSERT INTO ip_ranges(cidr, parent_id, vlan_id, kind, zone_id, link, cluster_id, gateway, status, purpose, ticket, note, created_on)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				it.prefix.String(), next.parentID, vlanID(next.vlanNo), next.kind, zoneID, next.link, cluster,
+				nullStr(next.gateway), nullStr(next.status), nullStr(next.purpose), nullStr(next.ticket), nullStr(next.note), nullStr(next.created))
+			if err != nil {
+				return err
+			}
+			if next.id, err = res.LastInsertId(); err != nil {
+				return err
+			}
+			n := next
+			all = append(all, &n)
+			byPrefix[it.prefix] = &n
+			r.Action = ImportCreate
+			r.Changes = append(r.Changes, fmt.Sprintf("%s, gắn với %s", next.kind, next.linkText()))
+			if p := parentCIDR(next.parentID); p != "" {
+				r.Changes = append(r.Changes, "Dải mẹ: "+p)
+			}
+			if err := im.record("range", next.id, "Thêm range"+im.suffix, nil, map[string]any{
+				"cidr": it.prefix.String(), "loại": next.kind, "gắn với": next.linkText(), "dải mẹ": parentCIDR(next.parentID),
+				"vlan": vlanText(next.vlanNo), "zone": next.zone, "gateway": next.gateway, "trạng thái": next.status,
+			}); err != nil {
+				return err
+			}
+			im.add(r)
+			continue
+		}
+
+		oldV, newV := map[string]any{}, map[string]any{}
+		diff := func(label string, a, b string) {
+			if a != b {
+				r.Changes = append(r.Changes, change(label, a, b))
+				oldV[strings.ToLower(label)], newV[strings.ToLower(label)] = a, b
+			}
+		}
+		diff("Dải mẹ", parentCIDR(cur.parentID), parentCIDR(next.parentID))
+		diff("VLAN", vlanText(cur.vlanNo), vlanText(next.vlanNo))
+		diff("Loại", cur.kind, next.kind)
+		diff("Zone", cur.zone, next.zone)
+		diff("Gắn với", cur.linkText(), next.linkText())
+		diff("Gateway", cur.gateway, next.gateway)
+		diff("Trạng thái", cur.status, next.status)
+		diff("Mục đích", cur.purpose, next.purpose)
+		diff("Mã ticket", cur.ticket, next.ticket)
+		diff("Ngày tạo", cur.created, next.created)
+		diff("Ghi chú", cur.note, next.note)
+		if len(r.Changes) == 0 {
+			r.Action = ImportUnchanged
+			im.add(r)
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+UPDATE ip_ranges SET parent_id = ?, vlan_id = ?, kind = ?, zone_id = ?, link = ?, cluster_id = ?, gateway = ?,
+       status = ?, purpose = ?, ticket = ?, note = ?, created_on = ?
+ WHERE id = ?`,
+			next.parentID, vlanID(next.vlanNo), next.kind, zoneID, next.link, cluster, nullStr(next.gateway),
+			nullStr(next.status), nullStr(next.purpose), nullStr(next.ticket), nullStr(next.note), nullStr(next.created), cur.id); err != nil {
+			return err
+		}
+		if err := im.record("range", cur.id, "Sửa range"+im.suffix, oldV, newV); err != nil {
+			return err
+		}
+		*cur = next
+		r.Action = ImportUpdate
+		im.add(r)
+	}
+	return nil
+}
+
+// ---------- Danh mục cho template ----------
+
+// TemplateCatalog là các giá trị hợp lệ để điền template (dropdown + sheet Danh mục).
+type TemplateCatalog struct {
+	Models   []string // tên model server
+	Rooms    []string // mã DC/Hall
+	Racks    []string // "L03_01.F12 (42U)"
+	Clusters []string // tên cụm switch
+	Zones    []string
+}
+
+// LoadTemplateCatalog đọc danh mục, mỗi danh sách xếp theo tên.
+func LoadTemplateCatalog(ctx context.Context, q Querier) (TemplateCatalog, error) {
+	var c TemplateCatalog
+	list := func(query string) ([]string, error) {
+		rows, err := q.QueryContext(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := []string{}
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				return nil, err
+			}
+			out = append(out, s)
+		}
+		return out, rows.Err()
+	}
+	var err error
+	if c.Models, err = list(`SELECT name FROM server_models ORDER BY lower(name)`); err != nil {
+		return c, err
+	}
+	if c.Rooms, err = list(`SELECT code FROM rooms ORDER BY code`); err != nil {
+		return c, err
+	}
+	if c.Racks, err = list(`SELECT rm.code || '.' || r.code || ' (' || r.u_count || 'U)' FROM racks r JOIN rooms rm ON rm.id = r.room_id ORDER BY rm.code, length(r.code), r.code`); err != nil {
+		return c, err
+	}
+	if c.Clusters, err = list(`SELECT name FROM switch_clusters ORDER BY name`); err != nil {
+		return c, err
+	}
+	c.Zones, err = list(`SELECT name FROM zones ORDER BY name`)
+	return c, err
+}
+
+// vi: tổng kết bằng tiếng Việt để ghi lịch sử.
+func (s ImportSummary) vi() map[string]int {
+	return map[string]int{"thêm": s.Created, "cập nhật": s.Updated, "không đổi": s.Unchanged}
+}
