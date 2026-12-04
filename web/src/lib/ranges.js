@@ -216,3 +216,19 @@ export function blocksOfSize(start, end, bits, max = 64) {
   for (let s = Math.ceil(start / size) * size; s + size - 1 <= end && out.length < max; s += size) out.push(`${intToIp(s)}/${bits}`);
   return out;
 }
+
+/**
+ * Điền sẵn form "Thêm subnet con" của subnet `r`: Master Subnet = r, cùng loại, cùng Gắn với và VLAN
+ * (Master Subnet / Anycast không truyền xuống), CIDR = khối trống đầu tiên nhỏ hơn r (subnet lá: nửa đầu).
+ * @param {object} r subnet mẹ (dòng /api/ranges)
+ * @param {object[]} rows mọi subnet
+ */
+export function childPreset(r, rows) {
+  const bits = Number(r.cidr.split('/')[1]);
+  const kids = rows.filter((x) => x.parentId === r.id).map((x) => x.cidr);
+  let cidr = childGaps(r.cidr, kids)[0]?.blocks[0] ?? '';
+  if (cidr === r.cidr) cidr = bits < 32 ? `${r.cidr.split('/')[0]}/${bits + 1}` : '';
+  const link =
+    r.link === 'Cluster' ? (r.cluster ?? '') : r.link === 'Unlinked' ? 'Chưa gắn' : ''; // Master Subnet, Anycast: chọn lại
+  return { cidr, parent: r.cidr, kind: r.kind, link, vlan: link && r.vlanNo ? String(r.vlanNo) : '' };
+}

@@ -28,7 +28,7 @@
   let route = $state(parseHash());
   const page = $derived(route.page);
 
-  // #/server, #/server/123, #/rack, #/rack/wide, #/rack/wide/5, #/range, #/switch, #/settings, #/settings/sites, #/settings/buildings
+  // #/server, #/server/123, #/rack, #/rack/wide, #/rack/wide/5, #/range, #/switch, #/settings, #/settings/sites, #/settings/buildings, #/settings/rooms, #/settings/racks
   function parseHash() {
     const h = location.hash;
     let m = /^#\/server\/(\d+)$/.exec(h);
@@ -37,7 +37,7 @@
     if (m) return { page: 'switch', id: Number(m[1]) };
     m = /^#\/rack(\/wide(?:\/(\d+))?)?$/.exec(h);
     if (m) return { page: 'rack', id: null, mode: m[1] ? 'wide' : 'grid', focusId: m[2] ? Number(m[2]) : null };
-    m = /^#\/settings(?:\/(sites|buildings|server-models|switch-models|users|backup|issues))?$/.exec(h);
+    m = /^#\/settings(?:\/(sites|buildings|rooms|racks|server-models|switch-models|users|backup|issues))?$/.exec(h);
     if (m) return { page: 'settings', id: null, section: m[1] ?? 'general' };
     // Màn mở đầu là Tổng quan (#/, hoặc chưa có hash).
     return { page: pages.find((p) => p.hash === h)?.id ?? 'overview', id: null };

@@ -76,4 +76,34 @@ func TestUpdateSiteAndBuilding(t *testing.T) {
 	if err := domain.UpdateBuilding(ctx, d, who, 2, domain.BuildingUpdate{Name: "Tòa A"}); !errors.As(err, &rule) {
 		t.Fatalf("trùng tên building phải lỗi, được %v", err)
 	}
+
+	// Chuyển building sang site khác: rack theo điện áp site mới; trùng tên ở site đích bị chặn.
+	if _, err := d.W.Exec(`INSERT INTO sites(id, name, voltage_v) VALUES (2, 'HN', 110)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := domain.UpdateBuilding(ctx, d, who, 2, domain.BuildingUpdate{Name: "B2", SiteID: 99}); !errors.As(err, &rule) {
+		t.Fatalf("site không tồn tại phải lỗi, được %v", err)
+	}
+	if err := domain.UpdateBuilding(ctx, d, who, 2, domain.BuildingUpdate{Name: "Tòa A", SiteID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := domain.UpdateBuilding(ctx, d, who, 1, domain.BuildingUpdate{Name: "Tòa A", SiteID: 2}); !errors.As(err, &rule) {
+		t.Fatalf("trùng tên ở site đích phải lỗi, được %v", err)
+	}
+	var site int64
+	var newV2 string
+	if err := d.R.QueryRow(`SELECT site_id FROM buildings WHERE id = 2`).Scan(&site); err != nil || site != 2 {
+		t.Fatalf("building 2 phải ở site 2, được %d (%v)", site, err)
+	}
+	if err := d.R.QueryRow(`SELECT new_value FROM history WHERE object_type = 'building' AND object_id = 2 ORDER BY id DESC LIMIT 1`).Scan(&newV2); err != nil || !strings.Contains(newV2, "HN") {
+		t.Fatalf("history chuyển site sai: %q (%v)", newV2, err)
+	}
+
+	// Building mặc định không chuyển site được.
+	if _, err := d.W.Exec(`UPDATE buildings SET is_default = 1 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := domain.UpdateBuilding(ctx, d, who, 1, domain.BuildingUpdate{Name: "Tòa A", SiteID: 2}); !errors.As(err, &rule) {
+		t.Fatalf("building mặc định chuyển site phải lỗi, được %v", err)
+	}
 }
