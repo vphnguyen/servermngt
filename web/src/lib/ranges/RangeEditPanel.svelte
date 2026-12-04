@@ -70,6 +70,11 @@
     error = '';
   });
 
+  // 1 subnet Data: bỏ VLAN mà "Gắn với" vẫn là cụm / Chưa gắn → server sẽ chặn; báo trước.
+  const needsVlan = $derived(
+    !!single && single.kind === 'Data' && effective.set.vlan && !form.vlan && form.link !== LINK_PARENT && form.link !== LINK_ANYCAST,
+  );
+
   const canSave = $derived(result && result.ranges.errors === 0 && result.ranges.updated > 0);
 
   async function send(preview) {
@@ -124,7 +129,7 @@
           </select>
         {:else if k === 'vlan'}
           <select disabled={!single && !form.set.vlan} bind:value={form.vlan} aria-label="VLAN mới">
-            <option value="">(bỏ VLAN — Anycast / Master Subnet / MGMT)</option>
+            <option value="">(không VLAN — chỉ cho Master Subnet / Anycast / MGMT)</option>
             {#each vlans as v (v.id)}<option value={String(v.no)}>{v.name}{v.zone ? ` · ${v.zone}` : ''}</option>{/each}
           </select>
         {:else if k === 'zone'}
@@ -139,6 +144,12 @@
         {/if}
       </div>
     {/each}
+    {#if needsVlan}
+      <p class="warn-text small">
+        Bỏ VLAN mà vẫn gắn với {form.link || single.cluster} thì không lưu được: subnet Data gắn cụm phải có VLAN. Muốn chia subnet con thì đổi
+        "Gắn với" thành <b>Master Subnet</b>, hoặc giữ VLAN và dùng nút <b>+ Subnet con</b> ở phần Thao tác.
+      </p>
+    {/if}
     {#if effective.set.link && form.link === LINK_ANYCAST}
       <p class="muted small">Anycast không có VLAN và zone: VLAN, zone của subnet sẽ được bỏ.</p>
     {/if}
@@ -158,6 +169,11 @@
 </section>
 
 <style>
+  .warn-text {
+    margin: 0;
+    color: var(--danger);
+  }
+
   .bulk {
     display: grid;
     gap: 10px;

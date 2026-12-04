@@ -11,7 +11,7 @@
    * `master`: CIDR subnet mẹ, `switches`: switch của cụm subnet gắn (tên + tọa độ).
    * Có thống kê IP (subnet lá) và thao tác Chia / Đổi mask / Xóa; `onChanged(thông báo)` sau khi thao tác xong.
    */
-  let { r, master = '', switches = [], canEdit = false, isAdmin = false, onClose, onSaved, onChanged } = $props();
+  let { r, master = '', switches = [], canEdit = false, isAdmin = false, onClose, onSaved, onChanged, onAddChild } = $props();
 
   const fmtDate = (d) => d.split('-').reverse().join('/'); // YYYY-MM-DD → DD/MM/YYYY
   const pct = (n, t) => (t > 0 ? Math.round((n / t) * 100) : 0);
@@ -50,6 +50,12 @@
 
   {#if canEdit || isAdmin}
     <h3>Thao tác</h3>
+    {#if canEdit && onAddChild && !r.cidr.endsWith('/32')}
+      <p class="add-child">
+        <button onclick={onAddChild}>+ Subnet con</button>
+        <span class="muted small">Thêm subnet nằm trong {r.cidr}: điền sẵn Master Subnet, loại, Gắn với và VLAN của subnet này.</span>
+      </p>
+    {/if}
     <SubnetOps {r} {canEdit} {isAdmin} onDone={onChanged} />
   {/if}
 
@@ -60,6 +66,13 @@
 </Modal>
 
 <style>
+  .add-child {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin: 0 0 10px;
+  }
+
   h3 {
     margin: 16px 0 8px;
     font-size: 14px;

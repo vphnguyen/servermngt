@@ -146,12 +146,14 @@ func UpdateSite(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	return tx.Commit()
 }
 
-// BuildingUpdate là dữ liệu sửa building.
+// BuildingUpdate là dữ liệu sửa building. SiteID = 0: giữ site hiện tại.
 type BuildingUpdate struct {
-	Name string `json:"name"`
+	Name   string `json:"name"`
+	SiteID int64  `json:"siteId"`
 }
 
-// UpdateBuilding đổi tên building (tên không trùng trong cùng site). Ghi history trong cùng transaction.
+// UpdateBuilding đổi tên và/hoặc chuyển building sang site khác (tên không trùng trong site đích).
+// Building mặc định phải ở lại site mặc định. Ghi history trong cùng transaction.
 func UpdateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req BuildingUpdate) error {
 	name, err := cleanName(req.Name, "building")
 	if err != nil {
@@ -164,33 +166,50 @@ func UpdateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, id int64, 
 	}
 	defer tx.Rollback()
 
-	var oldName string
+	var oldName, oldSite string
 	var siteID int64
-	err = tx.QueryRowContext(ctx, `SELECT name, site_id FROM buildings WHERE id = ?`, id).Scan(&oldName, &siteID)
+	var isDefault bool
+	err = tx.QueryRowContext(ctx,
+		`SELECT b.name, b.site_id, b.is_default, s.name FROM buildings b JOIN sites s ON s.id = b.site_id WHERE b.id = ?`, id).
+		Scan(&oldName, &siteID, &isDefault, &oldSite)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if oldName == name {
+	newSiteID, newSite := siteID, oldSite
+	if req.SiteID != 0 && req.SiteID != siteID {
+		if isDefault {
+			return ruleErr("Building mặc định phải thuộc site mặc định, không chuyển site được")
+		}
+		err = tx.QueryRowContext(ctx, `SELECT name FROM sites WHERE id = ?`, req.SiteID).Scan(&newSite)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ruleErr("Site không tồn tại")
+		}
+		if err != nil {
+			return err
+		}
+		newSiteID = req.SiteID
+	}
+	if oldName == name && newSiteID == siteID {
 		return nil
 	}
 	var dup int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT count(*) FROM buildings WHERE site_id = ? AND name = ? AND id <> ?`, siteID, name, id).Scan(&dup); err != nil {
+		`SELECT count(*) FROM buildings WHERE site_id = ? AND name = ? AND id <> ?`, newSiteID, name, id).Scan(&dup); err != nil {
 		return err
 	}
 	if dup > 0 {
-		return ruleErr("Site này đã có building tên %q", name)
+		return ruleErr("Site %s đã có building tên %q", newSite, name)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE buildings SET name = ? WHERE id = ?`, name, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE buildings SET name = ?, site_id = ? WHERE id = ?`, name, newSiteID, id); err != nil {
 		return err
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "building", ObjectID: &id, Action: "Sửa building",
-		Old: map[string]string{"tên": oldName},
-		New: map[string]string{"tên": name},
+		Old: map[string]string{"tên": oldName, "site": oldSite},
+		New: map[string]string{"tên": name, "site": newSite},
 	}); err != nil {
 		return err
 	}

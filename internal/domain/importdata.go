@@ -853,8 +853,9 @@ func (im *importer) ranges(rows []ImportRange) error {
 		// VLAN / Zone (quyết định 2026-12-03): Anycast không VLAN, không zone; subnet gắn cụm / chưa gắn bắt buộc có VLAN;
 		// có VLAN thì zone lấy theo VLAN. Dữ liệu cũ chỉ bị kiểm khi dòng này ĐỔI Gắn với / VLAN / Zone
 		// (xuất template rồi nhập lại không bị chặn vì subnet cũ chưa có VLAN).
+		// Đổi Loại cũng tính (Mgmt → Data phải có VLAN).
 		touched := cur == nil || next.link != cur.link || next.cluster != cur.cluster || next.vlanNo != cur.vlanNo ||
-			!strings.EqualFold(next.zone, cur.zone)
+			!strings.EqualFold(next.zone, cur.zone) || next.kind != cur.kind
 		if touched {
 			switch next.link {
 			case "Anycast":
@@ -865,7 +866,13 @@ func (im *importer) ranges(rows []ImportRange) error {
 			case "Cluster", "Unlinked":
 				// Subnet MGMT không bắt buộc VLAN / zone (quyết định 2026-12-04).
 				if next.vlanNo == 0 && next.kind != "Mgmt" {
-					r.Errors = append(r.Errors, "Chọn VLAN cho subnet Data (chỉ Anycast, Master Subnet và subnet MGMT không cần VLAN)")
+					msg := "Chọn VLAN cho subnet Data (chỉ Anycast, Master Subnet và subnet MGMT không cần VLAN)"
+					if cur != nil && cur.vlanNo != 0 {
+						// Bỏ VLAN của subnet đang gắn cụm / chưa gắn: thường là muốn biến nó thành Master Subnet.
+						msg = fmt.Sprintf("Subnet vẫn gắn với %s nên phải có VLAN. Muốn chia subnet con: đổi \"Gắn với\" thành Master Subnet, "+
+							"hoặc giữ VLAN và dùng nút \"+ Subnet con\"", next.linkText())
+					}
+					r.Errors = append(r.Errors, msg)
 				}
 			}
 			if next.vlanNo != 0 {
@@ -878,6 +885,17 @@ func (im *importer) ranges(rows []ImportRange) error {
 				default:
 					next.zone = v.zone
 				}
+			} else if next.link == "Cluster" || next.link == "Unlinked" {
+				// Không VLAN (subnet MGMT): không có zone. Chỉ Master Subnet không VLAN mới đặt zone riêng.
+				// Gõ zone mới → lỗi; zone cũ (của VLAN vừa bỏ / dữ liệu cũ) → bỏ theo.
+				curZone := ""
+				if cur != nil {
+					curZone = cur.zone
+				}
+				if in.Zone != "" && in.Zone != ClearMark && !strings.EqualFold(in.Zone, curZone) {
+					r.Errors = append(r.Errors, "Subnet không có VLAN thì không có zone (zone lấy theo VLAN; chỉ Master Subnet đặt zone riêng): bỏ trống cột Zone hoặc chọn VLAN")
+				}
+				next.zone = ""
 			}
 		}
 

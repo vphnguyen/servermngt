@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blocksOfSize, buildRangeTree, childGaps, coverBlocks, flattenTree, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
+import { blocksOfSize, buildRangeTree, childGaps, childPreset, coverBlocks, flattenTree, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -145,5 +145,20 @@ describe('subnet con thêm được trong khoảng trống', () => {
     expect(blocksOfSize(ip('10.0.0.64'), ip('10.0.0.191'), 27)).toEqual(['10.0.0.64/27', '10.0.0.96/27', '10.0.0.128/27', '10.0.0.160/27']);
     expect(blocksOfSize(ip('10.0.0.20'), ip('10.0.0.39'), 28)).toEqual([]);
     expect(blocksOfSize(ip('10.0.0.0'), ip('10.0.255.255'), 30, 5)).toHaveLength(5);
+  });
+});
+
+describe('childPreset', () => {
+  const leaf = { id: 1, cidr: '192.168.9.0/24', kind: 'Data', link: 'Cluster', cluster: 'L03', vlanNo: 177 };
+  it('subnet lá: nửa đầu, giữ cụm và VLAN', () => {
+    expect(childPreset(leaf, [leaf])).toEqual({ cidr: '192.168.9.0/25', parent: '192.168.9.0/24', kind: 'Data', link: 'L03', vlan: '177' });
+  });
+  it('đã có con: khối trống đầu tiên', () => {
+    const kid = { id: 2, parentId: 1, cidr: '192.168.9.0/26' };
+    expect(childPreset(leaf, [leaf, kid]).cidr).toBe('192.168.9.64/26');
+  });
+  it('Master Subnet: không truyền Gắn với / VLAN', () => {
+    const m = { id: 3, cidr: '10.0.0.0/16', kind: 'Data', link: 'Parent', vlanNo: 5 };
+    expect(childPreset(m, [m])).toMatchObject({ cidr: '10.0.0.0/17', link: '', vlan: '' });
   });
 });

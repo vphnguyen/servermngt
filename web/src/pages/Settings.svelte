@@ -1,5 +1,4 @@
 <script>
-  import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { setShortLocation, settings } from '../lib/settings.svelte.js';
   import { canOperate, matches, naturalCompare } from '../lib/text.js';
@@ -8,9 +7,11 @@
   import Users from '../lib/settings/Users.svelte';
   import Backup from '../lib/settings/Backup.svelte';
   import Issues from '../lib/settings/Issues.svelte';
+  import Rooms from '../lib/settings/Rooms.svelte';
+  import Racks from '../lib/settings/Racks.svelte';
   import PalettePicker from '../lib/settings/PalettePicker.svelte';
 
-  /** @type {{ user: object, section: 'general' | 'sites' | 'buildings' | 'server-models' | 'switch-models' | 'users' | 'backup' | 'issues' }} */
+  /** @type {{ user: object, section: 'general' | 'sites' | 'buildings' | 'rooms' | 'racks' | 'server-models' | 'switch-models' | 'users' | 'backup' | 'issues' }} */
   let { user, section = 'general' } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
 
@@ -18,6 +19,8 @@
     { id: 'general', label: 'Chung', hash: '#/settings' },
     { id: 'sites', label: 'Sites', hash: '#/settings/sites' },
     { id: 'buildings', label: 'Buildings', hash: '#/settings/buildings' },
+    { id: 'rooms', label: 'DC/Hall', hash: '#/settings/rooms' },
+    { id: 'racks', label: 'Rack', hash: '#/settings/racks' },
     { id: 'server-models', label: 'Model server', hash: '#/settings/server-models' },
     { id: 'switch-models', label: 'Model switch', hash: '#/settings/switch-models' },
     { id: 'issues', label: 'Cần chuẩn hóa', hash: '#/settings/issues' },
@@ -48,7 +51,10 @@
     }
   }
 
-  onMount(load);
+  // Tải lại khi vào Sites/Buildings: số DC/Hall, rack có thể vừa đổi ở mục DC/Hall, Rack.
+  $effect(() => {
+    if (section === 'sites' || section === 'buildings') load();
+  });
 
   const siteRows = $derived(
     sites
@@ -81,7 +87,7 @@
   });
 
   function startEdit(key, row) {
-    editing = { key, name: row.name, voltageV: row.voltageV };
+    editing = { key, name: row.name, voltageV: row.voltageV, siteId: String(row.siteId ?? '') };
     editError = '';
     notice = '';
   }
@@ -199,6 +205,10 @@
       {:else}
         <Backup />
       {/if}
+    {:else if section === 'rooms'}
+      <Rooms {isAdmin} />
+    {:else if section === 'racks'}
+      <Racks {isAdmin} />
     {:else if section === 'server-models'}
       <ServerModels {isAdmin} />
     {:else if section === 'switch-models'}
@@ -387,14 +397,20 @@
                         <!-- svelte-ignore a11y_autofocus -->
                         <input class="w-name" aria-label="Tên building" maxlength="100" bind:value={editing.name} onkeydown={onKey} autofocus />
                       </td>
-                      <td>{b.site}</td>
+                      <td>
+                        {#if b.isDefault}{b.site}{:else}
+                          <select bind:value={editing.siteId} aria-label="Site của building">
+                            {#each sites as s (s.id)}<option value={String(s.id)}>{s.name}</option>{/each}
+                          </select>
+                        {/if}
+                      </td>
                       <td class="num">{b.roomCount}</td>
                       <td class="num">{b.rackCount}</td>
                       <td class="actions">
                         <button
                           class="primary"
                           disabled={saving}
-                          onclick={() => saveEdit(`/api/buildings/${b.id}`, { name: editing.name }, `building ${editing.name.trim()}`)}
+                          onclick={() => saveEdit(`/api/buildings/${b.id}`, { name: editing.name, siteId: Number(editing.siteId) || 0 }, `building ${editing.name.trim()}`)}
                           >{saving ? 'Đang lưu…' : 'Lưu'}</button
                         >
                         <button disabled={saving} onclick={cancelEdit}>Hủy</button>
@@ -428,7 +444,7 @@
             </tbody>
           </table>
         </div>
-        <p class="muted small hint">Tên building không được trùng trong cùng một site. Mọi thay đổi được ghi lịch sử.</p>
+        <p class="muted small hint">Tên building không được trùng trong cùng một site. Đổi site của building thì DC/Hall và rack đi theo (dòng A tính theo điện áp site mới); building mặc định không đổi site được. Mọi thay đổi được ghi lịch sử.</p>
       {/if}
     {/if}
   </div>

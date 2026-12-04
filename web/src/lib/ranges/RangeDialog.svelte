@@ -9,7 +9,7 @@
    * Thêm một subnet. Kiểm tra giống import Excel (CIDR, Master Subnet, gateway, Anycast không có zone…).
    * `kind`: loại mặc định theo tab đang mở. `cidr`, `parent`: điền sẵn (bấm "+" ở dòng khoảng IP trống).
    */
-  let { kind = 'Data', cidr = '', parent: parentCidr = '', onClose, onDone } = $props();
+  let { kind = 'Data', cidr = '', parent: parentCidr = '', link = '', vlan: vlanNo = '', onClose, onDone } = $props();
 
   // Hôm nay theo giờ máy người dùng, dạng YYYY-MM-DD.
   function today() {
@@ -21,7 +21,7 @@
   let zones = $state([]);
   let vlans = $state([]);
   let form = $state({
-    cidr: untrack(() => cidr), parent: untrack(() => parentCidr), kind: untrack(() => kind), link: '', zone: '', vlan: '', gateway: '', status: 'Đang dùng', purpose: '', ticket: '', note: '', createdOn: today(),
+    cidr: untrack(() => cidr), parent: untrack(() => parentCidr), kind: untrack(() => kind), link: untrack(() => link), zone: '', vlan: untrack(() => vlanNo), gateway: '', status: 'Đang dùng', purpose: '', ticket: '', note: '', createdOn: today(),
   });
   let result = $state(null);
   let busy = $state(false);

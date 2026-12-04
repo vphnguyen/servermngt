@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api.js';
-  import { buildRangeTree, flattenTree } from '../lib/ranges.js';
+  import { buildRangeTree, childPreset, flattenTree } from '../lib/ranges.js';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
   import { selectedRooms } from '../lib/location.svelte.js';
   import { clusterRooms, rangeInRooms } from '../lib/location.js';
@@ -278,9 +278,11 @@
 
 {#if adding}
   <RangeDialog
-    kind={kind === 'Mgmt' ? 'Mgmt' : 'Data'}
+    kind={adding.kind ?? (kind === 'Mgmt' ? 'Mgmt' : 'Data')}
     cidr={adding.cidr ?? ''}
     parent={adding.parent ?? ''}
+    link={adding.link ?? ''}
+    vlan={adding.vlan ?? ''}
     onClose={() => (adding = null)}
     onDone={(res) => { adding = null; saved(res, 'thêm subnet'); }}
   />
@@ -296,6 +298,7 @@
     onClose={() => (viewing = null)}
     onSaved={(res) => { viewing = null; saved(res, 'lưu'); }}
     onChanged={changed}
+    onAddChild={() => { adding = childPreset(viewing, rows); viewing = null; }}
   />
 {/if}
 
