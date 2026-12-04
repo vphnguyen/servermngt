@@ -1,4 +1,4 @@
-﻿# servermngt
+# servermngt
 
 Website nội bộ thay file Excel: quản lý server, rack, switch, đấu nối, range IP, IP và công suất rack.
 
@@ -89,3 +89,4 @@ docker run --rm -v "${PWD}/web:/web" -v servermngt-node-modules:/web/node_module
 - Không commit dữ liệu thật: file SQLite (`*.db`) và file Excel nguồn (`*.xlsx`) đã bị `.gitignore` chặn.
 - Thay đổi schema = thêm file migration mới, không sửa file cũ.
 - Line ending được chuẩn hoá qua `.gitattributes` (LF, riêng script Windows là CRLF).
+=======
