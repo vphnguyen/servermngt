@@ -118,6 +118,10 @@ func createSwitch(ctx context.Context, tx *sql.Tx, actor audit.Actor, req Switch
 	if _, _, err := resizeSwitchPorts(ctx, tx, id, ports); err != nil {
 		return err
 	}
+	// Phân bậc vị trí: switch phải nằm trong vị trí khai báo của cụm.
+	if err := checkClusterPlacement(ctx, tx); err != nil {
+		return err
+	}
 	return audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "switch", ObjectID: &id, Action: "Thêm switch",
 		New: map[string]any{"tên": name, "cụm": cluster, "loại": req.Kind, "model": model, "vị trí": imp.To},

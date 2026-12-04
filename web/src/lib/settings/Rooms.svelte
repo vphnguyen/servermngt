@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../api.js';
   import { matches, naturalCompare } from '../text.js';
+  import LocationPicker from '../LocationPicker.svelte';
 
   let { isAdmin } = $props();
 
@@ -10,10 +11,11 @@
   let loading = $state(true);
   let error = $state('');
   let query = $state('');
+  let siteFilter = $state('');
   let buildingFilter = $state('');
   let notice = $state('');
 
-  // Dòng đang sửa: { id: number | 'new', code, kind, buildingId }
+  // Dòng đang sửa: { id: number | 'new', code, kind, siteId, buildingId } — chọn Site rồi Building (phân bậc)
   let editing = $state(null);
   let confirming = $state(null); // id đang chờ xác nhận xóa
   let saving = $state(false);
@@ -31,11 +33,11 @@
   }
   onMount(load);
 
-  const buildings = $derived(sites.flatMap((s) => s.buildings.map((b) => ({ id: b.id, label: `${s.name} / ${b.name}` }))));
+  const buildingCount = $derived(sites.reduce((n, s) => n + s.buildings.length, 0));
 
   const rows = $derived(
     rooms
-      .filter((r) => !buildingFilter || String(r.buildingId) === buildingFilter)
+      .filter((r) => (!siteFilter || String(r.siteId) === siteFilter) && (!buildingFilter || String(r.buildingId) === buildingFilter))
       .filter((r) => matches(r, query, ['code', 'kind', 'building', 'site']))
       .sort((a, b) => naturalCompare(a.site, b.site) || naturalCompare(a.building, b.building) || naturalCompare(a.code, b.code)),
   );
@@ -45,12 +47,12 @@
     notice = '';
   }
   function startNew() {
-    const first = buildingFilter || String(buildings[0]?.id ?? '');
-    editing = { id: 'new', code: '', kind: 'DC', buildingId: first };
+    // Theo bộ lọc đang chọn (Site → Building), không tự đoán building.
+    editing = { id: 'new', code: '', kind: 'DC', siteId: siteFilter, buildingId: buildingFilter };
     reset();
   }
   function startEdit(r) {
-    editing = { id: r.id, code: r.code, kind: r.kind, buildingId: String(r.buildingId) };
+    editing = { id: r.id, code: r.code, kind: r.kind, siteId: String(r.siteId), buildingId: String(r.buildingId) };
     reset();
   }
   function cancel() {
@@ -66,6 +68,11 @@
     if (saving || !editing) return;
     saving = true;
     editError = '';
+    if (!editing.buildingId) {
+      editError = "Chọn Site rồi Building cho DC/Hall";
+      saving = false;
+      return;
+    }
     const body = { code: editing.code, kind: editing.kind, buildingId: Number(editing.buildingId) };
     const isNew = editing.id === 'new';
     try {
@@ -108,9 +115,7 @@
     </select>
   </td>
   <td colspan="2">
-    <select bind:value={editing.buildingId} aria-label="Building">
-      {#each buildings as b (b.id)}<option value={String(b.id)}>{b.label}</option>{/each}
-    </select>
+    <LocationPicker {sites} rooms={[]} depth={2} bind:siteId={editing.siteId} bind:buildingId={editing.buildingId} />
   </td>
 {/snippet}
 
@@ -123,12 +128,9 @@
 
 <div class="toolbar">
   <input class="search" type="search" placeholder="Tìm DC/Hall, building, site…" aria-label="Tìm" bind:value={query} />
-  <select bind:value={buildingFilter} aria-label="Lọc theo building">
-    <option value="">Tất cả building</option>
-    {#each buildings as b (b.id)}<option value={String(b.id)}>{b.label}</option>{/each}
-  </select>
+  <LocationPicker {sites} rooms={[]} depth={2} allLabel="Tất cả" bind:siteId={siteFilter} bind:buildingId={buildingFilter} />
   {#if isAdmin}
-    <button class="primary" disabled={editing != null || buildings.length === 0} onclick={startNew}>+ Thêm DC/Hall</button>
+    <button class="primary" disabled={editing != null || buildingCount === 0} onclick={startNew}>+ Thêm DC/Hall</button>
   {/if}
   {#if notice}<span class="ok" role="status">{notice}</span>{/if}
   <span class="count">
@@ -146,8 +148,8 @@
         <tr>
           <th>Mã</th>
           <th>Loại</th>
-          <th>Building</th>
           <th>Site</th>
+          <th>Building</th>
           <th class="num">Rack</th>
           <th class="num">Server</th>
           {#if isAdmin}<th></th>{/if}
@@ -180,8 +182,8 @@
               <tr class:confirming={confirming === r.id}>
                 <td><b>{r.code}</b></td>
                 <td>{r.kind}</td>
-                <td>{r.building}</td>
                 <td>{r.site}</td>
+                <td>{r.building}</td>
                 <td class="num"><a href="#/settings/racks" onclick={() => sessionStorage.setItem('rackRoom', String(r.id))}>{r.rackCount}</a></td>
                 <td class="num">{r.serverCount}</td>
                 {#if isAdmin}

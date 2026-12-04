@@ -4,6 +4,7 @@
   import Modal from './Modal.svelte';
   import { fitStarts, freeRuns, unitSpan } from './placement.js';
   import { formatPower, naturalCompare } from './text.js';
+  import { rackGroups } from './rackgroups.js';
 
   /**
    * Đặt server vào rack. mode:
@@ -47,7 +48,7 @@
   const selfId = $derived(mode === 'move' ? server.id : null);
   const starts = $derived(rack && height ? fitStarts(rack, height, selfId) : []);
   const runs = $derived(rack ? freeRuns(rack, selfId) : []);
-  const rooms = $derived([...new Set(racks.map((r) => r.room))]);
+  const groups = $derived(rackGroups(racks)); // Site › Building › DC/Hall
 
   // Chọn rack khác / model khác: gợi ý U trống đầu tiên (từ dưới lên).
   $effect(() => {
@@ -142,9 +143,9 @@
         Rack
         <select bind:value={form.rackId}>
           <option value="">— chọn rack —</option>
-          {#each rooms as room (room)}
-            <optgroup label={room}>
-              {#each racks.filter((r) => r.room === room) as r (r.id)}<option value={String(r.id)}>{rackLabel(r)}</option>{/each}
+          {#each groups as g (g.key)}
+            <optgroup label={g.label}>
+              {#each g.racks as r (r.id)}<option value={String(r.id)}>{rackLabel(r)}</option>{/each}
             </optgroup>
           {/each}
         </select>

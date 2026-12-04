@@ -171,6 +171,9 @@ func DeleteSite(ctx context.Context, d *db.DB, actor audit.Actor, id int64) erro
 	if isDefault {
 		return ruleErr("Site %q là site mặc định, không xóa được", name)
 	}
+	if err := clustersAt(ctx, tx, "site_id", id, "Site "+name); err != nil {
+		return err
+	}
 
 	blds, err := queryIDNames(ctx, tx, `SELECT id, name FROM buildings WHERE site_id = ? ORDER BY name`, id)
 	if err != nil {
@@ -214,6 +217,9 @@ func DeleteSite(ctx context.Context, d *db.DB, actor audit.Actor, id int64) erro
 		}
 	}
 
+	if err := checkClusterPlacement(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sites WHERE id = ?`, id); err != nil {
 		return err
 	}
@@ -301,6 +307,9 @@ SELECT b.name, s.name, b.is_default FROM buildings b JOIN sites s ON s.id = b.si
 	if isDefault {
 		return ruleErr("Building %q là building mặc định, không xóa được", name)
 	}
+	if err := clustersAt(ctx, tx, "building_id", id, "Building "+name); err != nil {
+		return err
+	}
 
 	rooms, err := queryIDNames(ctx, tx, `SELECT id, code FROM rooms WHERE building_id = ? ORDER BY code`, id)
 	if err != nil {
@@ -331,6 +340,9 @@ SELECT b.name, s.name, b.is_default FROM buildings b JOIN sites s ON s.id = b.si
 		}
 	}
 
+	if err := checkClusterPlacement(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM buildings WHERE id = ?`, id); err != nil {
 		return err
 	}

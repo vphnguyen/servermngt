@@ -3,14 +3,19 @@
   import { api } from '../api.js';
   import { matches, naturalCompare } from '../text.js';
   import { parseRackNumbers } from '../racknumbers.js';
+  import LocationPicker from '../LocationPicker.svelte';
 
   let { isAdmin } = $props();
 
   let racks = $state([]);
   let rooms = $state([]);
+  let sites = $state([]);
   let loading = $state(true);
   let error = $state('');
   let query = $state('');
+  // Bộ lọc theo phân bậc Site → Building → DC/Hall.
+  let siteFilter = $state('');
+  let buildingFilter = $state('');
   let roomFilter = $state(takeRoomHint());
   let notice = $state('');
 
@@ -36,7 +41,10 @@
 
   async function load() {
     try {
-      [racks, rooms] = await Promise.all([api('/api/rack-list'), api('/api/rooms')]);
+      [racks, rooms, sites] = await Promise.all([api('/api/rack-list'), api('/api/rooms'), api('/api/sites')]);
+      // Lọc sẵn một DC/Hall (từ trang DC/Hall) → điền cả site, building của nó.
+      const hint = rooms.find((r) => String(r.id) === roomFilter);
+      if (hint) [siteFilter, buildingFilter] = [String(hint.siteId), String(hint.buildingId)];
       error = '';
     } catch (err) {
       error = err.message;
@@ -46,13 +54,25 @@
   }
   onMount(load);
 
-  const roomOptions = $derived(
-    [...rooms].sort((a, b) => naturalCompare(a.code, b.code)).map((r) => ({ id: r.id, label: `${r.code} (${r.site} / ${r.building})` })),
-  );
+  const roomById = $derived(new Map(rooms.map((r) => [r.id, r])));
+  // Rack thuộc DC/Hall `room` có khớp bộ lọc Site → Building → DC/Hall không.
+  function inFilter(room) {
+    if (!room) return !siteFilter;
+    return (
+      (!siteFilter || String(room.siteId) === siteFilter) &&
+      (!buildingFilter || String(room.buildingId) === buildingFilter) &&
+      (!roomFilter || String(room.id) === roomFilter)
+    );
+  }
+  // Điền Site, Building theo DC/Hall (form sửa rack / tạo nhanh).
+  function placeOf(roomId) {
+    const r = roomById.get(Number(roomId));
+    return r ? { siteId: String(r.siteId), buildingId: String(r.buildingId), roomId: String(r.id) } : { siteId: '', buildingId: '', roomId: '' };
+  }
 
   const rows = $derived(
     racks
-      .filter((r) => !roomFilter || String(r.roomId) === roomFilter)
+      .filter((r) => inFilter(roomById.get(r.roomId)))
       .filter((r) => matches(r, query, ['code', 'room', 'building', 'site']))
       .sort((a, b) => naturalCompare(a.room, b.room) || naturalCompare(a.code, b.code)),
   );
@@ -60,6 +80,7 @@
   // Xem trước tạo nhanh.
   const preview = $derived.by(() => {
     if (!bulk) return null;
+    if (!bulk.roomId) return { error: 'Chọn Site › Building › DC/Hall cho rack', items: [] };
     const { numbers, error } = parseRackNumbers(bulk.numbers);
     if (error) return { error, items: [] };
     const prefix = bulk.prefix.trim();
@@ -76,8 +97,9 @@
   }
 
   function openBulk() {
+    // Theo bộ lọc đang chọn; chưa chọn đủ tới DC/Hall thì người dùng chọn tiếp (Site → Building → DC/Hall).
     bulk = {
-      roomId: roomFilter || String(roomOptions[0]?.id ?? ''),
+      ...(roomFilter ? placeOf(roomFilter) : { siteId: siteFilter, buildingId: buildingFilter, roomId: '' }),
       prefix: '',
       numbers: '',
       uCount: 42,
@@ -106,7 +128,7 @@
       notice =
         `Đã tạo ${res.created.length} rack ở ${room}` +
         (res.skipped.length ? ` — bỏ qua ${res.skipped.length} rack đã có (${res.skipped.join(', ')})` : '');
-      roomFilter = bulk.roomId;
+      [siteFilter, buildingFilter, roomFilter] = [bulk.siteId, bulk.buildingId, bulk.roomId];
       bulk = null;
     } catch (err) {
       bulkError = err.message;
@@ -121,7 +143,7 @@
   }
 
   function startEdit(r) {
-    editing = { id: r.id, code: r.code, roomId: String(r.roomId), uCount: r.uCount, powerLimitW: r.powerLimitW };
+    editing = { id: r.id, code: r.code, ...placeOf(r.roomId), uCount: r.uCount, powerLimitW: r.powerLimitW };
     bulk = null;
     reset();
   }
@@ -136,6 +158,10 @@
 
   async function save() {
     if (saving || !editing) return;
+    if (!editing.roomId) {
+      editError = 'Chọn Site › Building › DC/Hall cho rack';
+      return;
+    }
     saving = true;
     editError = '';
     try {
@@ -177,11 +203,8 @@
 </script>
 
 <div class="toolbar">
-  <input class="search" type="search" placeholder="Tìm rack, DC/Hall, building…" aria-label="Tìm" bind:value={query} />
-  <select bind:value={roomFilter} aria-label="Lọc theo DC/Hall">
-    <option value="">Tất cả DC/Hall</option>
-    {#each roomOptions as o (o.id)}<option value={String(o.id)}>{o.label}</option>{/each}
-  </select>
+  <input class="search" type="search" placeholder="Tìm rack, DC/Hall, building, site…" aria-label="Tìm" bind:value={query} />
+  <LocationPicker {sites} {rooms} allLabel="Tất cả" bind:siteId={siteFilter} bind:buildingId={buildingFilter} bind:roomId={roomFilter} />
   {#if isAdmin}
     <button class="primary" disabled={editing != null || bulk != null || rooms.length === 0} onclick={openBulk}
       title={rooms.length === 0 ? 'Thêm DC/Hall trước' : undefined}>+ Tạo nhanh rack</button
@@ -199,10 +222,8 @@
     <h3>Tạo nhanh rack</h3>
     <div class="grid">
       <label>
-        <span>DC/Hall</span>
-        <select bind:value={bulk.roomId}>
-          {#each roomOptions as o (o.id)}<option value={String(o.id)}>{o.label}</option>{/each}
-        </select>
+        <span>Site › Building › DC/Hall</span>
+        <LocationPicker {sites} {rooms} bind:siteId={bulk.siteId} bind:buildingId={bulk.buildingId} bind:roomId={bulk.roomId} />
       </label>
       <label>
         <span>Dãy</span>
@@ -256,8 +277,8 @@
       <thead>
         <tr>
           <th>Rack</th>
+          <th>Site › Building</th>
           <th>DC/Hall</th>
-          <th>Building / Site</th>
           <th class="num">Số U</th>
           <th class="num" title="U cao nhất đang có thiết bị">Dùng tới U</th>
           <th class="num">Ngưỡng (kW)</th>
@@ -280,9 +301,7 @@
                   <input class="w-code" aria-label="Mã rack" maxlength="32" bind:value={editing.code} onkeydown={onKey} autofocus />
                 </td>
                 <td colspan="2">
-                  <select bind:value={editing.roomId} aria-label="DC/Hall">
-                    {#each roomOptions as o (o.id)}<option value={String(o.id)}>{o.label}</option>{/each}
-                  </select>
+                  <LocationPicker {sites} {rooms} bind:siteId={editing.siteId} bind:buildingId={editing.buildingId} bind:roomId={editing.roomId} />
                 </td>
                 <td class="num">
                   <input class="w-num" type="number" min="1" max="60" aria-label="Số U" bind:value={editing.uCount} onkeydown={onKey} />
@@ -304,8 +323,8 @@
               {@const used = r.serverCount + r.switchCount > 0}
               <tr class:confirming={confirming === r.id}>
                 <td><b>{r.code}</b></td>
+                <td>{r.site} <span class="muted">›</span> {r.building}</td>
                 <td>{r.room}</td>
-                <td>{r.building} <span class="muted">/ {r.site}</span></td>
                 <td class="num">{r.uCount}</td>
                 <td class="num">{r.maxUsedU || '—'}</td>
                 <td class="num">{kw(r.powerLimitW)}</td>

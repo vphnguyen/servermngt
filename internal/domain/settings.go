@@ -206,6 +206,9 @@ func UpdateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, id int64, 
 	if _, err := tx.ExecContext(ctx, `UPDATE buildings SET name = ?, site_id = ? WHERE id = ?`, name, newSiteID, id); err != nil {
 		return err
 	}
+	if err := checkClusterPlacement(ctx, tx); err != nil {
+		return err
+	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "building", ObjectID: &id, Action: "Sửa building",
 		Old: map[string]string{"tên": oldName, "site": oldSite},
