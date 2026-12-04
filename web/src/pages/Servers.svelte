@@ -31,7 +31,7 @@
   let editing = $state(false);
   const canBulk = $derived(canEdit && editing);
 
-  const SEARCH_FIELDS = ['serial', 'group', 'model', 'location', 'locationShort', 'note', 'ipText', 'switchText'];
+  const SEARCH_FIELDS = ['serial', 'group', 'function', 'model', 'location', 'locationShort', 'note', 'ipText', 'switchText'];
   const PREF_COLS = 'servermngt.servers.columns';
   const PREF_SORT = 'servermngt.servers.sort';
 
@@ -39,6 +39,7 @@
   const COLUMNS = [
     { id: 'stt', label: 'STT', num: true },
     { id: 'group', label: 'Nhóm', sort: (s) => s.group },
+    { id: 'function', label: 'Function', sort: (s) => s.function },
     { id: 'location', label: 'Vị trí', sort: (s) => s.location, compare: compareLocation },
     { id: 'serial', label: 'Serial', sort: (s) => s.serial },
     { id: 'model', label: 'Model', sort: (s) => s.model },
@@ -103,6 +104,8 @@
     return {
       setGroup: false,
       group: '',
+      setFunction: false,
+      function: '',
       setNote: false,
       note: '',
       noteMode: 'replace',
@@ -146,6 +149,7 @@
   }
 
   const groups = $derived([...new Set(rows.map((r) => r.group).filter(Boolean))].sort(naturalCompare));
+  const functions = $derived([...new Set(rows.map((r) => r.function).filter(Boolean))].sort(naturalCompare));
   const retiredCount = $derived(rows.filter((r) => r.retired).length);
 
   // Mặc định (và khi sắp theo Vị trí): rack theo bảng chữ cái, U từ dưới lên; tách section theo rack.
@@ -208,6 +212,7 @@
     { label: 'Serial', value: (s) => s.serial },
     { label: 'Serial tạm', value: (s) => (s.serialIsTemp ? 'Có' : '') },
     { label: 'Nhóm', value: (s) => s.group },
+    { label: 'Function', value: (s) => s.function },
     { label: 'Model', value: (s) => s.model },
     { label: 'Trạng thái', value: (s) => (s.retired ? 'Thu hồi' : 'Đang lắp đặt') },
     { label: 'Vị trí', value: (s) => loc(s) },
@@ -308,7 +313,7 @@
   <input
     class="search"
     type="search"
-    placeholder="Tìm serial, nhóm, vị trí, IP, switch, ghi chú…"
+    placeholder="Tìm serial, nhóm, function, vị trí, IP, switch, ghi chú…"
     aria-label="Tìm server"
     bind:value={query}
   />
@@ -407,6 +412,8 @@
     <td class="num muted">{i + 1}</td>
   {:else if col.id === 'group'}
     <td>{s.group ?? ''}</td>
+  {:else if col.id === 'function'}
+    <td>{s.function ?? ''}</td>
   {:else if col.id === 'location'}
     <td class="mono">
       {#if s.retired}
@@ -439,7 +446,7 @@
 {/snippet}
 
 {#snippet bulkFields()}
-  <ServerEditFields bind:form={bulkForm} single={singleRow != null} {groups} {models} />
+  <ServerEditFields bind:form={bulkForm} single={singleRow != null} {groups} {functions} {models} />
 {/snippet}
 
 {#if canBulk && selected.size > 0}

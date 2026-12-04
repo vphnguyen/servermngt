@@ -264,8 +264,9 @@ func restoreServer(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64,
 type ServerCreate struct {
 	Serial  string `json:"serial"`
 	ModelID int64  `json:"modelId"`
-	Group   string `json:"group"`
-	Note    string `json:"note"`
+	Group    string `json:"group"`
+	Function string `json:"function"`
+	Note     string `json:"note"`
 	Placement
 }
 
@@ -282,6 +283,7 @@ func CreateServer(ctx context.Context, d *db.DB, actor audit.Actor, req ServerCr
 func createServer(ctx context.Context, tx *sql.Tx, actor audit.Actor, req ServerCreate, imp *PlaceImpact) error {
 	serial := strings.TrimSpace(req.Serial)
 	group := strings.TrimSpace(req.Group)
+	fn := strings.TrimSpace(req.Function)
 	note := strings.TrimSpace(req.Note)
 	if serial == "" {
 		return ruleErr("Nhập serial (chưa có serial thật thì dùng serial tạm bắt đầu bằng TMP-)")
@@ -321,8 +323,8 @@ func createServer(ctx context.Context, tx *sql.Tx, actor audit.Actor, req Server
 	}
 	isTemp := strings.HasPrefix(strings.ToUpper(serial), "TMP-")
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO servers(serial, serial_is_temp, group_name, note, model_id, rack_id, u_start) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		serial, isTemp, nullStr(group), nullStr(note), req.ModelID, req.RackID, req.UStart)
+		`INSERT INTO servers(serial, serial_is_temp, group_name, function_name, note, model_id, rack_id, u_start) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		serial, isTemp, nullStr(group), nullStr(fn), nullStr(note), req.ModelID, req.RackID, req.UStart)
 	if err != nil {
 		return err
 	}
@@ -331,6 +333,6 @@ func createServer(ctx context.Context, tx *sql.Tx, actor audit.Actor, req Server
 	}
 	return audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "server", ObjectID: &imp.ServerID, Action: "Thêm server",
-		New: map[string]any{"serial": serial, "model": model, "vị trí": imp.To, "nhóm": group, "ghi chú": note},
+		New: map[string]any{"serial": serial, "model": model, "vị trí": imp.To, "nhóm": group, "function": fn, "ghi chú": note},
 	})
 }

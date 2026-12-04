@@ -32,7 +32,9 @@ servermngt/
 │                            # IngressRoute Traefik, cronjob backup S3
 └── docs/
     ├── spec.md              # toàn văn đặc tả (export từ Claude Doc)
-    └── decisions.md         # nhật ký quyết định: ngày, nội dung, lý do
+    ├── decisions.md         # nhật ký quyết định: ngày, nội dung, lý do
+    ├── erd.md               # ERD (Mermaid) của schema hiện tại
+    └── diagrams/servermngt/erd-servermngt.drawio  # ERD sửa được bằng draw.io
 ```
 
 ## Lệnh

@@ -21,7 +21,7 @@
   let racks = $state([]);
   let models = $state([]);
   let loadError = $state('');
-  let form = $state({ serial: '', modelId: '', group: '', note: '', rackId: '', uStart: '' });
+  let form = $state({ serial: '', modelId: '', group: '', function: '', note: '', rackId: '', uStart: '' });
   let impact = $state(null);
   let busy = $state(false);
   let error = $state('');
@@ -57,14 +57,14 @@
 
   // Đổi bất kỳ trường nào → kết quả xem trước không còn đúng.
   $effect(() => {
-    void [form.serial, form.modelId, form.group, form.note, form.rackId, form.uStart];
+    void [form.serial, form.modelId, form.group, form.function, form.note, form.rackId, form.uStart];
     impact = null;
     error = '';
   });
 
   function body() {
     const p = { rackId: Number(form.rackId), uStart: Number(form.uStart) };
-    return mode === 'create' ? { ...p, serial: form.serial, modelId: Number(form.modelId), group: form.group, note: form.note } : p;
+    return mode === 'create' ? { ...p, serial: form.serial, modelId: Number(form.modelId), group: form.group, function: form.function, note: form.note } : p;
   }
 
   function endpoint(preview) {
@@ -134,6 +134,7 @@
           </select>
         </label>
         <label>Nhóm <input bind:value={form.group} maxlength="100" /></label>
+        <label>Function <input bind:value={form.function} maxlength="100" placeholder="web, db, k8s-worker…" /></label>
         <label>Ghi chú <input bind:value={form.note} maxlength="500" /></label>
       {:else}
         <p class="muted full">Server cao <b>{server.uHeight}U</b>{#if server.location} · đang ở <span class="mono">{server.location}</span>{/if}</p>

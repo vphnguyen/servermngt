@@ -3,7 +3,7 @@
    * Các ô sửa server. `single`: sửa 1 server — ô điền sẵn, không có ô tick (trường đổi giá trị mới được lưu).
    * Nhiều server: tick trường cần áp dụng cho tất cả.
    */
-  let { form = $bindable(), single = false, groups = [], models = [] } = $props();
+  let { form = $bindable(), single = false, groups = [], functions = [], models = [] } = $props();
   const on = (flag) => single || form[flag];
 </script>
 
@@ -16,6 +16,13 @@
   <input list="edit-groups" placeholder="để trống = bỏ nhóm" disabled={!on('setGroup')} bind:value={form.group} aria-label="Nhóm" />
   <datalist id="edit-groups">
     {#each groups as g (g)}<option value={g}></option>{/each}
+  </datalist>
+</div>
+<div class="bf">
+  {@render tick('setFunction', 'Function')}
+  <input list="edit-functions" placeholder="để trống = bỏ function" disabled={!on('setFunction')} bind:value={form.function} aria-label="Function" />
+  <datalist id="edit-functions">
+    {#each functions as f (f)}<option value={f}></option>{/each}
   </datalist>
 </div>
 <div class="bf">

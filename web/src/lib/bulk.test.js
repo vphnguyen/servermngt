@@ -63,4 +63,10 @@ describe('sửa 1 đối tượng (không tick)', () => {
     expect(req).toEqual({ ids: [7], setGroup: true, group: 'B' });
     expect(hasBulkChange(toServerBulkRequest([7], autoTick(initial, initial, SERVER_PAIRS)))).toBe(false);
   });
+
+  it('function: đổi giá trị thì gửi setFunction', () => {
+    const initial = serverEditForm({ group: 'A', function: 'web', note: null, retired: false, modelId: 3 });
+    const form = { ...initial, function: 'db' };
+    expect(toServerBulkRequest([7], autoTick(form, initial, SERVER_PAIRS))).toEqual({ ids: [7], setFunction: true, function: 'db' });
+  });
 });

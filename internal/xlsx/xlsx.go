@@ -37,12 +37,14 @@ type column struct {
 	required bool   // bắt buộc với dòng thêm mới
 	text     bool   // định dạng ô là chữ (giữ nguyên serial dạng số, số 0 đầu)
 	note     string // chú thích ở dòng hướng dẫn
+	optional bool   // file thiếu hẳn cột này vẫn đọc được (cột thêm sau, file từ template cũ)
 }
 
 var serverColumns = []column{
 	{header: "Serial", width: 24, required: true, text: true, note: "Khóa để khớp server. Serial tạm bắt đầu bằng TMP-"},
 	{header: "Model", width: 22, required: true, note: "Theo sheet Danh mục. Chỉ dùng khi thêm mới"},
 	{header: "Nhóm", width: 16},
+	{header: "Function", width: 18, note: "Chức năng của server, ví dụ web, db, k8s-worker", optional: true},
 	{header: "Ghi chú", width: 36},
 	{header: "DC/Hall", width: 12, required: true, text: true, note: "Ví dụ L03_01. Chỉ dùng khi thêm mới"},
 	{header: "Rack", width: 10, required: true, text: true, note: "Ví dụ F12"},
@@ -181,7 +183,7 @@ func BuildTemplate(cat domain.TemplateCatalog, data TemplateData) ([]byte, error
 		if s.UStart != nil {
 			u = strconv.Itoa(*s.UStart)
 		}
-		serverRows = append(serverRows, []any{s.Serial, s.Model, deref(s.Group), deref(s.Note), s.Room, s.Rack, intOrText(u)})
+		serverRows = append(serverRows, []any{s.Serial, s.Model, deref(s.Group), deref(s.Function), deref(s.Note), s.Room, s.Rack, intOrText(u)})
 	}
 	byID := map[int64]string{}
 	for _, r := range data.Ranges {
@@ -311,7 +313,7 @@ func Parse(r io.Reader) (domain.ImportData, error) {
 			}
 			for _, r := range rows {
 				out.Servers = append(out.Servers, domain.ImportServer{
-					Row: r.row, Serial: r.v[0], Model: r.v[1], Group: r.v[2], Note: r.v[3], Room: r.v[4], Rack: r.v[5], U: r.v[6],
+					Row: r.row, Serial: r.v[0], Model: r.v[1], Group: r.v[2], Function: r.v[3], Note: r.v[4], Room: r.v[5], Rack: r.v[6], U: r.v[7],
 				})
 			}
 		case strings.EqualFold(strings.TrimSpace(name), SheetRange):
@@ -362,10 +364,14 @@ func readSheet(f *excelize.File, sheet string, cols []column) ([]sheetRow, error
 	var missing []string
 	for i, c := range cols {
 		p, ok := have[normHeader(c.header)]
-		if !ok {
+		switch {
+		case ok:
+			pos[i] = p
+		case c.optional:
+			pos[i] = -1 // file làm từ template cũ: cột này để trống
+		default:
 			missing = append(missing, c.header)
 		}
-		pos[i] = p
 	}
 	if len(missing) > 0 {
 		return nil, formatErr("Sheet %s thiếu cột: %s (dòng 1 phải là tiêu đề như template)", sheet, strings.Join(missing, ", "))
@@ -375,7 +381,7 @@ func readSheet(f *excelize.File, sheet string, cols []column) ([]sheetRow, error
 		v := make([]string, len(cols))
 		empty := true
 		for j, p := range pos {
-			if p < len(raw) {
+			if p >= 0 && p < len(raw) {
 				v[j] = strings.TrimSpace(raw[p])
 				if v[j] != "" {
 					empty = false

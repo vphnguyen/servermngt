@@ -62,9 +62,10 @@ type ImportServer struct {
 	Row    int    `json:"row"`
 	Serial string `json:"serial"`
 	Model  string `json:"model"`
-	Group  string `json:"group"`
-	Note   string `json:"note"`
-	Room   string `json:"room"` // DC/Hall
+	Group    string `json:"group"`
+	Function string `json:"function"`
+	Note     string `json:"note"`
+	Room     string `json:"room"` // DC/Hall
 	Rack   string `json:"rack"`
 	U      string `json:"u"` // U bắt đầu
 }
@@ -383,17 +384,17 @@ func (im *importer) servers(rows []ImportServer) error {
 		var (
 			id                 int64
 			serial, model      string
-			group, note        sql.NullString
+			group, fn, note    sql.NullString
 			rackID, uStart     sql.NullInt64
 			manual             sql.NullString
 			roomCode, rackCode sql.NullString
 		)
 		err := tx.QueryRowContext(ctx, `
-SELECT s.id, s.serial, m.name, s.group_name, s.note, s.rack_id, s.u_start, s.manual_status, rm.code, r.code
+SELECT s.id, s.serial, m.name, s.group_name, s.function_name, s.note, s.rack_id, s.u_start, s.manual_status, rm.code, r.code
   FROM servers s JOIN server_models m ON m.id = s.model_id
   LEFT JOIN racks r ON r.id = s.rack_id LEFT JOIN rooms rm ON rm.id = r.room_id
  WHERE lower(s.serial) = lower(?)`, in.Serial).
-			Scan(&id, &serial, &model, &group, &note, &rackID, &uStart, &manual, &roomCode, &rackCode)
+			Scan(&id, &serial, &model, &group, &fn, &note, &rackID, &uStart, &manual, &roomCode, &rackCode)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			if err := im.createServer(in, &r, models, racks, &units); err != nil {
@@ -421,12 +422,13 @@ SELECT s.id, s.serial, m.name, s.group_name, s.note, s.rack_id, s.u_start, s.man
 				}
 			}
 			newGroup, gc := textField(in.Group, group.String)
+			newFn, fc := textField(in.Function, fn.String)
 			newNote, nc := textField(in.Note, note.String)
 			if len(r.Errors) > 0 {
 				im.add(r)
 				continue
 			}
-			if !gc && !nc {
+			if !gc && !fc && !nc {
 				r.Action = ImportUnchanged
 				im.add(r)
 				continue
@@ -436,12 +438,16 @@ SELECT s.id, s.serial, m.name, s.group_name, s.note, s.rack_id, s.u_start, s.man
 				r.Changes = append(r.Changes, change("Nhóm", group.String, newGroup))
 				oldV["nhóm"], newV["nhóm"] = group.String, newGroup
 			}
+			if fc {
+				r.Changes = append(r.Changes, change("Function", fn.String, newFn))
+				oldV["function"], newV["function"] = fn.String, newFn
+			}
 			if nc {
 				r.Changes = append(r.Changes, change("Ghi chú", note.String, newNote))
 				oldV["ghi chú"], newV["ghi chú"] = note.String, newNote
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE servers SET group_name = ?, note = ? WHERE id = ?`,
-				nullStr(newGroup), nullStr(newNote), id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE servers SET group_name = ?, function_name = ?, note = ? WHERE id = ?`,
+				nullStr(newGroup), nullStr(newFn), nullStr(newNote), id); err != nil {
 				return err
 			}
 			if err := im.record("server", id, "Sửa"+im.suffix, oldV, newV); err != nil {
@@ -502,11 +508,12 @@ func (im *importer) createServer(in ImportServer, r *ImportRowResult, models map
 	}
 
 	group, _ := textField(in.Group, "")
+	fn, _ := textField(in.Function, "")
 	note, _ := textField(in.Note, "")
 	isTemp := strings.HasPrefix(strings.ToUpper(in.Serial), "TMP-")
 	res, err := im.tx.ExecContext(im.ctx,
-		`INSERT INTO servers(serial, serial_is_temp, group_name, note, model_id, rack_id, u_start) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		in.Serial, isTemp, nullStr(group), nullStr(note), m.id, rack.id, u)
+		`INSERT INTO servers(serial, serial_is_temp, group_name, function_name, note, model_id, rack_id, u_start) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		in.Serial, isTemp, nullStr(group), nullStr(fn), nullStr(note), m.id, rack.id, u)
 	if err != nil {
 		return err
 	}
@@ -519,10 +526,13 @@ func (im *importer) createServer(in ImportServer, r *ImportRowResult, models map
 	if group != "" {
 		r.Changes = append(r.Changes, "Nhóm: "+group)
 	}
+	if fn != "" {
+		r.Changes = append(r.Changes, "Function: "+fn)
+	}
 	*units = append(*units, UnitItem{Kind: "server", ID: id, Label: in.Serial, ModelID: m.id, RackID: rack.id,
 		Rack: rack.label, UCount: rack.uCount, UStart: u, UHeight: m.uHeight})
 	if err := im.record("server", id, "Thêm server"+im.suffix, nil,
-		map[string]any{"serial": in.Serial, "model": m.name, "vị trí": loc, "nhóm": group, "ghi chú": note}); err != nil {
+		map[string]any{"serial": in.Serial, "model": m.name, "vị trí": loc, "nhóm": group, "function": fn, "ghi chú": note}); err != nil {
 		return err
 	}
 	im.add(*r)

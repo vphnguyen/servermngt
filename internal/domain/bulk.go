@@ -120,6 +120,8 @@ type ServerBulkRequest struct {
 	IDs           []int64 `json:"ids"`
 	SetGroup      bool    `json:"setGroup"`
 	Group         string  `json:"group"`
+	SetFunction   bool    `json:"setFunction"`
+	Function      string  `json:"function"`
 	SetNote       bool    `json:"setNote"`
 	Note          string  `json:"note"`
 	NoteAppend    bool    `json:"noteAppend"` // true: thêm vào cuối ghi chú cũ
@@ -140,6 +142,7 @@ func (r *ServerBulkRequest) validate() error {
 	}
 	r.IDs = ids
 	r.Group = strings.TrimSpace(r.Group)
+	r.Function = strings.TrimSpace(r.Function)
 	r.Note = strings.TrimSpace(r.Note)
 	if r.SetStatus && r.Status != "" && r.Status != StatusRunning && r.Status != StatusRetired {
 		return ruleErr("Trạng thái không hợp lệ: %q", r.Status)
@@ -147,7 +150,7 @@ func (r *ServerBulkRequest) validate() error {
 	if r.SetNote && r.NoteAppend && r.Note == "" {
 		return ruleErr("Nhập nội dung cần thêm vào ghi chú")
 	}
-	if !(r.SetGroup || r.SetNote || r.SetStatus || r.SetModel || r.UnplugData || r.UnplugMgmt || r.DeleteDataIPs || r.DeleteMgmtIPs) {
+	if !(r.SetGroup || r.SetFunction || r.SetNote || r.SetStatus || r.SetModel || r.UnplugData || r.UnplugMgmt || r.DeleteDataIPs || r.DeleteMgmtIPs) {
 		return ruleErr("Chưa chọn trường hoặc thao tác nào")
 	}
 	return nil
@@ -160,6 +163,7 @@ type bulkServer struct {
 	model   string
 	rackID  sql.NullInt64
 	group   sql.NullString
+	fn      sql.NullString
 	note    sql.NullString
 	manual  sql.NullString
 }
@@ -171,9 +175,9 @@ func loadBulkServers(ctx context.Context, tx *sql.Tx, ids []int64) ([]bulkServer
 	for _, id := range ids {
 		var s bulkServer
 		err := tx.QueryRowContext(ctx, `
-SELECT s.id, s.serial, s.model_id, m.name, s.rack_id, s.group_name, s.note, s.manual_status
+SELECT s.id, s.serial, s.model_id, m.name, s.rack_id, s.group_name, s.function_name, s.note, s.manual_status
   FROM servers s JOIN server_models m ON m.id = s.model_id WHERE s.id = ?`, id).
-			Scan(&s.id, &s.serial, &s.modelID, &s.model, &s.rackID, &s.group, &s.note, &s.manual)
+			Scan(&s.id, &s.serial, &s.modelID, &s.model, &s.rackID, &s.group, &s.fn, &s.note, &s.manual)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ruleErr("Server id %d không tồn tại (có thể vừa bị xóa), hãy tải lại trang", id)
 		}
@@ -225,13 +229,17 @@ func applyServerBulk(ctx context.Context, tx *sql.Tx, actor audit.Actor, req Ser
 		return audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "server", ObjectID: &id, Action: action, Old: oldV, New: newV})
 	}
 
-	// 1. Nhóm, ghi chú, trạng thái (trừ Thu hồi).
+	// 1. Nhóm, function, ghi chú, trạng thái (trừ Thu hồi).
 	for _, s := range servers {
 		oldV, newV := map[string]any{}, map[string]any{}
-		group, note, manual := s.group.String, s.note.String, s.manual.String
+		group, fn, note, manual := s.group.String, s.fn.String, s.note.String, s.manual.String
 		if req.SetGroup && group != req.Group {
 			oldV["nhóm"], newV["nhóm"] = group, req.Group
 			group = req.Group
+		}
+		if req.SetFunction && fn != req.Function {
+			oldV["function"], newV["function"] = fn, req.Function
+			fn = req.Function
 		}
 		if req.SetNote {
 			n := req.Note
@@ -254,8 +262,8 @@ func applyServerBulk(ctx context.Context, tx *sql.Tx, actor audit.Actor, req Ser
 		if len(newV) == 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE servers SET group_name = ?, note = ?, manual_status = ? WHERE id = ?`,
-			nullStr(group), nullStr(note), nullStr(manual), s.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE servers SET group_name = ?, function_name = ?, note = ?, manual_status = ? WHERE id = ?`,
+			nullStr(group), nullStr(fn), nullStr(note), nullStr(manual), s.id); err != nil {
 			return imp, err
 		}
 		if err := record(s, "Sửa hàng loạt", oldV, newV); err != nil {

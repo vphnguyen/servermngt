@@ -43,6 +43,7 @@ type ServerRow struct {
 	Serial         string     `json:"serial"`
 	SerialIsTemp   bool       `json:"serialIsTemp"`
 	Group          *string    `json:"group"`
+	Function       *string    `json:"function"`
 	Note           *string    `json:"note"`
 	ModelID        int64      `json:"modelId"`
 	Model          string     `json:"model"`
@@ -79,7 +80,7 @@ type ServerDetail struct {
 }
 
 const serversSQL = `
-SELECT s.id, s.serial, s.serial_is_temp, s.group_name, s.note, s.manual_status,
+SELECT s.id, s.serial, s.serial_is_temp, s.group_name, s.function_name, s.note, s.manual_status,
        s.model_id, t.name, t.u_height, t.psu_count, t.psu_watt, t.load_factor,
        rm.code, r.code, s.u_start
   FROM servers s
@@ -128,7 +129,7 @@ func loadServers(ctx context.Context, q Querier, id any) ([]ServerRow, error) {
 			room, rack   sql.NullString
 			uStart       sql.NullInt64
 		)
-		if err := rows.Scan(&s.ID, &s.Serial, &s.SerialIsTemp, &s.Group, &s.Note, &manual,
+		if err := rows.Scan(&s.ID, &s.Serial, &s.SerialIsTemp, &s.Group, &s.Function, &s.Note, &manual,
 			&s.ModelID, &s.Model, &s.UHeight, &psu, &watt, &factor,
 			&room, &rack, &uStart); err != nil {
 			return nil, err

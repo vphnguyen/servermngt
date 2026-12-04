@@ -39,7 +39,7 @@ func TestImportServersCreateUpdateAndRules(t *testing.T) {
 
 	data := domain.ImportData{Servers: []domain.ImportServer{
 		// Thêm mới hợp lệ: F12 U10, model 4U → U10–13 (server 1 ở U4–7, switch ở U38, U40).
-		{Row: 2, Serial: "SN-NEW", Model: "hls-2p-4u", Group: "HLS 2", Room: "L03_01", Rack: "F12", U: "10"},
+		{Row: 2, Serial: "SN-NEW", Model: "hls-2p-4u", Group: "HLS 2", Function: "web", Room: "L03_01", Rack: "F12", U: "10"},
 		// Cập nhật nhóm + xóa ghi chú (đang trống → không đổi ghi chú).
 		{Row: 3, Serial: "sn-a", Group: "HLS 9", Note: "-"},
 		// Không đổi: giữ đúng vị trí, ô trống.
@@ -105,7 +105,7 @@ func TestImportServersCreateUpdateAndRules(t *testing.T) {
 	if err != nil || !res.Saved {
 		t.Fatalf("lưu: %v %+v", err, res)
 	}
-	if n := count(t, d, `SELECT count(*) FROM servers WHERE serial = 'SN-NEW' AND rack_id = 2 AND u_start = 10 AND group_name = 'HLS 2'`); n != 1 {
+	if n := count(t, d, `SELECT count(*) FROM servers WHERE serial = 'SN-NEW' AND rack_id = 2 AND u_start = 10 AND group_name = 'HLS 2' AND function_name = 'web'`); n != 1 {
 		t.Error("chưa thêm SN-NEW đúng vị trí")
 	}
 	if n := count(t, d, `SELECT count(*) FROM servers WHERE serial = 'SN-A' AND group_name = 'HLS 9'`); n != 1 {

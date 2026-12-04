@@ -30,6 +30,7 @@
   let editInit = null;
   let models = $state([]);
   let groups = $state([]);
+  let functions = $state([]);
 
   async function startEdit() {
     editInit = serverEditForm(srv);
@@ -39,7 +40,10 @@
     if (!models.length) {
       api('/api/models/servers').then((m) => (models = m.sort((a, b) => naturalCompare(a.name, b.name)))).catch(() => {});
       api('/api/servers')
-        .then((all) => (groups = [...new Set(all.map((x) => x.group).filter(Boolean))].sort(naturalCompare)))
+        .then((all) => {
+          groups = [...new Set(all.map((x) => x.group).filter(Boolean))].sort(naturalCompare);
+          functions = [...new Set(all.map((x) => x.function).filter(Boolean))].sort(naturalCompare);
+        })
         .catch(() => {});
     }
   }
@@ -134,7 +138,7 @@
   </div>
 
   {#snippet editFields()}
-    <ServerEditFields bind:form={editForm} single {groups} {models} />
+    <ServerEditFields bind:form={editForm} single {groups} {functions} {models} />
   {/snippet}
 
   {#if editing && editForm}
@@ -160,6 +164,7 @@
     <div><dt>Vị trí</dt><dd class="mono">{loc(srv) || '—'}</dd></div>
     <div><dt>Model</dt><dd>{srv.model} · {srv.uHeight}U</dd></div>
     <div><dt>Nhóm</dt><dd>{srv.group ?? '—'}</dd></div>
+    <div><dt>Function</dt><dd>{srv.function ?? '—'}</dd></div>
     <div>
       <dt>Công suất</dt>
       <dd>{srv.powerW != null ? formatPower(srv.powerW) : 'Model chưa có thông số'}</dd>

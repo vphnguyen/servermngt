@@ -46,7 +46,8 @@ scripts/               dev.ps1, test.ps1, build.ps1 (chạy trên Windows, khôn
 - Hiển thị vị trí: `L03_01.F12.U4_7` hoặc `L03_01.F12.U4(4)`; lưu tách trường.
 - Switch thuộc cụm (L03, L04, MGMT); model switch ở bảng `switch_models`; switch có member; lỗ cắm `{member}/0/{n}`.
   Tiền tố `xe-`/`et-`/`ge-` hiển thị theo tốc độ port server đang cắm.
-- Server: khóa = serial (bắt buộc, có thể là serial tạm `TMP-...`); nhóm; ghi chú; model. (Không có cột tên — đã bỏ ở migration 0003.)
+- Server: khóa = serial (bắt buộc, có thể là serial tạm `TMP-...`); nhóm; function (`function_name`, migration 0016); ghi chú; model. (Không có cột tên — đã bỏ ở migration 0003.)
+- ERD: `docs/erd.md` (Mermaid) + `docs/diagrams/servermngt/erd-servermngt.drawio`; đổi schema thì cập nhật cả hai (skill `/erd` ở `.claude/skills/erd`).
 - Model server (bảng `server_models`, `server_model_ports`): port data (số lượng, tốc độ), 1 port mgmt, số U, số PSU, W/PSU, hệ số tải.
 - Range: CIDR, dải mẹ (cây), loại Data/Mgmt, zone, gắn với cụm switch | chưa gắn | Anycast | dải mẹ.
 - IP chỉ có 2 loại: Data (gồm public) và Mgmt, lấy theo loại range.

@@ -22,6 +22,9 @@ func TestTemplateRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := d.W.Exec(`UPDATE servers SET function_name = 'db' WHERE serial = 'SN-A'`); err != nil {
+		t.Fatal(err)
+	}
 	servers, _ := domain.ListServers(ctx, d.R)
 	ranges, _ := domain.ListRanges(ctx, d.R)
 	b, err := xlsx.BuildTemplate(cat, xlsx.TemplateData{Servers: servers, Ranges: ranges})
@@ -36,7 +39,7 @@ func TestTemplateRoundTrip(t *testing.T) {
 		t.Fatalf("servers = %+v", data.Servers)
 	}
 	s := data.Servers[0]
-	if s.Serial != "SN-A" || s.Model != "HLS-2P-4U" || s.Room != "L03_01" || s.Rack != "F12" || s.U != "4" || s.Row != 2 {
+	if s.Serial != "SN-A" || s.Model != "HLS-2P-4U" || s.Room != "L03_01" || s.Rack != "F12" || s.U != "4" || s.Row != 2 || s.Function != "db" {
 		t.Errorf("dòng server: %+v", s)
 	}
 	if len(data.Ranges) != 4 || data.Ranges[0].Link == "" {

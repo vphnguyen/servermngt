@@ -189,6 +189,29 @@ func TestServerBulkFieldsPreviewDoesNotWrite(t *testing.T) {
 	if note != "kiểm kê\nlần 2" {
 		t.Errorf("ghi chú nối sai: %q", note)
 	}
+	// Function: đặt, ghi lịch sử, hiện trong danh sách; để trống = bỏ.
+	if _, err := domain.ServerBulk(ctx, d, who, domain.ServerBulkRequest{IDs: []int64{1, 2}, SetFunction: true, Function: " k8s-worker "}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM servers WHERE function_name = 'k8s-worker'`); n != 2 {
+		t.Fatalf("function chưa đổi cho 2 server, được %d", n)
+	}
+	if n := count(t, d, `SELECT count(*) FROM history WHERE object_id = 1 AND new_value LIKE '%k8s-worker%'`); n != 1 {
+		t.Errorf("đổi function phải ghi lịch sử, được %d", n)
+	}
+	list, err := domain.ListServers(ctx, d.R)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list[0].Function == nil || *list[0].Function != "k8s-worker" {
+		t.Errorf("danh sách server phải có function: %+v", list[0].Function)
+	}
+	if _, err := domain.ServerBulk(ctx, d, who, domain.ServerBulkRequest{IDs: []int64{1}, SetFunction: true, Function: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM servers WHERE id = 1 AND function_name IS NULL`); n != 1 {
+		t.Error("function để trống phải về NULL")
+	}
 	// Server đã thu hồi (không có vị trí) không đặt lại "Đang chạy" hàng loạt.
 	if _, err := domain.ServerBulk(ctx, d, who, domain.ServerBulkRequest{IDs: []int64{3}, SetStatus: true, Status: domain.StatusRunning}); !isRule(err) {
 		t.Errorf("khôi phục hàng loạt phải bị chặn: %v", err)

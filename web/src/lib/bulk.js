@@ -42,6 +42,7 @@ const blank = (v) => v === '' || v == null;
 export function toServerBulkRequest(ids, form) {
   const req = { ids: [...ids] };
   if (form.setGroup) Object.assign(req, { setGroup: true, group: form.group ?? '' });
+  if (form.setFunction) Object.assign(req, { setFunction: true, function: form.function ?? '' });
   if (form.setNote) Object.assign(req, { setNote: true, note: form.note ?? '', noteAppend: form.noteMode === 'append' });
   if (form.setStatus) Object.assign(req, { setStatus: true, status: form.status ?? '' });
   if (form.setModel && !blank(form.modelId)) Object.assign(req, { setModel: true, modelId: Number(form.modelId) });
@@ -77,6 +78,7 @@ export function autoTick(form, initial, pairs) {
 /** Cặp [cờ, trường] của form sửa server / switch. */
 export const SERVER_PAIRS = [
   ['setGroup', 'group'],
+  ['setFunction', 'function'],
   ['setNote', 'note'],
   ['setStatus', 'status'],
   ['setModel', 'modelId'],
@@ -92,6 +94,8 @@ export function serverEditForm(s) {
   return {
     setGroup: false,
     group: s.group ?? '',
+    setFunction: false,
+    function: s.function ?? '',
     setNote: false,
     note: s.note ?? '',
     noteMode: 'replace',
