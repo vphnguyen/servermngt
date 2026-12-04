@@ -4,6 +4,7 @@
   import Modal from './Modal.svelte';
   import { fitStarts, unitSpan } from './placement.js';
   import { naturalCompare } from './text.js';
+  import { inClusterLocation, rackGroups } from './rackgroups.js';
 
   /**
    * Thêm một switch: tên, cụm, loại, model + vị trí (rack, U) cho từng member của model.
@@ -35,7 +36,9 @@
 
   const model = $derived(models.find((m) => m.id === Number(form.modelId)) ?? null);
   const height = $derived(model?.uHeight ?? 0);
-  const rooms = $derived([...new Set(racks.map((r) => r.room))]);
+  // Rack theo phân bậc Site › Building › DC/Hall, chỉ trong vị trí khai báo của cụm đã chọn.
+  const cluster = $derived(clusters.find((c) => String(c.id) === form.clusterId) ?? null);
+  const groups = $derived(rackGroups(racks, (r) => inClusterLocation(cluster, r)));
 
   // Số dòng vị trí = số member của model.
   $effect(() => {
@@ -131,9 +134,9 @@
           Rack{form.members.length > 1 ? ` member ${i}` : ''}
           <select bind:value={m.rackId}>
             <option value="">— chọn rack —</option>
-            {#each rooms as room (room)}
-              <optgroup label={room}>
-                {#each racks.filter((r) => r.room === room) as r (r.id)}<option value={String(r.id)}>{r.code}</option>{/each}
+            {#each groups as g (g.key)}
+              <optgroup label={g.label}>
+                {#each g.racks as r (r.id)}<option value={String(r.id)}>{r.code}</option>{/each}
               </optgroup>
             {/each}
           </select>

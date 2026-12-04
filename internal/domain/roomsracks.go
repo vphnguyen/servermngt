@@ -192,6 +192,9 @@ func UpdateRoom(ctx context.Context, d *db.DB, actor audit.Actor, id int64, in R
 		in.Code, in.Kind, in.BuildingID, id); err != nil {
 		return err
 	}
+	if err := checkClusterPlacement(ctx, tx); err != nil {
+		return err
+	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "room", ObjectID: &id, Action: "Sửa DC/Hall",
 		Old: map[string]any{"mã": old.Code, "loại": old.Kind, "building": oldBL},
@@ -224,6 +227,9 @@ func DeleteRoom(ctx context.Context, d *db.DB, actor audit.Actor, id int64) erro
 	}
 	if racks > 0 {
 		return ruleErr("%s %s còn %d rack, xóa hoặc chuyển rack trước", kind, code, racks)
+	}
+	if err := clustersAt(ctx, tx, "room_id", id, kind+" "+code); err != nil {
+		return err
 	}
 	bl, err := buildingLabel(ctx, tx, bid)
 	if err != nil {
@@ -374,6 +380,9 @@ func UpdateRack(ctx context.Context, d *db.DB, actor audit.Actor, id int64, in R
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE racks SET code = ?, room_id = ?, u_count = ?, power_limit_w = ? WHERE id = ?`,
 		code, nw.RoomID, uCount, limitW, id); err != nil {
+		return err
+	}
+	if err := checkClusterPlacement(ctx, tx); err != nil {
 		return err
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{

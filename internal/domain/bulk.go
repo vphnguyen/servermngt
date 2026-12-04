@@ -804,8 +804,11 @@ SELECT m.member_no, p.port_no FROM connections c
 	}
 	imp.Changed = changed
 
-	// Đổi cụm → cập nhật cờ cảnh báo IP của server đang cắm vào các switch này.
+	// Đổi cụm → switch phải nằm trong vị trí khai báo của cụm mới; cập nhật cờ cảnh báo IP của server đang cắm.
 	if clusterChanged {
+		if err := checkClusterPlacement(ctx, tx); err != nil {
+			return imp, err
+		}
 		ph := strings.TrimSuffix(strings.Repeat("?,", len(sws)), ",")
 		args := make([]any, len(sws))
 		for i, s := range sws {

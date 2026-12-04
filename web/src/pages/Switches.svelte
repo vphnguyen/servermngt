@@ -28,6 +28,7 @@
 
   let query = $state('');
   let cluster = $state('');
+  let kindFilter = $state(''); // Phân loại: LEAF / Optical pair / Management
   let tab = $state('switch'); // switch | clusters
 
   const selected = new SvelteSet();
@@ -91,6 +92,7 @@
     rows
       .filter((r) => inRooms(roomSet, r.room))
       .filter((r) => !cluster || r.cluster === cluster)
+      .filter((r) => !kindFilter || r.kind === kindFilter)
       .filter((r) => matches(r, query, SEARCH_FIELDS))
       .sort((a, b) => naturalCompare(a.cluster, b.cluster) || naturalCompare(a.name, b.name)),
   );
@@ -157,6 +159,12 @@
     <option value="">Tất cả cụm</option>
     {#each clusters as c (c)}
       <option value={c}>Cụm {c}</option>
+    {/each}
+  </select>
+  <select bind:value={kindFilter} aria-label="Lọc theo phân loại">
+    <option value="">Tất cả phân loại</option>
+    {#each KINDS as k (k)}
+      <option value={k}>{k} ({rows.filter((r) => r.kind === k).length})</option>
     {/each}
   </select>
   {#if isAdmin}
