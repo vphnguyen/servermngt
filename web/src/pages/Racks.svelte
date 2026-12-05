@@ -18,11 +18,13 @@
     validFields,
     validFont,
     validSize,
+    usedUnits,
   } from '../lib/racks.js';
   import { loc as locText } from '../lib/settings.svelte.js';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
   import { focusRoom, loadLocations, selectedRooms } from '../lib/location.svelte.js';
-  import { formatPower } from '../lib/text.js';
+  import { canOperate, formatPower } from '../lib/text.js';
+  import PlaceDialog from '../lib/PlaceDialog.svelte';
 
   /** @type {{ user: object, mode: 'grid' | 'wide', focusId: number | null }} */
   let { user, mode, focusId = null } = $props();
@@ -115,6 +117,21 @@
       loading = false;
     }
   });
+
+  // Rack view: nhấp đúp ô U trống → thêm server, điền sẵn rack và U (U thấp nhất của server, ví dụ U4 → U4_7 cho model 4U).
+  const canAdd = $derived(canOperate(user));
+  let adding = $state(null); // { rackId, uStart }
+  let addNotice = $state('');
+
+  async function added(res) {
+    adding = null;
+    addNotice = res?.to ? `Đã thêm server tại ${res.to}` : 'Đã thêm server';
+    try {
+      racks = await api('/api/racks');
+    } catch (err) {
+      error = err.message;
+    }
+  }
 
   // DC/Hall đang hiện (bộ lọc vị trí dùng chung; Tất cả → lần lượt mọi DC/Hall), mỗi DC/Hall chia theo dãy.
   const roomSet = $derived(selectedRooms());
@@ -311,6 +328,7 @@
       <div class="wide-row-racks">
     {#each g.racks as r (r.id)}
       {@const bad = overlappingItems(r.items)}
+      {@const used = usedUnits(r)}
       <section class="rack {powerLevel(r)}" class:focus={r.id === focusId} id="rack-{r.id}" aria-label="Rack {r.code}">
         <header class="rack-head">
           <div class="code">{r.code}</div>
@@ -320,7 +338,20 @@
         </header>
         <div class="rack-body" style:height="{r.uCount * UNIT_PX}px">
           {#each { length: r.uCount } as _, k (k)}
-            <div class="unit" style:top="{k * UNIT_PX}px"><span>{r.uCount - k}</span></div>
+            {@const u = r.uCount - k}
+            {#if canAdd && !used.has(u)}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="unit free"
+                style:top="{k * UNIT_PX}px"
+                title="Nhấp đúp để thêm server từ U{u}"
+                ondblclick={() => ((adding = { rackId: r.id, uStart: u }), (addNotice = ''))}
+              >
+                <span>{u}</span>
+              </div>
+            {:else}
+              <div class="unit" style:top="{k * UNIT_PX}px"><span>{u}</span></div>
+            {/if}
           {/each}
           {#each r.items as it (itemKey(it))}
             {@const top = (r.uCount - (it.uStart + it.uHeight - 1)) * UNIT_PX}
@@ -364,7 +395,12 @@
     <span><i class="sw switch"></i>Switch</span>
     <span><i class="sw bad"></i>Chồng U</span>
     <span><i class="sw glow"></i>Vượt ngưỡng công suất</span>
+    {#if canAdd}<span>Nhấp đúp ô U trống để thêm server</span>{/if}
+    {#if addNotice}<span class="ok" role="status">{addNotice}</span>{/if}
   </div>
+{/if}
+{#if adding}
+  <PlaceDialog mode="create" presetRackId={adding.rackId} presetU={adding.uStart} onClose={() => (adding = null)} onDone={added} />
 {/if}
 
 <style>
@@ -700,6 +736,36 @@
     right: 0;
     height: var(--u);
     border-bottom: 1px dashed color-mix(in srgb, var(--border) 60%, transparent);
+  }
+
+  .unit.free {
+    cursor: copy;
+  }
+
+  .unit.free:hover {
+    background: var(--accent-soft);
+    outline: 1px dashed var(--accent);
+    outline-offset: -1px;
+  }
+
+  .unit.free:hover::after {
+    content: '+';
+    position: absolute;
+    right: 4px;
+    top: 0;
+    line-height: var(--u);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .unit.free:hover span {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .ok {
+    color: var(--ok);
   }
 
   .unit span {

@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { api } from './api.js';
   import Modal from './Modal.svelte';
   import { fitStarts, freeRuns, unitSpan } from './placement.js';
@@ -13,7 +13,8 @@
    *  - restore: khôi phục server thu hồi (quy tắc 7: khai báo lại vị trí; dây, IP khai báo sau)
    * Luôn "Xem tác động" trước, rồi mới "Xác nhận".
    */
-  let { mode, server = null, onClose, onDone } = $props();
+  // presetRackId / presetU: mở từ Rack view (nhấp đúp ô U trống) — điền sẵn rack và U thấp nhất của server.
+  let { mode, server = null, presetRackId = null, presetU = null, onClose, onDone } = $props();
 
   const TITLE = { create: 'Thêm server', move: 'Chuyển server', restore: 'Khôi phục server' };
   const CONFIRM = { create: 'Thêm server', move: 'Xác nhận chuyển', restore: 'Xác nhận khôi phục' };
@@ -21,7 +22,15 @@
   let racks = $state([]);
   let models = $state([]);
   let loadError = $state('');
-  let form = $state({ serial: '', modelId: '', group: '', function: '', note: '', rackId: '', uStart: '' });
+  let form = $state({
+    serial: '',
+    modelId: '',
+    group: '',
+    function: '',
+    note: '',
+    rackId: presetRackId != null ? String(presetRackId) : '',
+    uStart: presetU != null ? String(presetU) : '',
+  });
   let impact = $state(null);
   let busy = $state(false);
   let error = $state('');
@@ -51,9 +60,32 @@
   const groups = $derived(rackGroups(racks)); // Site › Building › DC/Hall
 
   // Chọn rack khác / model khác: gợi ý U trống đầu tiên (từ dưới lên).
+  // U nhấp đúp trong Rack view không đủ chỗ cho model → báo và chọn U trống gần nhất.
+  let presetNote = $state('');
   $effect(() => {
-    if (starts.length && !starts.includes(Number(form.uStart))) form.uStart = String(starts[0]);
+    const list = starts; // chỉ chạy lại khi rack / model đổi, không chạy khi người dùng tự chọn U
+    untrack(() => {
+      presetNote = '';
+      if (!list.length) return;
+      const want = presetU != null && Number(form.rackId) === presetRackId ? presetU : null;
+      if (want != null) {
+        if (list.includes(want)) {
+          form.uStart = String(want);
+        } else {
+          const near = [...list].sort((a, b) => Math.abs(a - want) - Math.abs(b - want) || a - b)[0];
+          presetNote = `Từ U${want} không đủ ${height}U trống liên tiếp, đã chọn U${near}.`;
+          form.uStart = String(near);
+        }
+      } else if (!list.includes(Number(form.uStart))) {
+        form.uStart = String(list[0]);
+      }
+    });
   });
+
+  // Model không vừa U đã chọn sẵn → ghi chú trong danh sách model.
+  function fitsPreset(m) {
+    return !rack || presetU == null || Number(form.rackId) !== presetRackId || fitStarts(rack, m.uHeight, null).includes(presetU);
+  }
 
   // Đổi bất kỳ trường nào → kết quả xem trước không còn đúng.
   $effect(() => {
@@ -130,7 +162,9 @@
           Model
           <select bind:value={form.modelId}>
             <option value="">— chọn model —</option>
-            {#each models as m (m.id)}<option value={String(m.id)}>{m.name} ({m.uHeight}U)</option>{/each}
+            {#each models as m (m.id)}
+              <option value={String(m.id)}>{m.name} ({m.uHeight}U){fitsPreset(m) ? '' : ` — không vừa từ U${presetU}`}</option>
+            {/each}
           </select>
         </label>
         <label>Nhóm <input bind:value={form.group} maxlength="100" /></label>
@@ -165,6 +199,7 @@
           <span class="muted">{mode === 'create' && !form.modelId ? 'Chọn model trước' : 'Chọn rack'}</span>
         {/if}
       </label>
+      {#if presetNote}<p class="warn small full">{presetNote}</p>{/if}
       {#if rack}
         <p class="muted small full">
           U trống: {runs.length ? runs.map((x) => unitSpan(x.from, x.to)).join(', ') : 'không còn'} ·

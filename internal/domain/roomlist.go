@@ -16,7 +16,7 @@ type LocationRoom struct {
 // ListLocations trả về mọi DC/Hall, xếp theo site, building, mã.
 func ListLocations(ctx context.Context, q Querier) ([]LocationRoom, error) {
 	rows, err := q.QueryContext(ctx, `
-SELECT rm.id, rm.code, rm.kind, b.id, b.name, s.id, s.name
+SELECT rm.id, rm.code, rm.kind, b.id, ` + buildingLabelB + `, s.id, s.name
   FROM rooms rm JOIN buildings b ON b.id = rm.building_id JOIN sites s ON s.id = b.site_id
  ORDER BY s.name, b.name, rm.code`)
 	if err != nil {

@@ -128,3 +128,13 @@ export function rackLayout(sizeId, fontId) {
   const fontPx = Math.max(6, Math.round((s.unitPx * pct) / 100));
   return { unitPx: s.unitPx, rackPx: s.rackPx, fontPx, linePx: Math.max(fontPx + 1, Math.round(fontPx * 1.1)) };
 }
+
+/** Các U đang bị chiếm trong rack (server, switch có vị trí U). Dùng để biết ô U nào còn trống. */
+export function usedUnits(rack) {
+  const used = new Set();
+  for (const it of rack.items ?? []) {
+    if (it.uStart == null) continue;
+    for (let u = it.uStart; u < it.uStart + Math.max(it.uHeight, 1); u++) used.add(u);
+  }
+  return used;
+}

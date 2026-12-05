@@ -26,6 +26,8 @@ erDiagram
     int site_id FK
     text name
     int is_default
+    text address "NULL được"
+    text description "NULL được; hiển thị Tên (Mô tả)"
   }
   rooms {
     int id PK
@@ -64,6 +66,7 @@ erDiagram
   server_models {
     int id PK
     text name
+    text description "NULL được"
     int u_height
     int psu_count "NULL được"
     real psu_watt "NULL được"
@@ -75,6 +78,7 @@ erDiagram
     text name
     text kind
     text speed
+    text port_type "NULL được, chọn từ switch_models"
   }
   switch_clusters {
     int id PK
@@ -110,7 +114,9 @@ erDiagram
   switch_models {
     int id PK
     text name
+    text port_type "NULL được: Quang, Đồng..."
     int ports
+    int port_rows "mặc định 2"
     int member_count
     int u_height
   }

@@ -20,6 +20,7 @@
     ['user', 'Người dùng'],
     ['backup', 'Backup'],
     ['import', 'Import Excel'],
+    ['settings', 'Cài đặt'],
   ];
   const TYPE_LABEL = Object.fromEntries(TYPES);
 

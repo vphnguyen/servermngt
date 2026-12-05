@@ -60,7 +60,7 @@ type RoomRow struct {
 // ListRooms trả về mọi DC/Hall kèm số rack và số server đang đặt.
 func ListRooms(ctx context.Context, q Querier) ([]RoomRow, error) {
 	rows, err := q.QueryContext(ctx, `
-SELECT rm.id, rm.code, rm.kind, b.id, b.name, s.id, s.name,
+SELECT rm.id, rm.code, rm.kind, b.id, ` + buildingLabelB + `, s.id, s.name,
        (SELECT count(*) FROM racks k WHERE k.room_id = rm.id),
        (SELECT count(*) FROM servers sv JOIN racks k ON k.id = sv.rack_id WHERE k.room_id = rm.id)
   FROM rooms rm JOIN buildings b ON b.id = rm.building_id JOIN sites s ON s.id = b.site_id
@@ -272,7 +272,7 @@ const rackMaxUsedSQL = `max(
 // ListRackRows trả về mọi rack kèm số thiết bị, xếp theo DC/Hall rồi mã.
 func ListRackRows(ctx context.Context, q Querier) ([]RackRow, error) {
 	rows, err := q.QueryContext(ctx, `
-SELECT k.id, k.code, rm.id, rm.code, b.name, s.name, k.u_count, k.power_limit_w,
+SELECT k.id, k.code, rm.id, rm.code, ` + buildingLabelB + `, s.name, k.u_count, k.power_limit_w,
        (SELECT count(*) FROM servers sv WHERE sv.rack_id = k.id),
        (SELECT count(DISTINCT sm.switch_id) FROM switch_members sm WHERE sm.rack_id = k.id),
        `+rackMaxUsedSQL+`

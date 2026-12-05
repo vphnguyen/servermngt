@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/vphnguyen/servermngt/internal/audit"
 	"github.com/vphnguyen/servermngt/internal/db"
@@ -18,17 +19,20 @@ import (
 
 // ModelPort là một port của model server.
 type ModelPort struct {
-	ID     int64  `json:"id"` // 0 = port mới (khi gửi lên)
-	Name   string `json:"name"`
-	Kind   string `json:"kind"`  // Data | Mgmt
-	Speed  string `json:"speed"` // 25G, 1G...
-	Cables int    `json:"cables"`
+	ID    int64  `json:"id"` // 0 = port mới (khi gửi lên)
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`  // Data | Mgmt
+	Speed string `json:"speed"` // 25G, 1G...
+	// PortType là loại port (quang, đồng...), chọn trong các loại khai báo ở model switch. nil = chưa chọn.
+	PortType *string `json:"portType"`
+	Cables   int     `json:"cables"`
 }
 
 // ServerModelRow là một model server trong màn Settings.
 type ServerModelRow struct {
 	ID          int64       `json:"id"`
 	Name        string      `json:"name"`
+	Description *string     `json:"description"`
 	UHeight     int         `json:"uHeight"`
 	PSUCount    *int        `json:"psuCount"`
 	PSUWatt     *float64    `json:"psuWatt"`
@@ -42,7 +46,7 @@ type ServerModelRow struct {
 // ListServerModels trả về mọi model server kèm port và số server đang dùng.
 func ListServerModels(ctx context.Context, q Querier) ([]ServerModelRow, error) {
 	rows, err := q.QueryContext(ctx, `
-SELECT m.id, m.name, m.u_height, m.psu_count, m.psu_watt, m.load_factor,
+SELECT m.id, m.name, m.description, m.u_height, m.psu_count, m.psu_watt, m.load_factor,
        (SELECT count(*) FROM servers s WHERE s.model_id = m.id),
        (SELECT count(*) FROM servers s WHERE s.model_id = m.id AND s.rack_id IS NOT NULL
            AND coalesce(s.manual_status, '') <> 'Thu hồi')
@@ -54,7 +58,7 @@ SELECT m.id, m.name, m.u_height, m.psu_count, m.psu_watt, m.load_factor,
 	idx := map[int64]int{}
 	for rows.Next() {
 		var m ServerModelRow
-		if err := rows.Scan(&m.ID, &m.Name, &m.UHeight, &m.PSUCount, &m.PSUWatt, &m.LoadFactor,
+		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.UHeight, &m.PSUCount, &m.PSUWatt, &m.LoadFactor,
 			&m.ServerCount, &m.ActiveCount); err != nil {
 			rows.Close()
 			return nil, err
@@ -71,7 +75,7 @@ SELECT m.id, m.name, m.u_height, m.psu_count, m.psu_watt, m.load_factor,
 	}
 
 	rows, err = q.QueryContext(ctx, `
-SELECT p.model_id, p.id, p.name, p.kind, p.speed,
+SELECT p.model_id, p.id, p.name, p.kind, p.speed, p.port_type,
        (SELECT count(*) FROM connections c WHERE c.model_port_id = p.id)
   FROM server_model_ports p
  ORDER BY p.model_id, p.kind = 'Mgmt', length(p.name), p.name`)
@@ -81,7 +85,7 @@ SELECT p.model_id, p.id, p.name, p.kind, p.speed,
 	for rows.Next() {
 		var mid int64
 		var p ModelPort
-		if err := rows.Scan(&mid, &p.ID, &p.Name, &p.Kind, &p.Speed, &p.Cables); err != nil {
+		if err := rows.Scan(&mid, &p.ID, &p.Name, &p.Kind, &p.Speed, &p.PortType, &p.Cables); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -95,12 +99,13 @@ SELECT p.model_id, p.id, p.name, p.kind, p.speed,
 // ServerModelUpdate là dữ liệu sửa model server. Ports là danh sách port mới đầy đủ:
 // port có ID giữ nguyên dây đang cắm; port cũ không còn trong danh sách sẽ bị xóa (gỡ dây).
 type ServerModelUpdate struct {
-	Name       string      `json:"name"`
-	UHeight    int         `json:"uHeight"`
-	PSUCount   *int        `json:"psuCount"`
-	PSUWatt    *float64    `json:"psuWatt"`
-	LoadFactor *float64    `json:"loadFactor"`
-	Ports      []ModelPort `json:"ports"`
+	Name        string      `json:"name"`
+	Description *string     `json:"description"`
+	UHeight     int         `json:"uHeight"`
+	PSUCount    *int        `json:"psuCount"`
+	PSUWatt     *float64    `json:"psuWatt"`
+	LoadFactor  *float64    `json:"loadFactor"`
+	Ports       []ModelPort `json:"ports"`
 }
 
 // RackPowerChange là một rack vượt ngưỡng sau khi sửa model.
@@ -142,6 +147,9 @@ func validateServerModel(req *ServerModelUpdate) error {
 		return err
 	}
 	req.Name = name
+	if req.Description, err = optText(req.Description, "Mô tả", maxDescriptionLen); err != nil {
+		return err
+	}
 	if req.UHeight < 1 || req.UHeight > maxModelU {
 		return ruleErr("Số U phải từ 1 đến %d", maxModelU)
 	}
@@ -180,6 +188,9 @@ func validateServerModel(req *ServerModelUpdate) error {
 		if !speedRe.MatchString(p.Speed) {
 			return ruleErr("Tốc độ port %q không hợp lệ (ví dụ 1G, 10G, 25G)", p.Name)
 		}
+		if p.PortType, err = optText(p.PortType, "Loại port", maxPortTypeLen); err != nil {
+			return err
+		}
 	}
 	if mgmt > 1 {
 		return ruleErr("Model chỉ có tối đa 1 port Mgmt")
@@ -203,6 +214,7 @@ func PreviewServerModel(ctx context.Context, d *db.DB, id int64, req ServerModel
 
 type serverModelOld struct {
 	name                string
+	description         *string
 	uHeight             int
 	psuCount            *int
 	psuWatt, loadFactor *float64
@@ -213,8 +225,8 @@ func serverModelImpact(ctx context.Context, tx *sql.Tx, id int64, req ServerMode
 	imp := ModelImpact{RemovedPorts: []string{}, AddedPorts: []string{}, RacksOver: []RackPowerChange{}, Blocks: []string{}}
 	var old serverModelOld
 	err := tx.QueryRowContext(ctx,
-		`SELECT name, u_height, psu_count, psu_watt, load_factor FROM server_models WHERE id = ?`, id).
-		Scan(&old.name, &old.uHeight, &old.psuCount, &old.psuWatt, &old.loadFactor)
+		`SELECT name, description, u_height, psu_count, psu_watt, load_factor FROM server_models WHERE id = ?`, id).
+		Scan(&old.name, &old.description, &old.uHeight, &old.psuCount, &old.psuWatt, &old.loadFactor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return imp, old, ErrNotFound
 	}
@@ -233,20 +245,23 @@ func serverModelImpact(ctx context.Context, tx *sql.Tx, id int64, req ServerMode
 	// Port cũ và số dây đang cắm.
 	old.ports = map[int64]ModelPort{}
 	rows, err := tx.QueryContext(ctx, `
-SELECT p.id, p.name, p.kind, p.speed, (SELECT count(*) FROM connections c WHERE c.model_port_id = p.id)
+SELECT p.id, p.name, p.kind, p.speed, p.port_type, (SELECT count(*) FROM connections c WHERE c.model_port_id = p.id)
   FROM server_model_ports p WHERE p.model_id = ?`, id)
 	if err != nil {
 		return imp, old, err
 	}
 	for rows.Next() {
 		var p ModelPort
-		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.Speed, &p.Cables); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.Speed, &p.PortType, &p.Cables); err != nil {
 			rows.Close()
 			return imp, old, err
 		}
 		old.ports[p.ID] = p
 	}
 	if err := closeRows(rows); err != nil {
+		return imp, old, err
+	}
+	if err := checkPortTypes(ctx, tx, req.Ports, old.ports); err != nil {
 		return imp, old, err
 	}
 
@@ -261,7 +276,7 @@ SELECT p.id, p.name, p.kind, p.speed, (SELECT count(*) FROM connections c WHERE 
 			return imp, old, ruleErr("Port %q không thuộc model này", p.Name)
 		}
 		kept[p.ID] = true
-		if o.Name != p.Name || o.Kind != p.Kind || o.Speed != p.Speed {
+		if o.Name != p.Name || o.Kind != p.Kind || o.Speed != p.Speed || !eqStrPtr(o.PortType, p.PortType) {
 			imp.Changed = true
 		}
 	}
@@ -291,7 +306,7 @@ SELECT count(*), coalesce(sum(rack_id IS NOT NULL AND coalesce(manual_status, ''
 	if okA {
 		imp.PowerAfterW = &after
 	}
-	if req.Name != old.name || req.UHeight != old.uHeight || okA != okB || before != after ||
+	if req.Name != old.name || !eqStrPtr(req.Description, old.description) || req.UHeight != old.uHeight || okA != okB || before != after ||
 		!eqIntPtr(old.psuCount, req.PSUCount) || !eqFloatPtr(old.psuWatt, req.PSUWatt) || !eqFloatPtr(old.loadFactor, req.LoadFactor) {
 		imp.Changed = true
 	}
@@ -431,11 +446,11 @@ func UpdateServerModel(ctx context.Context, d *db.DB, actor audit.Actor, id int6
 	}
 	for _, p := range req.Ports {
 		if p.ID != 0 {
-			_, err = tx.ExecContext(ctx, `UPDATE server_model_ports SET name = ?, kind = ?, speed = ? WHERE id = ?`,
-				p.Name, p.Kind, p.Speed, p.ID)
+			_, err = tx.ExecContext(ctx, `UPDATE server_model_ports SET name = ?, kind = ?, speed = ?, port_type = ? WHERE id = ?`,
+				p.Name, p.Kind, p.Speed, p.PortType, p.ID)
 		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO server_model_ports(model_id, name, kind, speed) VALUES (?, ?, ?, ?)`,
-				id, p.Name, p.Kind, p.Speed)
+			_, err = tx.ExecContext(ctx, `INSERT INTO server_model_ports(model_id, name, kind, speed, port_type) VALUES (?, ?, ?, ?, ?)`,
+				id, p.Name, p.Kind, p.Speed, p.PortType)
 		}
 		if err != nil {
 			return imp, err
@@ -444,8 +459,8 @@ func UpdateServerModel(ctx context.Context, d *db.DB, actor audit.Actor, id int6
 
 	// 3. Thông số model.
 	if _, err := tx.ExecContext(ctx, `
-UPDATE server_models SET name = ?, u_height = ?, psu_count = ?, psu_watt = ?, load_factor = ? WHERE id = ?`,
-		req.Name, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor, id); err != nil {
+UPDATE server_models SET name = ?, description = ?, u_height = ?, psu_count = ?, psu_watt = ?, load_factor = ? WHERE id = ?`,
+		req.Name, req.Description, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor, id); err != nil {
 		return imp, err
 	}
 
@@ -475,18 +490,25 @@ UPDATE server_models SET name = ?, u_height = ?, psu_count = ?, psu_watt = ?, lo
 	// 5. Lịch sử của model.
 	oldPorts := make([]string, 0, len(old.ports))
 	for _, p := range old.ports {
-		oldPorts = append(oldPorts, fmt.Sprintf("%s %s %s", p.Name, p.Kind, p.Speed))
+		oldPorts = append(oldPorts, portLabel(p))
 	}
 	sort.Strings(oldPorts)
 	newPorts := make([]string, 0, len(req.Ports))
 	for _, p := range req.Ports {
-		newPorts = append(newPorts, fmt.Sprintf("%s %s %s", p.Name, p.Kind, p.Speed))
+		newPorts = append(newPorts, portLabel(p))
 	}
 	sort.Strings(newPorts)
+	oldSnap := modelSnapshot(old.name, old.uHeight, old.psuCount, old.psuWatt, old.loadFactor, oldPorts)
+	newSnap := modelSnapshot(req.Name, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor, newPorts)
+	if old.description != nil {
+		oldSnap["mô tả"] = *old.description
+	}
+	if req.Description != nil {
+		newSnap["mô tả"] = *req.Description
+	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "server_model", ObjectID: &id, Action: "Sửa model server",
-		Old: modelSnapshot(old.name, old.uHeight, old.psuCount, old.psuWatt, old.loadFactor, oldPorts),
-		New: modelSnapshot(req.Name, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor, newPorts),
+		Old: oldSnap, New: newSnap,
 	}); err != nil {
 		return imp, err
 	}
@@ -505,6 +527,88 @@ func modelSnapshot(name string, u int, psu *int, watt, factor *float64, ports []
 		m["hệ số tải"] = *factor
 	}
 	return m
+}
+
+// portLabel là một port trong lịch sử model: "port0 Data 25G Quang".
+func portLabel(p ModelPort) string {
+	s := fmt.Sprintf("%s %s %s", p.Name, p.Kind, p.Speed)
+	if p.PortType != nil {
+		s += " " + *p.PortType
+	}
+	return s
+}
+
+const (
+	maxPortTypeLen    = 40
+	maxDescriptionLen = 500
+)
+
+// optText chuẩn hóa ô chữ không bắt buộc: cắt khoảng trắng, rỗng → nil, kiểm độ dài.
+func optText(s *string, what string, limit int) (*string, error) {
+	if s == nil {
+		return nil, nil
+	}
+	v := strings.TrimSpace(*s)
+	if v == "" {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(v) > limit {
+		return nil, ruleErr("%s dài quá %d ký tự", what, limit)
+	}
+	return &v, nil
+}
+
+// PortTypes trả về các loại port đã khai báo ở model switch (không phân biệt hoa thường khi so trùng).
+func PortTypes(ctx context.Context, q Querier) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `
+SELECT min(port_type) FROM switch_models WHERE port_type IS NOT NULL
+ GROUP BY lower(port_type) ORDER BY lower(port_type)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// checkPortTypes: loại port của model server phải là loại đã có ở model switch (không nhập tay).
+// Port cũ giữ nguyên loại thì cho qua (loại đó có thể đã bị đổi tên ở model switch).
+// Loại được ghi theo đúng cách viết ở model switch.
+func checkPortTypes(ctx context.Context, q Querier, ports []ModelPort, old map[int64]ModelPort) error {
+	types, err := PortTypes(ctx, q)
+	if err != nil {
+		return err
+	}
+	known := make(map[string]string, len(types))
+	for _, t := range types {
+		known[strings.ToLower(t)] = t
+	}
+	for i := range ports {
+		p := &ports[i]
+		if p.PortType == nil {
+			continue
+		}
+		if t, ok := known[strings.ToLower(*p.PortType)]; ok {
+			p.PortType = &t
+			continue
+		}
+		if o, ok := old[p.ID]; ok && p.ID != 0 && eqStrPtr(o.PortType, p.PortType) {
+			continue
+		}
+		return ruleErr("Loại port %q của %q chưa có ở model switch nào", *p.PortType, p.Name)
+	}
+	return nil
+}
+
+func eqStrPtr(a, b *string) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
 func eqIntPtr(a, b *int) bool {
@@ -620,19 +724,21 @@ func UnitConflicts(items []UnitItem, target func(UnitItem) bool, newHeight int) 
 
 // SwitchModelRow là một model switch trong màn Settings.
 type SwitchModelRow struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	Ports       int    `json:"ports"`
-	MemberCount int    `json:"memberCount"`
-	UHeight     int    `json:"uHeight"`
-	SwitchCount int    `json:"switchCount"`
-	PortsUsed   int    `json:"portsUsed"` // số port đang có dây trên mọi switch dùng model
+	ID          int64   `json:"id"`
+	Name        string  `json:"name"`
+	PortType    *string `json:"portType"` // loại port: quang, đồng... nil = chưa khai báo
+	PortRows    int     `json:"portRows"` // số hàng port khi vẽ mặt switch
+	Ports       int     `json:"ports"`
+	MemberCount int     `json:"memberCount"`
+	UHeight     int     `json:"uHeight"`
+	SwitchCount int     `json:"switchCount"`
+	PortsUsed   int     `json:"portsUsed"` // số port đang có dây trên mọi switch dùng model
 }
 
 // ListSwitchModels trả về mọi model switch kèm số switch đang dùng.
 func ListSwitchModels(ctx context.Context, q Querier) ([]SwitchModelRow, error) {
 	rows, err := q.QueryContext(ctx, `
-SELECT m.id, m.name, m.ports, m.member_count, m.u_height,
+SELECT m.id, m.name, m.port_type, m.port_rows, m.ports, m.member_count, m.u_height,
        (SELECT count(*) FROM switches s WHERE s.model_id = m.id),
        (SELECT count(*) FROM connections c
           JOIN switch_ports p ON p.id = c.switch_port_id
@@ -647,7 +753,7 @@ SELECT m.id, m.name, m.ports, m.member_count, m.u_height,
 	out := []SwitchModelRow{}
 	for rows.Next() {
 		var m SwitchModelRow
-		if err := rows.Scan(&m.ID, &m.Name, &m.Ports, &m.MemberCount, &m.UHeight, &m.SwitchCount, &m.PortsUsed); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.PortType, &m.PortRows, &m.Ports, &m.MemberCount, &m.UHeight, &m.SwitchCount, &m.PortsUsed); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -658,12 +764,31 @@ SELECT m.id, m.name, m.ports, m.member_count, m.u_height,
 // SwitchModelUpdate là dữ liệu sửa model switch. Số member không sửa ở đây
 // (cần khai báo vị trí member mới trên rack).
 type SwitchModelUpdate struct {
-	Name    string `json:"name"`
-	Ports   int    `json:"ports"`
-	UHeight int    `json:"uHeight"`
+	Name     string  `json:"name"`
+	PortType *string `json:"portType"` // nhập tay; trùng loại có sẵn (khác hoa thường) thì dùng cách viết có sẵn
+	PortRows int     `json:"portRows"` // 1..8; 0 = mặc định 2
+	Ports    int     `json:"ports"`
+	UHeight  int     `json:"uHeight"`
 }
 
 const maxSwitchPorts = 256
+
+// samePortType: loại port nhập tay trùng loại đã có (không phân biệt hoa thường) → dùng cách viết đã có.
+func samePortType(ctx context.Context, q *sql.Tx, t *string, selfID int64) (*string, error) {
+	if t == nil {
+		return nil, nil
+	}
+	var existing string
+	err := q.QueryRowContext(ctx, `
+SELECT port_type FROM switch_models WHERE lower(port_type) = lower(?) AND id <> ? ORDER BY id LIMIT 1`, *t, selfID).Scan(&existing)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &existing, nil
+}
 
 func validateSwitchModel(req *SwitchModelUpdate) error {
 	name, err := cleanName(req.Name, "model")
@@ -671,6 +796,15 @@ func validateSwitchModel(req *SwitchModelUpdate) error {
 		return err
 	}
 	req.Name = name
+	if req.PortType, err = optText(req.PortType, "Loại switch", maxPortTypeLen); err != nil {
+		return err
+	}
+	if req.PortRows == 0 {
+		req.PortRows = 2
+	}
+	if req.PortRows < 1 || req.PortRows > 8 {
+		return ruleErr("Số hàng port phải từ 1 đến 8")
+	}
 	if req.Ports < 1 || req.Ports > maxSwitchPorts {
 		return ruleErr("Số port mỗi member phải từ 1 đến %d", maxSwitchPorts)
 	}
@@ -682,14 +816,16 @@ func validateSwitchModel(req *SwitchModelUpdate) error {
 
 type switchModelOld struct {
 	name           string
+	portType       *string
+	portRows       int
 	ports, uHeight int
 }
 
-func switchModelImpact(ctx context.Context, tx *sql.Tx, id int64, req SwitchModelUpdate) (ModelImpact, switchModelOld, error) {
+func switchModelImpact(ctx context.Context, tx *sql.Tx, id int64, req *SwitchModelUpdate) (ModelImpact, switchModelOld, error) {
 	imp := ModelImpact{RemovedPorts: []string{}, AddedPorts: []string{}, RacksOver: []RackPowerChange{}, Blocks: []string{}}
 	var old switchModelOld
-	err := tx.QueryRowContext(ctx, `SELECT name, ports, u_height FROM switch_models WHERE id = ?`, id).
-		Scan(&old.name, &old.ports, &old.uHeight)
+	err := tx.QueryRowContext(ctx, `SELECT name, port_type, port_rows, ports, u_height FROM switch_models WHERE id = ?`, id).
+		Scan(&old.name, &old.portType, &old.portRows, &old.ports, &old.uHeight)
 	if errors.Is(err, sql.ErrNoRows) {
 		return imp, old, ErrNotFound
 	}
@@ -703,7 +839,11 @@ func switchModelImpact(ctx context.Context, tx *sql.Tx, id int64, req SwitchMode
 	if dup > 0 {
 		return imp, old, ruleErr("Đã có model tên %q", req.Name)
 	}
-	imp.Changed = req.Name != old.name || req.Ports != old.ports || req.UHeight != old.uHeight
+	if req.PortType, err = samePortType(ctx, tx, req.PortType, id); err != nil {
+		return imp, old, err
+	}
+	imp.Changed = req.Name != old.name || req.Ports != old.ports || req.UHeight != old.uHeight ||
+		!eqStrPtr(req.PortType, old.portType) || req.PortRows != old.portRows
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM switches WHERE model_id = ?`, id).Scan(&imp.Switches); err != nil {
 		return imp, old, err
 	}
@@ -768,7 +908,7 @@ func PreviewSwitchModel(ctx context.Context, d *db.DB, id int64, req SwitchModel
 		return ModelImpact{}, err
 	}
 	defer tx.Rollback()
-	imp, _, err := switchModelImpact(ctx, tx, id, req)
+	imp, _, err := switchModelImpact(ctx, tx, id, &req)
 	return imp, err
 }
 
@@ -784,7 +924,7 @@ func UpdateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, id int6
 	}
 	defer tx.Rollback()
 
-	imp, old, err := switchModelImpact(ctx, tx, id, req)
+	imp, old, err := switchModelImpact(ctx, tx, id, &req)
 	if err != nil {
 		return imp, err
 	}
@@ -818,16 +958,24 @@ UPDATE switch_members SET u_height = ? WHERE switch_id IN (SELECT id FROM switch
 			return imp, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE switch_models SET name = ?, ports = ?, u_height = ? WHERE id = ?`,
-		req.Name, req.Ports, req.UHeight, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE switch_models SET name = ?, port_type = ?, port_rows = ?, ports = ?, u_height = ? WHERE id = ?`,
+		req.Name, req.PortType, req.PortRows, req.Ports, req.UHeight, id); err != nil {
 		return imp, err
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "switch_model", ObjectID: &id, Action: "Sửa model switch",
-		Old: map[string]any{"tên": old.name, "port mỗi member": old.ports, "U": old.uHeight},
-		New: map[string]any{"tên": req.Name, "port mỗi member": req.Ports, "U": req.UHeight},
+		Old: switchModelSnapshot(old.name, old.portType, old.portRows, old.ports, old.uHeight),
+		New: switchModelSnapshot(req.Name, req.PortType, req.PortRows, req.Ports, req.UHeight),
 	}); err != nil {
 		return imp, err
 	}
 	return imp, tx.Commit()
+}
+
+func switchModelSnapshot(name string, portType *string, portRows, ports, u int) map[string]any {
+	m := map[string]any{"tên": name, "port mỗi member": ports, "hàng port": portRows, "U": u}
+	if portType != nil {
+		m["loại"] = *portType
+	}
+	return m
 }

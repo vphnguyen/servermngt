@@ -23,6 +23,7 @@ var ObjectTypeLabels = map[string]string{
 	"backup":       "Backup",
 	"import":       "Import Excel",
 	"issue":        "Cần chuẩn hóa",
+	"settings":     "Cài đặt",
 }
 
 // HistoryEntry là một dòng trong màn lịch sử toàn hệ thống.

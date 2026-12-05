@@ -1,6 +1,7 @@
 <script>
   import { api } from '../lib/api.js';
   import ThemeToggle from '../lib/ThemeToggle.svelte';
+  import { app } from '../lib/appname.svelte.js';
 
   let { onLogin } = $props();
 
@@ -28,7 +29,7 @@
 <div class="page">
   <div class="theme"><ThemeToggle /></div>
   <form class="card" onsubmit={submit}>
-    <h1>ServerMNGT</h1>
+    <h1>{app.name}</h1>
     <p class="muted">Quản lý server, rack, switch và IP</p>
 
     <label>

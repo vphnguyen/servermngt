@@ -237,13 +237,19 @@ func DeleteSite(ctx context.Context, d *db.DB, actor audit.Actor, id int64) erro
 
 // BuildingCreate là dữ liệu thêm building.
 type BuildingCreate struct {
-	SiteID int64  `json:"siteId"`
-	Name   string `json:"name"`
+	SiteID      int64   `json:"siteId"`
+	Name        string  `json:"name"`
+	Address     *string `json:"address"`
+	Description *string `json:"description"`
 }
 
 // CreateBuilding thêm building vào một site. Trả về id.
 func CreateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, req BuildingCreate) (int64, error) {
 	name, err := cleanName(req.Name, "building")
+	if err != nil {
+		return 0, err
+	}
+	address, description, err := cleanBuildingInfo(req.Address, req.Description)
 	if err != nil {
 		return 0, err
 	}
@@ -267,7 +273,8 @@ func CreateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, req Buildi
 	if dup > 0 {
 		return 0, ruleErr("Site này đã có building tên %q", name)
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO buildings(site_id, name) VALUES (?, ?)`, req.SiteID, name)
+	res, err := tx.ExecContext(ctx, `INSERT INTO buildings(site_id, name, address, description) VALUES (?, ?, ?, ?)`,
+		req.SiteID, name, address, description)
 	if err != nil {
 		return 0, err
 	}
@@ -277,7 +284,7 @@ func CreateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, req Buildi
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "building", ObjectID: &id, Action: "Thêm building",
-		New: map[string]any{"tên": name, "site": siteName},
+		New: buildingSnapshot(name, siteName, address, description),
 	}); err != nil {
 		return 0, err
 	}

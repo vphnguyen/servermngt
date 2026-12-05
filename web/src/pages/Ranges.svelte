@@ -283,6 +283,7 @@
     parent={adding.parent ?? ''}
     link={adding.link ?? ''}
     vlan={adding.vlan ?? ''}
+    ranges={rows}
     onClose={() => (adding = null)}
     onDone={(res) => { adding = null; saved(res, 'thêm subnet'); }}
   />

@@ -12,7 +12,7 @@
   let query = $state('');
   let notice = $state('');
 
-  let editing = $state(null); // { id, name, ports, uHeight }
+  let editing = $state(null); // { id, name, portType, ports, uHeight }
   let impact = $state(null);
   let busy = $state(false);
   let editError = $state('');
@@ -30,11 +30,16 @@
   onMount(load);
 
   const rows = $derived(
-    models.filter((m) => matches(m, query, ['name'])).sort((a, b) => naturalCompare(a.name, b.name)),
+    models.filter((m) => matches(m, query, ['name', 'portType'])).sort((a, b) => naturalCompare(a.name, b.name)),
+  );
+
+  // Loại switch đã có → gợi ý khi nhập (vẫn gõ được loại mới).
+  const portTypes = $derived(
+    [...new Map(models.filter((m) => m.portType).map((m) => [m.portType.toLowerCase(), m.portType])).values()].sort(naturalCompare),
   );
 
   function edit(m) {
-    editing = { id: m.id, name: m.name, ports: m.ports, uHeight: m.uHeight };
+    editing = { id: m.id, name: m.name, portType: m.portType ?? '', portRows: m.portRows ?? 2, ports: m.ports, uHeight: m.uHeight };
     impact = null;
     editError = '';
     notice = '';
@@ -46,7 +51,13 @@
     editError = '';
   }
 
-  const body = () => ({ name: editing.name, ports: Number(editing.ports), uHeight: Number(editing.uHeight) });
+  const body = () => ({
+    name: editing.name,
+    portType: editing.portType.trim() || null,
+    ports: Number(editing.ports),
+    portRows: Number(editing.portRows),
+    uHeight: Number(editing.uHeight),
+  });
 
   async function preview() {
     busy = true;
@@ -81,7 +92,7 @@
   }
 
   function startNew() {
-    editing = { id: 0, name: '', ports: 48, memberCount: 1, uHeight: 1 };
+    editing = { id: 0, name: '', portType: '', portRows: 2, ports: 48, memberCount: 1, uHeight: 1 };
     impact = null;
     editError = '';
     notice = '';
@@ -140,7 +151,9 @@
       <thead>
         <tr>
           <th>Tên model</th>
+          <th>Loại</th>
           <th class="num">Port / member</th>
+          <th class="num" title="Số hàng port khi vẽ mặt switch">Hàng port</th>
           <th class="num">Member</th>
           <th class="num">U / member</th>
           <th class="num">Switch</th>
@@ -155,7 +168,11 @@
               <!-- svelte-ignore a11y_autofocus -->
               <input class="w-name" aria-label="Tên model mới" placeholder="Tên model" maxlength="100" bind:value={editing.name} onkeydown={onKey} autofocus />
             </td>
+            <td>
+              <input class="w-type" list="switch-port-types" aria-label="Loại switch" placeholder="Quang, Đồng…" maxlength="40" bind:value={editing.portType} onkeydown={onKey} />
+            </td>
             <td class="num"><input class="w-num" type="number" min="1" max="256" aria-label="Số port mỗi member" bind:value={editing.ports} onkeydown={onKey} /></td>
+            <td class="num"><input class="w-num" type="number" min="1" max="8" aria-label="Số hàng port" bind:value={editing.portRows} onkeydown={onKey} /></td>
             <td class="num"><input class="w-num" type="number" min="1" max="8" aria-label="Số member" bind:value={editing.memberCount} onkeydown={onKey} /></td>
             <td class="num"><input class="w-num" type="number" min="1" max="10" aria-label="Số U mỗi member" bind:value={editing.uHeight} onkeydown={onKey} /></td>
             <td colspan="2" class="muted">Model mới</td>
@@ -164,12 +181,12 @@
               <button disabled={busy} onclick={cancel}>Hủy</button>
             </td>
           </tr>
-          {#if editError}<tr class="editing-info"><td colspan="7"><div class="error-box" role="alert">{editError}</div></td></tr>{/if}
+          {#if editError}<tr class="editing-info"><td colspan="9"><div class="error-box" role="alert">{editError}</div></td></tr>{/if}
         {/if}
         {#if loading}
-          <tr><td colspan="7" class="empty">Đang tải…</td></tr>
+          <tr><td colspan="9" class="empty">Đang tải…</td></tr>
         {:else if rows.length === 0}
-          <tr><td colspan="7" class="empty">Không có model nào khớp</td></tr>
+          <tr><td colspan="9" class="empty">Không có model nào khớp</td></tr>
         {:else}
           {#each rows as m (m.id)}
             {#if editing?.id === m.id}
@@ -177,8 +194,14 @@
                 <td>
                   <input class="w-name" aria-label="Tên model" maxlength="100" bind:value={editing.name} oninput={() => (impact = null)} onkeydown={onKey} />
                 </td>
+                <td>
+                  <input class="w-type" list="switch-port-types" aria-label="Loại switch" placeholder="Quang, Đồng…" maxlength="40" bind:value={editing.portType} oninput={() => (impact = null)} onkeydown={onKey} />
+                </td>
                 <td class="num">
                   <input class="w-num" type="number" min="1" max="256" aria-label="Số port mỗi member" bind:value={editing.ports} oninput={() => (impact = null)} onkeydown={onKey} />
+                </td>
+                <td class="num">
+                  <input class="w-num" type="number" min="1" max="8" aria-label="Số hàng port" bind:value={editing.portRows} oninput={() => (impact = null)} onkeydown={onKey} />
                 </td>
                 <td class="num" title="Số member không sửa ở đây (cần khai báo vị trí member trên rack)">{m.memberCount}</td>
                 <td class="num">
@@ -197,7 +220,7 @@
               </tr>
               {#if editError || impact}
                 <tr class="editing-info">
-                  <td colspan="7">
+                  <td colspan="9">
                     {#if editError}<div class="error-box" role="alert">{editError}</div>{/if}
                     {#if impact}<ImpactBox {impact} kind="switch" />{/if}
                   </td>
@@ -206,7 +229,9 @@
             {:else}
               <tr>
                 <td>{m.name}</td>
+                <td>{#if m.portType}<span class="badge">{m.portType}</span>{:else}<span class="muted">—</span>{/if}</td>
                 <td class="num">{m.ports}</td>
+                <td class="num">{m.portRows}</td>
                 <td class="num">{m.memberCount}</td>
                 <td class="num">{m.uHeight}U</td>
                 <td class="num">{m.switchCount}</td>
@@ -230,7 +255,7 @@
               </tr>
               {#if confirming === m.id}
                 <tr class="confirm-row">
-                  <td colspan="7">
+                  <td colspan="9">
                     Xóa model <b>{m.name}</b>? Không có switch nào dùng model này.
                     {#if editError}<div class="err" role="alert">{editError}</div>{/if}
                   </td>
@@ -242,7 +267,11 @@
       </tbody>
     </table>
   </div>
+  <datalist id="switch-port-types">
+    {#each portTypes as t (t)}<option value={t}></option>{/each}
+  </datalist>
   <p class="muted small hint">
+    Loại switch (quang, đồng…) nhập tay hoặc chọn loại có sẵn; port của model server chọn trong các loại này, và khi cắm dây chỉ hiện switch cùng loại.
     Giảm số port bị chặn nếu port bị bỏ đang có dây; đổi số U bị chặn nếu làm chồng U trong rack. Mọi thay đổi được ghi lịch sử.
   </p>
 {/if}
@@ -270,6 +299,10 @@
 
   .w-name {
     width: 220px;
+  }
+
+  .w-type {
+    width: 130px;
   }
 
   .w-num {

@@ -45,7 +45,7 @@ SELECT c.id, c.name, c.note,
           JOIN switch_members m ON m.switch_id = s.id
           JOIN racks rk ON rk.id = m.rack_id
           JOIN rooms rm ON rm.id = rk.room_id WHERE s.cluster_id = c.id),
-       cs.id, cs.name, cb.id, cb.name, crm.id, crm.code
+       cs.id, cs.name, cb.id, ` + buildingLabelCB + `, crm.id, crm.code
   FROM switch_clusters c `+clusterLocationSQL)
 	if err != nil {
 		return nil, err

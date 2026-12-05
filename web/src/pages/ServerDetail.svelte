@@ -215,7 +215,7 @@
           {#if connecting === p.modelPortId}
             <tr class="form-row">
               <td colspan="7">
-                <ConnectForm serverId={id} port={p} onDone={done} onCancel={() => (connecting = null)} />
+                <ConnectForm serverId={id} buildingId={srv.buildingId} port={p} onDone={done} onCancel={() => (connecting = null)} />
               </td>
             </tr>
           {/if}

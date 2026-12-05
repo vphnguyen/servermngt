@@ -232,3 +232,29 @@ export function childPreset(r, rows) {
     r.link === 'Cluster' ? (r.cluster ?? '') : r.link === 'Unlinked' ? 'Chưa gắn' : ''; // Master Subnet, Anycast: chọn lại
   return { cidr, parent: r.cidr, kind: r.kind, link, vlan: link && r.vlanNo ? String(r.vlanNo) : '' };
 }
+
+/**
+ * Gợi ý CIDR cho subnet con, chia theo prefix (giống phpIPAM): mỗi prefix từ /(mẹ+1) tới /maxBits
+ * liệt kê các khối trống (không chồng subnet con đã có), tối đa `perPrefix` khối; `total` = tổng số khối trống.
+ * Prefix không còn khối trống thì bỏ.
+ * @returns {{ bits: number, total: number, blocks: string[] }[]}
+ */
+export function freeBlocksByPrefix(parentCidr, childCidrs, { maxBits = 30, perPrefix = 32 } = {}) {
+  const pBits = Number(String(parentCidr).split('/')[1]);
+  if (!Number.isInteger(pBits) || pBits >= 32) return [];
+  const gaps = childGaps(parentCidr, childCidrs);
+  const out = [];
+  for (let bits = pBits + 1; bits <= Math.max(maxBits, pBits + 1) && bits <= 32; bits++) {
+    const size = 2 ** (32 - bits);
+    let total = 0;
+    const blocks = [];
+    for (const g of gaps) {
+      const n = Math.floor((g.end + 1) / size) - Math.ceil(g.start / size);
+      if (n <= 0) continue;
+      total += n;
+      if (blocks.length < perPrefix) blocks.push(...blocksOfSize(g.start, g.end, bits, perPrefix - blocks.length));
+    }
+    if (total > 0) out.push({ bits, total, blocks });
+  }
+  return out;
+}

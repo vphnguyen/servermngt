@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, UNAUTHORIZED_EVENT } from './lib/api.js';
   import ThemeToggle from './lib/ThemeToggle.svelte';
+  import { app, loadAppName } from './lib/appname.svelte.js';
   import Login from './pages/Login.svelte';
   import Racks from './pages/Racks.svelte';
   import Ranges from './pages/Ranges.svelte';
@@ -43,6 +44,8 @@
     return { page: pages.find((p) => p.hash === h)?.id ?? 'overview', id: null };
   }
 
+  onMount(loadAppName);
+
   onMount(() => {
     const onHash = () => (route = parseHash());
     const onUnauthorized = () => (user = null);
@@ -75,7 +78,7 @@
   <Login onLogin={(u) => (user = u)} />
 {:else}
   <header>
-    <div class="brand">ServerMNGT</div>
+    <a class="brand" href="#/" title="Về Tổng quan">{app.name}</a>
     <nav aria-label="Màn hình">
       {#each pages as p (p.id)}
         <a href={p.hash} class:active={page === p.id} aria-current={page === p.id ? 'page' : undefined}>
@@ -143,6 +146,9 @@
   .brand {
     font-weight: 700;
     font-size: 16px;
+    color: inherit;
+    text-decoration: none;
+    white-space: nowrap;
   }
 
   nav {

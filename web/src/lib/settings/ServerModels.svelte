@@ -19,9 +19,16 @@
   let formError = $state('');
   let editorEl = $state();
 
+  // Loại port chỉ chọn trong các loại đã khai báo ở model switch (không nhập tay).
+  let portTypes = $state([]);
+
   async function load() {
     try {
-      models = await api('/api/models/servers');
+      const [list, switchModels] = await Promise.all([api('/api/models/servers'), api('/api/models/switches')]);
+      models = list;
+      const byKey = new Map();
+      for (const m of switchModels) if (m.portType) byKey.set(m.portType.toLowerCase(), m.portType);
+      portTypes = [...byKey.values()].sort(naturalCompare);
       error = '';
     } catch (err) {
       error = err.message;
@@ -32,18 +39,19 @@
   onMount(load);
 
   const rows = $derived(
-    models.filter((m) => matches(m, query, ['name'])).sort((a, b) => naturalCompare(a.name, b.name)),
+    models.filter((m) => matches(m, query, ['name', 'description'])).sort((a, b) => naturalCompare(a.name, b.name)),
   );
 
   async function edit(m) {
     form = {
       id: m.id,
       name: m.name,
+      description: m.description ?? '',
       uHeight: m.uHeight,
       psuCount: m.psuCount ?? '',
       psuWatt: m.psuWatt ?? '',
       loadPct: m.loadFactor != null ? Math.round(m.loadFactor * 1000) / 10 : '',
-      ports: m.ports.map((p) => ({ ...p })),
+      ports: m.ports.map((p) => ({ ...p, portType: p.portType ?? '' })),
       serverCount: m.serverCount,
     };
     impact = null;
@@ -57,14 +65,15 @@
     form = {
       id: 0,
       name: '',
+      description: '',
       uHeight: 1,
       psuCount: '',
       psuWatt: '',
       loadPct: '',
       ports: [
-        { id: 0, name: 'port0', kind: 'Data', speed: '25G', cables: 0 },
-        { id: 0, name: 'port1', kind: 'Data', speed: '25G', cables: 0 },
-        { id: 0, name: 'mgmt', kind: 'Mgmt', speed: '1G', cables: 0 },
+        { id: 0, name: 'port0', kind: 'Data', speed: '25G', portType: '', cables: 0 },
+        { id: 0, name: 'port1', kind: 'Data', speed: '25G', portType: '', cables: 0 },
+        { id: 0, name: 'mgmt', kind: 'Mgmt', speed: '1G', portType: '', cables: 0 },
       ],
       serverCount: 0,
     };
@@ -119,8 +128,9 @@
     while (used.has(`port${n}`)) n++;
     const data = form.ports.filter((p) => p.kind === 'Data');
     const speed = data[data.length - 1]?.speed ?? '25G';
+    const portType = data[data.length - 1]?.portType ?? '';
     const at = form.ports.findIndex((p) => p.kind === 'Mgmt');
-    const port = { id: 0, name: `port${n}`, kind: 'Data', speed, cables: 0 };
+    const port = { id: 0, name: `port${n}`, kind: 'Data', speed, portType, cables: 0 };
     if (at < 0) form.ports.push(port);
     else form.ports.splice(at, 0, port);
     impact = null;
@@ -187,11 +197,12 @@
       <label>Số PSU<input type="number" min="0" max="16" placeholder="chưa có" bind:value={form.psuCount} oninput={() => (impact = null)} /></label>
       <label>W / PSU<input type="number" min="0" step="1" placeholder="chưa có" bind:value={form.psuWatt} oninput={() => (impact = null)} /></label>
       <label>Hệ số tải (%)<input type="number" min="0" max="100" step="0.1" placeholder="chưa có" bind:value={form.loadPct} oninput={() => (impact = null)} /></label>
+      <label class="desc">Mô tả<input maxlength="500" placeholder="không bắt buộc" bind:value={form.description} oninput={() => (impact = null)} /></label>
     </div>
 
     <table class="ports">
       <thead>
-        <tr><th>Port</th><th>Loại</th><th>Tốc độ</th><th class="num">Dây đang cắm</th><th></th></tr>
+        <tr><th>Port</th><th>Loại</th><th>Tốc độ</th><th>Loại port</th><th class="num">Dây đang cắm</th><th></th></tr>
       </thead>
       <tbody>
         {#each form.ports as p, i (p.id || `new-${i}`)}
@@ -204,6 +215,15 @@
               </select>
             </td>
             <td><input class="w-speed" aria-label="Tốc độ" placeholder="25G" bind:value={p.speed} oninput={() => (impact = null)} /></td>
+            <td>
+              <select aria-label="Loại port {p.name}" bind:value={p.portType} onchange={() => (impact = null)}>
+                <option value="">— chưa chọn —</option>
+                {#each portTypes as t (t)}<option value={t}>{t}</option>{/each}
+                {#if p.portType && !portTypes.some((t) => t.toLowerCase() === p.portType.toLowerCase())}
+                  <option value={p.portType}>{p.portType} (không còn ở model switch)</option>
+                {/if}
+              </select>
+            </td>
             <td class="num">
               {#if p.id === 0}<span class="badge accent">mới</span>{:else if p.cables > 0}<span class="warn">{p.cables}</span>{:else}<span class="muted">0</span>{/if}
             </td>
@@ -220,6 +240,9 @@
       </tbody>
     </table>
     <button onclick={addPort}>+ Thêm port</button>
+    {#if portTypes.length === 0}
+      <p class="muted small">Chưa có loại port nào: khai báo loại (quang, đồng…) ở tab Model switch trước.</p>
+    {/if}
 
     {#if formError}<div class="error-box" role="alert">{formError}</div>{/if}
     {#if impact}<ImpactBox {impact} />{/if}
@@ -248,6 +271,7 @@
       <thead>
         <tr>
           <th>Tên model</th>
+          <th>Mô tả</th>
           <th class="num">U</th>
           <th class="num">PSU</th>
           <th class="num">W/PSU</th>
@@ -261,14 +285,15 @@
       </thead>
       <tbody>
         {#if loading}
-          <tr><td colspan="10" class="empty">Đang tải…</td></tr>
+          <tr><td colspan="11" class="empty">Đang tải…</td></tr>
         {:else if rows.length === 0}
-          <tr><td colspan="10" class="empty">Không có model nào khớp</td></tr>
+          <tr><td colspan="11" class="empty">Không có model nào khớp</td></tr>
         {:else}
           {#each rows as m (m.id)}
             {@const ps = portSummary(m.ports)}
             <tr class:selected={form?.id === m.id}>
               <td>{m.name}</td>
+              <td class="desc-cell" title={m.description ?? ''}>{m.description ?? ''}</td>
               <td class="num">{m.uHeight}U</td>
               <td class="num">{m.psuCount ?? '—'}</td>
               <td class="num">{m.psuWatt != null ? `${m.psuWatt} W` : '—'}</td>
@@ -298,7 +323,7 @@
             </tr>
             {#if confirming === m.id}
               <tr class="confirm-row">
-                <td colspan="10">
+                <td colspan="11">
                   Xóa model <b>{m.name}</b>? Không có server nào dùng model này.
                   {#if deleteError}<div class="err" role="alert">{deleteError}</div>{/if}
                 </td>
@@ -430,5 +455,15 @@
   .warn {
     color: var(--warn);
     font-weight: 600;
+  }
+  .desc-cell {
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .grid label.desc input {
+    width: 320px;
   }
 </style>

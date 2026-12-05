@@ -4,12 +4,13 @@
   import Modal from '../Modal.svelte';
   import SaveResult from './SaveResult.svelte';
   import { createRow, LINK_ANYCAST, LINK_PARENT, LINK_UNLINKED, RANGE_STATUSES } from './rangeForm.js';
+  import { freeBlocksByPrefix } from '../ranges.js';
 
   /**
    * Thêm một subnet. Kiểm tra giống import Excel (CIDR, Master Subnet, gateway, Anycast không có zone…).
    * `kind`: loại mặc định theo tab đang mở. `cidr`, `parent`: điền sẵn (bấm "+" ở dòng khoảng IP trống).
    */
-  let { kind = 'Data', cidr = '', parent: parentCidr = '', link = '', vlan: vlanNo = '', onClose, onDone } = $props();
+  let { kind = 'Data', cidr = '', parent: parentCidr = '', link = '', vlan: vlanNo = '', ranges = [], onClose, onDone } = $props();
 
   // Hôm nay theo giờ máy người dùng, dạng YYYY-MM-DD.
   function today() {
@@ -54,6 +55,17 @@
     error = '';
   });
 
+  // Gợi ý CIDR trong Master Subnet, chia theo prefix (giống phpIPAM). `ranges`: mọi subnet (dòng /api/ranges).
+  const master = $derived(ranges.find((x) => x.cidr === form.parent.trim()) ?? null);
+  const suggest = $derived(
+    master ? freeBlocksByPrefix(master.cidr, ranges.filter((x) => x.parentId === master.id).map((x) => x.cidr)) : [],
+  );
+  let picked = $state('');
+  function pickSuggest() {
+    if (picked) form.cidr = picked;
+    picked = '';
+  }
+
   const ready = $derived(form.cidr.trim() && form.kind && form.link && (anycast || parent || form.kind === 'Mgmt' || form.vlan));
   const canSave = $derived(result && result.ranges.errors === 0 && result.ranges.created > 0);
 
@@ -79,6 +91,24 @@
       CIDR
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={form.cidr} placeholder="10.0.12.0/24" class="mono" autofocus />
+    </label>
+    <label>
+      Gợi ý CIDR trống
+      {#if master}
+        <select class="mono" bind:value={picked} onchange={pickSuggest} disabled={!suggest.length}>
+          <option value="">{suggest.length ? `— chọn trong ${master.cidr} —` : `${master.cidr} đã hết chỗ trống`}</option>
+          {#each suggest as s (s.bits)}
+            <optgroup label="/{s.bits} · {s.total.toLocaleString('vi-VN')} khối trống">
+              {#each s.blocks as b (b)}<option value={b}>{b}</option>{/each}
+              {#if s.total > s.blocks.length}
+                <option disabled value="">… còn {(s.total - s.blocks.length).toLocaleString('vi-VN')} khối /{s.bits} khác</option>
+              {/if}
+            </optgroup>
+          {/each}
+        </select>
+      {:else}
+        <span class="muted small">{form.parent.trim() ? `Không thấy Master Subnet ${form.parent.trim()}` : 'Nhập Master Subnet để có gợi ý'}</span>
+      {/if}
     </label>
     <label>
       Loại

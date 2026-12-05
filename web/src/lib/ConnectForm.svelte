@@ -2,11 +2,14 @@
   import { onMount } from 'svelte';
   import { api } from './api.js';
   import { naturalCompare, speedPrefix } from './text.js';
+  import { switchesForPort } from './connect.js';
 
-  /** port: PortConn của server (chưa cắm dây). */
-  let { serverId, port, onDone, onCancel } = $props();
+  /** port: PortConn của server (chưa cắm dây). buildingId: tòa nhà của server. */
+  let { serverId, buildingId, port, onDone, onCancel } = $props();
 
-  let switches = $state([]);
+  let allSwitches = $state([]);
+  // Chỉ switch cùng tòa nhà với server và cùng loại port (quang, đồng…).
+  const switches = $derived(switchesForPort(allSwitches, port, buildingId));
   let switchId = $state('');
   let ports = $state([]);
   let switchPortId = $state('');
@@ -20,7 +23,7 @@
   onMount(async () => {
     try {
       const list = await api('/api/switches');
-      switches = list.sort(
+      allSwitches = list.sort(
         (a, b) =>
           (a.kind === preferKind ? 0 : 1) - (b.kind === preferKind ? 0 : 1) ||
           naturalCompare(a.cluster, b.cluster) ||
@@ -75,15 +78,21 @@
 </script>
 
 <form class="inline-form" onsubmit={submit}>
-  <div class="title">Cắm dây cho <strong>{port.name}</strong> <span class="muted">({port.kind}, {port.speed})</span></div>
+  <div class="title">
+    Cắm dây cho <strong>{port.name}</strong>
+    <span class="muted">({port.kind}, {port.speed}{port.portType ? `, ${port.portType}` : ''})</span>
+    <span class="muted">
+      · chỉ hiện switch cùng tòa nhà{port.portType ? ` và loại ${port.portType}` : ' (port chưa khai báo loại ở model server)'}
+    </span>
+  </div>
   <div class="fields">
     <label>
       Switch
       <select bind:value={switchId} onchange={pickSwitch} required>
-        <option value="">— Chọn switch —</option>
+        <option value="">{switches.length === 0 && allSwitches.length > 0 ? 'Không có switch phù hợp' : '— Chọn switch —'}</option>
         {#each switches as s (s.id)}
           <option value={String(s.id)} disabled={free(s) <= 0}>
-            {s.name} · {s.cluster ? `cụm ${s.cluster}` : 'chưa có cụm'} · {s.kind} · trống {free(s)}
+            {s.name} · {s.cluster ? `cụm ${s.cluster}` : 'chưa có cụm'} · {s.kind}{s.portType ? ` · ${s.portType}` : ''} · trống {free(s)}
           </option>
         {/each}
       </select>

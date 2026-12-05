@@ -1,6 +1,6 @@
 <script>
   import { api } from '../lib/api.js';
-  import { setShortLocation, settings } from '../lib/settings.svelte.js';
+  import { setShortLocation, setWithBuilding, settings } from '../lib/settings.svelte.js';
   import { canOperate, matches, naturalCompare } from '../lib/text.js';
   import ServerModels from '../lib/settings/ServerModels.svelte';
   import SwitchModels from '../lib/settings/SwitchModels.svelte';
@@ -10,6 +10,7 @@
   import Rooms from '../lib/settings/Rooms.svelte';
   import Racks from '../lib/settings/Racks.svelte';
   import PalettePicker from '../lib/settings/PalettePicker.svelte';
+  import AppName from '../lib/settings/AppName.svelte';
 
   /** @type {{ user: object, section: 'general' | 'sites' | 'buildings' | 'rooms' | 'racks' | 'server-models' | 'switch-models' | 'users' | 'backup' | 'issues' }} */
   let { user, section = 'general' } = $props();
@@ -72,7 +73,7 @@
     sites
       .flatMap((s) => s.buildings.map((b) => ({ ...b, siteId: s.id, site: s.name })))
       .filter((b) => !siteFilter || b.siteId === Number(siteFilter))
-      .filter((b) => matches(b, query, ['name', 'site']))
+      .filter((b) => matches(b, query, ['name', 'site', 'address', 'description']))
       .sort((a, b) => naturalCompare(a.site, b.site) || naturalCompare(a.name, b.name)),
   );
   const buildingTotal = $derived(sites.reduce((n, s) => n + s.buildings.length, 0));
@@ -87,7 +88,14 @@
   });
 
   function startEdit(key, row) {
-    editing = { key, name: row.name, voltageV: row.voltageV, siteId: String(row.siteId ?? '') };
+    editing = {
+      key,
+      name: row.name,
+      voltageV: row.voltageV,
+      siteId: String(row.siteId ?? ''),
+      address: row.address ?? '',
+      description: row.description ?? '',
+    };
     editError = '';
     notice = '';
   }
@@ -118,7 +126,7 @@
     editing =
       kind === 'site'
         ? { key: 'new-site', name: '', voltageV: 230 }
-        : { key: 'new-building', name: '', siteId: siteFilter || String(firstSite?.id ?? '') };
+        : { key: 'new-building', name: '', siteId: siteFilter || String(firstSite?.id ?? ''), address: '', description: '' };
     editError = '';
     notice = '';
   }
@@ -154,6 +162,15 @@
   <span class="badge" title="{what === 'site' ? 'Site' : 'Building'} mặc định: nhận dữ liệu khi xóa {what} khác, không xóa được"
     >Mặc định</span
   >
+{/snippet}
+
+{#snippet buildingInfoInputs()}
+  <td>
+    <input class="w-desc" aria-label="Mô tả building" maxlength="100" placeholder="VD: Tòa A (không bắt buộc)" bind:value={editing.description} onkeydown={onKey} />
+  </td>
+  <td>
+    <input class="w-addr" aria-label="Địa chỉ building" maxlength="300" placeholder="Không bắt buộc" bind:value={editing.address} onkeydown={onKey} />
+  </td>
 {/snippet}
 
 {#snippet rowActions(key, row, isDefault, onDelete)}
@@ -193,8 +210,22 @@
             </span>
           </span>
         </label>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={settings.withBuilding}
+            onchange={(e) => setWithBuilding(e.currentTarget.checked)}
+          />
+          <span>
+            Tọa độ kèm Building
+            <span class="muted small">
+              — ghép tên building liền trước tọa độ: <code>HN01.DL06.L01.U3(4)</code>
+            </span>
+          </span>
+        </label>
       </section>
       <PalettePicker />
+      {#if isAdmin}<AppName />{/if}
     {:else if section === 'issues'}
       <Issues canEdit={canOperate(user)} />
     {:else if section === 'users' || section === 'backup'}
@@ -353,6 +384,8 @@
             <thead>
               <tr>
                 <th>Tên building</th>
+                <th>Mô tả</th>
+                <th>Địa chỉ</th>
                 <th>Site</th>
                 <th class="num">DC/Hall</th>
                 <th class="num">Rack</th>
@@ -366,6 +399,7 @@
                     <!-- svelte-ignore a11y_autofocus -->
                     <input class="w-name" aria-label="Tên building mới" maxlength="100" placeholder="Tên building" bind:value={editing.name} onkeydown={onKey} autofocus />
                   </td>
+                  {@render buildingInfoInputs()}
                   <td>
                     <select bind:value={editing.siteId} aria-label="Site của building mới">
                       {#each sites as s (s.id)}<option value={String(s.id)}>{s.name}</option>{/each}
@@ -376,18 +410,18 @@
                     <button
                       class="primary"
                       disabled={saving}
-                      onclick={() => saveEdit('/api/buildings', { siteId: Number(editing.siteId), name: editing.name }, `building ${editing.name.trim()}`, 'POST')}
+                      onclick={() => saveEdit('/api/buildings', { siteId: Number(editing.siteId), name: editing.name, address: editing.address, description: editing.description }, `building ${editing.name.trim()}`, 'POST')}
                       >{saving ? 'Đang lưu…' : 'Thêm'}</button
                     >
                     <button disabled={saving} onclick={cancelEdit}>Hủy</button>
                   </td>
                 </tr>
-                {#if editError}<tr><td colspan="5" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
+                {#if editError}<tr><td colspan="7" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
               {/if}
               {#if loading}
-                <tr><td colspan="5" class="empty">Đang tải…</td></tr>
+                <tr><td colspan="7" class="empty">Đang tải…</td></tr>
               {:else if buildingRows.length === 0}
-                <tr><td colspan="5" class="empty">Không có building nào khớp</td></tr>
+                <tr><td colspan="7" class="empty">Không có building nào khớp</td></tr>
               {:else}
                 {#each buildingRows as b (b.id)}
                   {@const key = `building:${b.id}`}
@@ -397,6 +431,7 @@
                         <!-- svelte-ignore a11y_autofocus -->
                         <input class="w-name" aria-label="Tên building" maxlength="100" bind:value={editing.name} onkeydown={onKey} autofocus />
                       </td>
+                      {@render buildingInfoInputs()}
                       <td>
                         {#if b.isDefault}{b.site}{:else}
                           <select bind:value={editing.siteId} aria-label="Site của building">
@@ -410,16 +445,18 @@
                         <button
                           class="primary"
                           disabled={saving}
-                          onclick={() => saveEdit(`/api/buildings/${b.id}`, { name: editing.name, siteId: Number(editing.siteId) || 0 }, `building ${editing.name.trim()}`)}
+                          onclick={() => saveEdit(`/api/buildings/${b.id}`, { name: editing.name, siteId: Number(editing.siteId) || 0, address: editing.address, description: editing.description }, `building ${editing.name.trim()}`)}
                           >{saving ? 'Đang lưu…' : 'Lưu'}</button
                         >
                         <button disabled={saving} onclick={cancelEdit}>Hủy</button>
                       </td>
                     </tr>
-                    {#if editError}<tr><td colspan="5" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
+                    {#if editError}<tr><td colspan="7" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
                   {:else}
                     <tr class:confirming={confirming === key}>
                       <td>{b.name}{#if b.isDefault}{@render defaultBadge('building')}{/if}</td>
+                      <td>{b.description ?? ''}</td>
+                      <td class="wrap">{b.address ?? ''}</td>
                       <td>{b.site}</td>
                       <td class="num">{b.roomCount}</td>
                       <td class="num">{b.rackCount}</td>
@@ -431,7 +468,7 @@
                     </tr>
                     {#if confirming === key}
                       <tr class="confirm-row">
-                        <td colspan="5">
+                        <td colspan="7">
                           Xóa building <b>{b.name}</b>?
                           {#if b.roomCount > 0}{b.roomCount} DC/Hall ({b.rackCount} rack) sẽ chuyển sang building mặc định "Chưa rõ".{/if}
                           {#if editError}<div class="err" role="alert">{editError}</div>{/if}
@@ -550,6 +587,19 @@
 
   .w-name {
     width: 260px;
+  }
+
+  .w-desc {
+    width: 180px;
+  }
+
+  .w-addr {
+    width: 260px;
+  }
+
+  td.wrap {
+    white-space: normal;
+    max-width: 320px;
   }
 
   .w-volt {

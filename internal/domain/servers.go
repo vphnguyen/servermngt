@@ -14,15 +14,19 @@ type Querier interface {
 
 // PortConn là một port của server (theo model) và dây đang cắm (nếu có).
 type PortConn struct {
-	ModelPortID  int64  `json:"modelPortId"`
-	Name         string `json:"name"`  // port0, port1, ..., mgmt
-	Kind         string `json:"kind"`  // Data | Mgmt
-	Speed        string `json:"speed"` // 25G, 1G...
-	SwitchID     *int64 `json:"switchId"`
-	Switch       string `json:"switch"` // "" khi chưa cắm
-	Cluster      string `json:"cluster"`
-	SwitchPortID *int64 `json:"switchPortId"`
-	SwitchPort   string `json:"switchPort"` // "et-0/0/12"
+	ModelPortID  int64   `json:"modelPortId"`
+	Name         string  `json:"name"`     // port0, port1, ..., mgmt
+	Kind         string  `json:"kind"`     // Data | Mgmt
+	Speed        string  `json:"speed"`    // 25G, 1G...
+	PortType     *string `json:"portType"` // quang, đồng... (theo model server)
+	SwitchID     *int64  `json:"switchId"`
+	Switch       string  `json:"switch"` // "" khi chưa cắm
+	Cluster      string  `json:"cluster"`
+	SwitchPortID *int64  `json:"switchPortId"`
+	SwitchPort   string  `json:"switchPort"` // "et-0/0/12"
+	// Vị trí member switch đang cắm (tọa độ đầy đủ / rút gọn).
+	SwitchLocation      string `json:"switchLocation"`
+	SwitchLocationShort string `json:"switchLocationShort"`
 }
 
 // ServerIP là một IP đã cấp cho server. Loại IP lấy theo loại range.
@@ -48,8 +52,11 @@ type ServerRow struct {
 	ModelID        int64      `json:"modelId"`
 	Model          string     `json:"model"`
 	UHeight        int        `json:"uHeight"`
-	Room           string     `json:"room"` // DC/Hall, "" khi đã thu hồi
-	Rack           string     `json:"rack"` // "" khi đã thu hồi
+	Room           string     `json:"room"`         // DC/Hall, "" khi đã thu hồi
+	BuildingID     *int64     `json:"buildingId"`   // nil khi đã thu hồi
+	Building       string     `json:"building"`     // "Tên (Mô tả)", "" khi đã thu hồi
+	BuildingName   string     `json:"buildingName"` // chỉ tên, ghép vào tọa độ khi bật "Tọa độ kèm Building"
+	Rack           string     `json:"rack"`         // "" khi đã thu hồi
 	UStart         *int       `json:"uStart"`
 	Location       string     `json:"location"`      // "L03_01.F12.U4_7", "" khi đã thu hồi
 	LocationShort  string     `json:"locationShort"` // "L03_01.F12.U4(4)"
@@ -82,11 +89,12 @@ type ServerDetail struct {
 const serversSQL = `
 SELECT s.id, s.serial, s.serial_is_temp, s.group_name, s.function_name, s.note, s.manual_status,
        s.model_id, t.name, t.u_height, t.psu_count, t.psu_watt, t.load_factor,
-       rm.code, r.code, s.u_start
+       rm.code, r.code, s.u_start, rm.building_id, ` + buildingLabelB + `, b.name
   FROM servers s
   JOIN server_models t ON t.id = s.model_id
   LEFT JOIN racks r ON r.id = s.rack_id
   LEFT JOIN rooms rm ON rm.id = r.room_id
+  LEFT JOIN buildings b ON b.id = rm.building_id
  WHERE (?1 IS NULL OR s.id = ?1)
  ORDER BY s.id`
 
@@ -128,10 +136,13 @@ func loadServers(ctx context.Context, q Querier, id any) ([]ServerRow, error) {
 			watt, factor sql.NullFloat64
 			room, rack   sql.NullString
 			uStart       sql.NullInt64
+			buildingID   *int64
+			building     sql.NullString
+			buildingName sql.NullString
 		)
 		if err := rows.Scan(&s.ID, &s.Serial, &s.SerialIsTemp, &s.Group, &s.Function, &s.Note, &manual,
 			&s.ModelID, &s.Model, &s.UHeight, &psu, &watt, &factor,
-			&room, &rack, &uStart); err != nil {
+			&room, &rack, &uStart, &buildingID, &building, &buildingName); err != nil {
 			return nil, err
 		}
 
@@ -139,6 +150,9 @@ func loadServers(ctx context.Context, q Querier, id any) ([]ServerRow, error) {
 		if !s.Retired {
 			s.Rack = rack.String
 			s.Room = room.String
+			s.BuildingID = buildingID
+			s.Building = building.String
+			s.BuildingName = buildingName.String
 			if uStart.Valid {
 				u := int(uStart.Int64)
 				s.UStart = &u
@@ -186,8 +200,8 @@ func loadServers(ctx context.Context, q Querier, id any) ([]ServerRow, error) {
 }
 
 const portsSQL = `
-SELECT s.id, tp.id, tp.name, tp.kind, tp.speed,
-       sw.id, sw.name, cl.name, p.id, m.member_no, p.port_no
+SELECT s.id, tp.id, tp.name, tp.kind, tp.speed, tp.port_type,
+       sw.id, sw.name, cl.name, p.id, m.member_no, p.port_no, srm.code, srk.code, m.u_start, m.u_height
   FROM servers s
   JOIN server_model_ports tp ON tp.model_id = s.model_id
   LEFT JOIN connections c ON c.server_id = s.id AND c.model_port_id = tp.id
@@ -195,6 +209,8 @@ SELECT s.id, tp.id, tp.name, tp.kind, tp.speed,
   LEFT JOIN switch_members m ON m.id = p.member_id
   LEFT JOIN switches sw ON sw.id = m.switch_id
   LEFT JOIN switch_clusters cl ON cl.id = sw.cluster_id
+  LEFT JOIN racks srk ON srk.id = m.rack_id
+  LEFT JOIN rooms srm ON srm.id = srk.room_id
  WHERE (?1 IS NULL OR s.id = ?1)
  ORDER BY s.id, tp.kind = 'Mgmt', length(tp.name), tp.name`
 
@@ -210,9 +226,11 @@ func attachPorts(ctx context.Context, q Querier, id any, out []ServerRow, idx ma
 			p               PortConn
 			swName, cluster sql.NullString
 			member, portNo  sql.NullInt64
+			swRoom, swRack  sql.NullString
+			swU, swH        sql.NullInt64
 		)
-		if err := rows.Scan(&sid, &p.ModelPortID, &p.Name, &p.Kind, &p.Speed,
-			&p.SwitchID, &swName, &cluster, &p.SwitchPortID, &member, &portNo); err != nil {
+		if err := rows.Scan(&sid, &p.ModelPortID, &p.Name, &p.Kind, &p.Speed, &p.PortType,
+			&p.SwitchID, &swName, &cluster, &p.SwitchPortID, &member, &portNo, &swRoom, &swRack, &swU, &swH); err != nil {
 			return err
 		}
 		i, ok := idx[sid]
@@ -223,6 +241,10 @@ func attachPorts(ctx context.Context, q Querier, id any, out []ServerRow, idx ma
 			p.Switch = swName.String
 			p.Cluster = cluster.String
 			p.SwitchPort = DisplayPort(int(member.Int64), int(portNo.Int64), p.Speed)
+			if swRoom.Valid && swRack.Valid && swU.Valid {
+				p.SwitchLocation = FormatLocation(swRoom.String, swRack.String, int(swU.Int64), int(swH.Int64))
+				p.SwitchLocationShort = FormatLocationShort(swRoom.String, swRack.String, int(swU.Int64), int(swH.Int64))
+			}
 			out[i].PortsConnected++
 		}
 		out[i].PortsTotal++

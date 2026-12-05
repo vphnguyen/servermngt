@@ -107,3 +107,28 @@ func (a *API) updateSwitchModel(w http.ResponseWriter, r *http.Request) {
 		return domain.UpdateSwitchModel(r.Context(), a.DB, actorOf(r), id, req)
 	})
 }
+
+// appName: tên hệ thống, không cần đăng nhập (trang đăng nhập cũng hiện tên).
+func (a *API) appName(w http.ResponseWriter, r *http.Request) {
+	name, err := domain.GetAppName(r.Context(), a.DB.R)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"name": name})
+}
+
+func (a *API) setAppName(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	name, err := domain.SetAppName(r.Context(), a.DB, actorOf(r), req.Name)
+	if err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"name": name})
+}

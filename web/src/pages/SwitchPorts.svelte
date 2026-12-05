@@ -1,9 +1,13 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api } from '../lib/api.js';
   import { loc } from '../lib/settings.svelte.js';
+  import { clusterMates, portRows } from '../lib/switches.js';
 
-  /** Sơ đồ lỗ cắm của một switch theo member: trống / đã cắm / không dùng. */
+  /**
+   * Sơ đồ lỗ cắm của mọi switch cùng cụm với switch `id` (switch chưa có cụm: chỉ nó), theo member:
+   * trống / đã cắm / không dùng. Port xếp thành "hàng port" của model (mặc định 2: chẵn trên, lẻ dưới).
+   */
   let { id, user } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
 
@@ -14,12 +18,12 @@
     { id: 'unusable', label: 'Không dùng' },
   ];
 
-  let sw = $state(null);
-  let ports = $state([]);
+  let list = $state([]); // switch trong cụm
+  let portsBy = $state({}); // switch id → port
   let loading = $state(true);
   let error = $state('');
   let show = $state('all');
-  let picked = $state(null); // port đang chọn
+  let picked = $state(null); // { sw, port }
   let reason = $state('');
   let busy = $state(false);
   let actionError = $state('');
@@ -27,40 +31,54 @@
 
   async function load() {
     try {
-      const [all, p] = await Promise.all([api('/api/switches'), api(`/api/switches/${id}/ports`)]);
-      sw = all.find((s) => s.id === id) ?? null;
-      ports = p;
-      if (picked) picked = ports.find((x) => x.id === picked.id) ?? null;
-      error = sw ? '' : 'Không tìm thấy switch';
+      const all = await api('/api/switches');
+      const mates = clusterMates(all, id);
+      const ports = await Promise.all(mates.map((s) => api(`/api/switches/${s.id}/ports`)));
+      list = mates;
+      portsBy = Object.fromEntries(mates.map((s, i) => [s.id, ports[i]]));
+      if (picked) {
+        const p = portsBy[picked.sw.id]?.find((x) => x.id === picked.port.id);
+        picked = p ? { sw: picked.sw, port: p } : null;
+      }
+      error = mates.length ? '' : 'Không tìm thấy switch';
     } catch (err) {
       error = err.message;
     } finally {
       loading = false;
     }
   }
-  onMount(load);
-
-  const stateOf = (p) => (p.serverId ? 'used' : p.unusable ? 'unusable' : 'free');
-  const counts = $derived({
-    all: ports.length,
-    free: ports.filter((p) => stateOf(p) === 'free').length,
-    used: ports.filter((p) => stateOf(p) === 'used').length,
-    unusable: ports.filter((p) => stateOf(p) === 'unusable').length,
+  onMount(async () => {
+    await load();
+    if (list.length > 1) {
+      await tick();
+      document.getElementById(`sw-${id}`)?.scrollIntoView({ block: 'start' });
+    }
   });
-  const members = $derived([...new Set(ports.map((p) => p.member))].sort((a, b) => a - b));
 
-  function title(p) {
-    if (p.serverId) return `${p.name} — ${p.server} (${p.serverPort})`;
-    if (p.unusable) return `${p.name} — không dùng${p.unusableReason ? `: ${p.unusableReason}` : ''}`;
-    return `${p.name} — trống`;
+  const sw = $derived(list.find((s) => s.id === id) ?? null);
+  const allPorts = $derived(list.flatMap((s) => portsBy[s.id] ?? []));
+  const stateOf = (p) => (p.serverId ? 'used' : p.unusable ? 'unusable' : 'free');
+  const countOf = (ports, st) => ports.filter((p) => stateOf(p) === st).length;
+  const counts = $derived({
+    all: allPorts.length,
+    free: countOf(allPorts, 'free'),
+    used: countOf(allPorts, 'used'),
+    unusable: countOf(allPorts, 'unusable'),
+  });
+  const membersOf = (ports) => [...new Set(ports.map((p) => p.member))].sort((a, b) => a - b);
+
+  function title(s, p) {
+    if (p.serverId) return `${s.name} ${p.name} — ${p.server} (${p.serverPort})`;
+    if (p.unusable) return `${s.name} ${p.name} — không dùng${p.unusableReason ? `: ${p.unusableReason}` : ''}`;
+    return `${s.name} ${p.name} — trống`;
   }
 
-  function pick(p) {
+  function pick(s, p) {
     if (p.serverId && !isAdmin) {
       location.hash = `#/server/${p.serverId}`;
       return;
     }
-    picked = picked?.id === p.id ? null : p;
+    picked = picked?.port.id === p.id ? null : { sw: s, port: p };
     reason = p.unusableReason ?? '';
     actionError = '';
   }
@@ -68,9 +86,10 @@
   async function setUnusable(on) {
     busy = true;
     actionError = '';
+    const { sw: s, port } = picked;
     try {
-      await api(`/api/switches/${id}/ports/${picked.id}`, { method: 'PUT', body: { unusable: on, reason: on ? reason : '' } });
-      notice = on ? `Đã đánh dấu ${picked.name} không dùng` : `${picked.name} trở lại trống`;
+      await api(`/api/switches/${s.id}/ports/${port.id}`, { method: 'PUT', body: { unusable: on, reason: on ? reason : '' } });
+      notice = on ? `Đã đánh dấu ${s.name} ${port.name} không dùng` : `${s.name} ${port.name} trở lại trống`;
       await load();
     } catch (err) {
       actionError = err.message;
@@ -88,11 +107,13 @@
   <div class="error-box" role="alert">{error}</div>
 {:else}
   <div class="head">
-    <h1 class="mono">{sw.name}</h1>
-    {#if sw.nameIsTemp}<span class="badge warn">Tên tạm</span>{/if}
-    <span class="muted">
-      {sw.kind} · {sw.model}{#if sw.cluster} · cụm <b>{sw.cluster}</b>{/if} · <span class="mono">{loc(sw)}</span>
-    </span>
+    {#if sw?.cluster}
+      <h1>Cụm {sw.cluster}</h1>
+      <span class="muted">{list.length} switch · mở từ <span class="mono">{sw.name}</span></span>
+    {:else}
+      <h1 class="mono">{sw.name}</h1>
+      <span class="muted">chưa thuộc cụm</span>
+    {/if}
   </div>
 
   <div class="toolbar">
@@ -111,12 +132,12 @@
 
   {#if picked}
     <div class="card picked">
-      <b class="mono">{picked.name}</b>
-      {#if picked.serverId}
-        — đang cắm <a class="mono" href="#/server/{picked.serverId}">{picked.server}</a> ({picked.serverPort}).
+      <b class="mono">{picked.sw.name} {picked.port.name}</b>
+      {#if picked.port.serverId}
+        — đang cắm <a class="mono" href="#/server/{picked.port.serverId}">{picked.port.server}</a> ({picked.port.serverPort}).
         <span class="muted">Lỗ đang có dây không đặt "Không dùng" được.</span>
-      {:else if picked.unusable}
-        — không dùng{#if picked.unusableReason}: {picked.unusableReason}{/if}
+      {:else if picked.port.unusable}
+        — không dùng{#if picked.port.unusableReason}: {picked.port.unusableReason}{/if}
         <button disabled={busy} onclick={() => setUnusable(false)}>Bỏ đánh dấu (trở lại trống)</button>
       {:else}
         — trống.
@@ -128,37 +149,49 @@
     </div>
   {/if}
 
-  {#each members as m (m)}
-    {@const list = ports.filter((p) => p.member === m)}
-    <section class="card">
-      <h2>
-        Member {m}
+  {#each list as s (s.id)}
+    {@const ports = portsBy[s.id] ?? []}
+    {@const rowsN = portRows(s)}
+    <section class="switch" class:current={s.id === id && list.length > 1} id="sw-{s.id}" aria-label="Switch {s.name}">
+      <div class="sw-head">
+        <h2 class="mono">{s.name}</h2>
+        {#if s.nameIsTemp}<span class="badge warn">Tên tạm</span>{/if}
+        {#if s.portType}<span class="badge">{s.portType}</span>{/if}
         <span class="muted">
-          {list.filter((p) => stateOf(p) === 'free').length} trống · {list.filter((p) => stateOf(p) === 'used').length} đã cắm ·
-          {list.filter((p) => stateOf(p) === 'unusable').length} không dùng
+          {s.kind} · {s.model} · <span class="mono">{loc(s)}</span> ·
+          {countOf(ports, 'free')} trống · {countOf(ports, 'used')} đã cắm · {countOf(ports, 'unusable')} không dùng
         </span>
-      </h2>
-      <div class="grid">
-        {#each list as p (p.id)}
-          {@const st = stateOf(p)}
-          <button
-            class="port {st}"
-            class:dim={show !== 'all' && show !== st}
-            class:sel={picked?.id === p.id}
-            title={title(p)}
-            aria-label={title(p)}
-            onclick={() => pick(p)}
-          >
-            <span class="no">{p.portNo}</span>
-            {#if p.serverId}<span class="who">{p.server}</span>{:else if p.unusable}<span class="who">✕</span>{/if}
-          </button>
-        {/each}
       </div>
+      {#each membersOf(ports) as m (m)}
+        {@const mp = ports.filter((p) => p.member === m).sort((a, b) => a.portNo - b.portNo)}
+        <div class="card">
+          {#if s.memberCount > 1}<h3>Member {m}</h3>{/if}
+          <div class="face">
+            <div class="grid" style:grid-template-rows="repeat({rowsN}, auto)">
+              {#each mp as p (p.id)}
+                {@const st = stateOf(p)}
+                <button
+                  class="port {st}"
+                  class:dim={show !== 'all' && show !== st}
+                  class:sel={picked?.port.id === p.id}
+                  title={title(s, p)}
+                  aria-label={title(s, p)}
+                  onclick={() => pick(s, p)}
+                >
+                  <span class="no">{p.portNo}</span>
+                  {#if p.serverId}<span class="who">{p.server}</span>{:else if p.unusable}<span class="who">✕</span>{/if}
+                </button>
+              {/each}
+            </div>
+          </div>
+        </div>
+      {/each}
     </section>
   {/each}
 
   <p class="muted small">
     Tên lỗ dạng <code>member/0/số</code>; tiền tố <code>xe-</code>/<code>et-</code>/<code>ge-</code> hiển thị theo tốc độ port server đang cắm.
+    Số hàng port đặt ở Settings → Model switch.
   </p>
 {/if}
 
@@ -247,20 +280,47 @@
   }
 
   h2 {
-    margin: 0 0 10px;
+    margin: 0;
     font-size: 15px;
   }
 
-  h2 .muted {
-    font-weight: 400;
+  h3 {
+    margin: 0 0 8px;
     font-size: 13px;
-    margin-left: 8px;
+  }
+
+  .switch {
+    margin-bottom: 18px;
+    scroll-margin-top: 12px;
+  }
+
+  .sw-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .switch.current .sw-head h2 {
+    color: var(--accent);
+  }
+
+  .switch.current > .card {
+    border-color: var(--accent);
+  }
+
+  /* Mặt switch: port xếp theo cột, mỗi cột <hàng port> lỗ (port 0 trên, 1 dưới…). Rộng thì cuộn ngang. */
+  .face {
+    overflow-x: auto;
   }
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
-    gap: 6px;
+    grid-auto-flow: column;
+    grid-auto-columns: 64px;
+    gap: 4px;
+    width: max-content;
   }
 
   .port {

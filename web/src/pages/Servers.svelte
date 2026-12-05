@@ -31,7 +31,7 @@
   let editing = $state(false);
   const canBulk = $derived(canEdit && editing);
 
-  const SEARCH_FIELDS = ['serial', 'group', 'function', 'model', 'location', 'locationShort', 'note', 'ipText', 'switchText'];
+  const SEARCH_FIELDS = ['serial', 'group', 'function', 'model', 'building', 'location', 'locationShort', 'note', 'ipText', 'switchText'];
   const PREF_COLS = 'servermngt.servers.columns';
   const PREF_SORT = 'servermngt.servers.sort';
 
@@ -71,6 +71,11 @@
 
   function validSort(s) {
     return s && COL_BY_ID.get(s.id)?.sort && (s.dir === 'asc' || s.dir === 'desc') ? s : null;
+  }
+
+  /** Vị trí switch của port đã cắm (theo cài đặt tọa độ), chưa có vị trí thì tên switch. Tên switch hiện ở tooltip. */
+  function switchLoc(p) {
+    return loc({ location: p.switchLocation, locationShort: p.switchLocationShort }) || p.switch;
   }
 
   /** Port đầu tiên đã cắm dây: "tên switch + port", để sắp xếp. */
@@ -139,7 +144,7 @@
         dataIPs: r.ips.filter((i) => i.kind === 'Data'),
         mgmtIPs: r.ips.filter((i) => i.kind === 'Mgmt'),
         ipText: r.ips.map((i) => i.address).join(' '),
-        switchText: r.ports.map((p) => `${p.switch} ${p.switchPort}`).join(' '),
+        switchText: r.ports.map((p) => `${p.switch} ${p.switchLocation} ${p.switchPort}`).join(' '),
       }));
     } catch (err) {
       error = err.message;
@@ -215,6 +220,7 @@
     { label: 'Function', value: (s) => s.function },
     { label: 'Model', value: (s) => s.model },
     { label: 'Trạng thái', value: (s) => (s.retired ? 'Thu hồi' : 'Đang lắp đặt') },
+    { label: 'Building', value: (s) => s.building },
     { label: 'Vị trí', value: (s) => loc(s) },
     { label: 'DC/Hall', value: (s) => s.room },
     { label: 'Rack', value: (s) => s.rack },
@@ -398,7 +404,7 @@
     <div class="port-line">
       {#if showName}<span class="pname">{p.name}</span><span class="sep">—</span>{/if}
       {#if p.switchPort}
-        <span class="sub">{p.switch}</span>
+        <span class="sub" title={p.switch}>{switchLoc(p)}</span>
         <span class="mono">{p.switchPort}</span>
       {:else}
         <span class="muted" title="Chưa cắm dây">—</span>
@@ -748,6 +754,11 @@
   .sub {
     font-size: 12px;
     color: var(--text-muted);
+  }
+
+  .sub[title] {
+    cursor: help;
+    font-family: ui-monospace, Consolas, monospace;
   }
 
   .ip {

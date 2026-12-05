@@ -31,9 +31,12 @@ func CreateServerModel(ctx context.Context, d *db.DB, actor audit.Actor, req Ser
 	if dup > 0 {
 		return 0, ruleErr("Đã có model tên %q", req.Name)
 	}
+	if err := checkPortTypes(ctx, tx, req.Ports, nil); err != nil {
+		return 0, err
+	}
 	res, err := tx.ExecContext(ctx, `
-INSERT INTO server_models(name, u_height, psu_count, psu_watt, load_factor) VALUES (?, ?, ?, ?, ?)`,
-		req.Name, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor)
+INSERT INTO server_models(name, description, u_height, psu_count, psu_watt, load_factor) VALUES (?, ?, ?, ?, ?, ?)`,
+		req.Name, req.Description, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor)
 	if err != nil {
 		return 0, err
 	}
@@ -43,16 +46,20 @@ INSERT INTO server_models(name, u_height, psu_count, psu_watt, load_factor) VALU
 	}
 	ports := make([]string, 0, len(req.Ports))
 	for _, p := range req.Ports {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO server_model_ports(model_id, name, kind, speed) VALUES (?, ?, ?, ?)`,
-			id, p.Name, p.Kind, p.Speed); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO server_model_ports(model_id, name, kind, speed, port_type) VALUES (?, ?, ?, ?, ?)`,
+			id, p.Name, p.Kind, p.Speed, p.PortType); err != nil {
 			return 0, err
 		}
-		ports = append(ports, fmt.Sprintf("%s %s %s", p.Name, p.Kind, p.Speed))
+		ports = append(ports, portLabel(p))
 	}
 	sort.Strings(ports)
+	snap := modelSnapshot(req.Name, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor, ports)
+	if req.Description != nil {
+		snap["mô tả"] = *req.Description
+	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "server_model", ObjectID: &id, Action: "Thêm model server",
-		New: modelSnapshot(req.Name, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor, ports),
+		New: snap,
 	}); err != nil {
 		return 0, err
 	}
@@ -117,17 +124,19 @@ SELECT m.name, m.u_height, m.psu_count, m.psu_watt, m.load_factor,
 
 // SwitchModelCreate là dữ liệu thêm model switch.
 type SwitchModelCreate struct {
-	Name        string `json:"name"`
-	Ports       int    `json:"ports"`
-	MemberCount int    `json:"memberCount"`
-	UHeight     int    `json:"uHeight"`
+	Name        string  `json:"name"`
+	PortType    *string `json:"portType"`
+	PortRows    int     `json:"portRows"` // 0 = mặc định 2
+	Ports       int     `json:"ports"`
+	MemberCount int     `json:"memberCount"`
+	UHeight     int     `json:"uHeight"`
 }
 
 const maxMembers = 8
 
 // CreateSwitchModel thêm model switch mới. Trả về id.
 func CreateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, req SwitchModelCreate) (int64, error) {
-	upd := SwitchModelUpdate{Name: req.Name, Ports: req.Ports, UHeight: req.UHeight}
+	upd := SwitchModelUpdate{Name: req.Name, PortType: req.PortType, PortRows: req.PortRows, Ports: req.Ports, UHeight: req.UHeight}
 	if err := validateSwitchModel(&upd); err != nil {
 		return 0, err
 	}
@@ -146,8 +155,11 @@ func CreateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, req Swi
 	if dup > 0 {
 		return 0, ruleErr("Đã có model tên %q", upd.Name)
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO switch_models(name, ports, member_count, u_height) VALUES (?, ?, ?, ?)`,
-		upd.Name, upd.Ports, req.MemberCount, upd.UHeight)
+	if upd.PortType, err = samePortType(ctx, tx, upd.PortType, 0); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO switch_models(name, port_type, port_rows, ports, member_count, u_height) VALUES (?, ?, ?, ?, ?, ?)`,
+		upd.Name, upd.PortType, upd.PortRows, upd.Ports, req.MemberCount, upd.UHeight)
 	if err != nil {
 		return 0, err
 	}
@@ -155,9 +167,11 @@ func CreateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, req Swi
 	if err != nil {
 		return 0, err
 	}
+	snap := switchModelSnapshot(upd.Name, upd.PortType, upd.PortRows, upd.Ports, upd.UHeight)
+	snap["member"] = req.MemberCount
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "switch_model", ObjectID: &id, Action: "Thêm model switch",
-		New: map[string]any{"tên": upd.Name, "port mỗi member": upd.Ports, "member": req.MemberCount, "U": upd.UHeight},
+		New: snap,
 	}); err != nil {
 		return 0, err
 	}

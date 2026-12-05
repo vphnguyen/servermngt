@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blocksOfSize, buildRangeTree, childGaps, childPreset, coverBlocks, flattenTree, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
+import { blocksOfSize, buildRangeTree, childGaps, childPreset, coverBlocks, flattenTree, freeBlocksByPrefix, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -160,5 +160,27 @@ describe('childPreset', () => {
   it('Master Subnet: không truyền Gắn với / VLAN', () => {
     const m = { id: 3, cidr: '10.0.0.0/16', kind: 'Data', link: 'Parent', vlanNo: 5 };
     expect(childPreset(m, [m])).toMatchObject({ cidr: '10.0.0.0/17', link: '', vlan: '' });
+  });
+});
+
+describe('freeBlocksByPrefix', () => {
+  it('chia khối trống theo prefix, bỏ phần đã có subnet con', () => {
+    const s = freeBlocksByPrefix('10.0.0.0/24', ['10.0.0.0/26'], { maxBits: 27 });
+    expect(s).toEqual([
+      { bits: 25, total: 1, blocks: ['10.0.0.128/25'] },
+      { bits: 26, total: 3, blocks: ['10.0.0.64/26', '10.0.0.128/26', '10.0.0.192/26'] },
+      { bits: 27, total: 6, blocks: ['10.0.0.64/27', '10.0.0.96/27', '10.0.0.128/27', '10.0.0.160/27', '10.0.0.192/27', '10.0.0.224/27'] },
+    ]);
+  });
+  it('giới hạn số khối mỗi prefix nhưng vẫn đếm đủ', () => {
+    const s = freeBlocksByPrefix('10.0.0.0/16', [], { maxBits: 24, perPrefix: 3 });
+    const p24 = s.find((x) => x.bits === 24);
+    expect(p24.total).toBe(256);
+    expect(p24.blocks).toEqual(['10.0.0.0/24', '10.0.1.0/24', '10.0.2.0/24']);
+    expect(s[0]).toEqual({ bits: 17, total: 2, blocks: ['10.0.0.0/17', '10.0.128.0/17'] });
+  });
+  it('subnet mẹ đầy hoặc /32: không gợi ý', () => {
+    expect(freeBlocksByPrefix('10.0.0.0/30', ['10.0.0.0/30'])).toEqual([]);
+    expect(freeBlocksByPrefix('10.0.0.1/32', [])).toEqual([]);
   });
 });

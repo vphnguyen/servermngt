@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   fitLines,
+  usedUnits,
   rackLayout,
   validFont,
   validSize,
@@ -99,5 +100,19 @@ describe('rackLayout', () => {
     expect(validSize('xl')).toBe('m');
     expect(validFont('7')).toBe('auto');
     expect(rackLayout('?', '?').unitPx).toBe(15);
+  });
+});
+
+describe('usedUnits', () => {
+  it('đánh dấu mọi U của thiết bị, bỏ qua thiết bị chưa có U', () => {
+    const rack = {
+      items: [
+        { uStart: 4, uHeight: 4 },
+        { uStart: 40, uHeight: 1 },
+        { uStart: null, uHeight: 2 },
+      ],
+    };
+    expect([...usedUnits(rack)].sort((a, b) => a - b)).toEqual([4, 5, 6, 7, 40]);
+    expect(usedUnits({ items: [] }).size).toBe(0);
   });
 });

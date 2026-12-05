@@ -54,7 +54,7 @@
     <select value={buildingId} disabled={!siteId} onchange={(e) => pickBuilding(e.currentTarget.value)} aria-label="Building"
       title={siteId ? undefined : 'Chọn site trước'}>
       <option value="">{allLabel ? `${allLabel} building` : '— Building —'}</option>
-      {#each buildings as b (b.id)}<option value={String(b.id)}>{b.name}</option>{/each}
+      {#each buildings as b (b.id)}<option value={String(b.id)}>{b.label ?? b.name}</option>{/each}
     </select>
   {/if}
   {#if depth >= 3}

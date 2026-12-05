@@ -26,12 +26,29 @@ describe('toModelRequest', () => {
     });
     expect(req).toEqual({
       name: 'M',
+      description: null,
       uHeight: 2,
       psuCount: 2,
       psuWatt: null,
       loadFactor: 0.35,
-      ports: [{ id: 0, name: 'port0', kind: 'Data', speed: '25G' }],
+      ports: [{ id: 0, name: 'port0', kind: 'Data', speed: '25G', portType: null }],
     });
     expect(toModelRequest({ name: 'M', uHeight: 1, psuCount: '', psuWatt: '', loadPct: '', ports: [] }).loadFactor).toBeNull();
+  });
+});
+
+describe('toModelRequest mô tả + loại port', () => {
+  it('cắt khoảng trắng mô tả, giữ loại port đã chọn', () => {
+    const req = toModelRequest({
+      name: 'M',
+      description: '  máy lưu trữ ',
+      uHeight: 1,
+      psuCount: '',
+      psuWatt: '',
+      loadPct: '',
+      ports: [{ id: 3, name: 'port0', kind: 'Data', speed: '25G', portType: 'Quang', cables: 1 }],
+    });
+    expect(req.description).toBe('máy lưu trữ');
+    expect(req.ports[0].portType).toBe('Quang');
   });
 });

@@ -13,6 +13,10 @@ type SwitchRow struct {
 	Kind          string  `json:"kind"`
 	Cluster       *string `json:"cluster"`
 	Model         string  `json:"model"`
+	PortType      *string `json:"portType"`      // loại port của model switch (quang, đồng...)
+	PortRows      int     `json:"portRows"`      // số hàng port khi vẽ mặt switch
+	BuildingID    *int64  `json:"buildingId"`    // tòa nhà của member đầu tiên
+	BuildingName  string  `json:"buildingName"`  // tên building (không mô tả)
 	Location      string  `json:"location"`      // vị trí member đầu tiên
 	Room          string  `json:"room"`          // DC/Hall của member đầu tiên, "" khi chưa có vị trí
 	LocationShort string  `json:"locationShort"` // kiểu rút gọn "L03_01.F12.U40"
@@ -23,7 +27,7 @@ type SwitchRow struct {
 }
 
 const switchesSQL = `
-SELECT sw.id, sw.name, sw.name_is_temp, sw.kind, c.name, st.name,
+SELECT sw.id, sw.name, sw.name_is_temp, sw.kind, c.name, st.name, st.port_type, st.port_rows, rm.building_id, bd.name,
        rm.code, r.code, m.u_start, m.u_height,
        (SELECT count(*) FROM switch_members mm WHERE mm.switch_id = sw.id),
        (SELECT count(*) FROM switch_ports p JOIN switch_members mm ON mm.id = p.member_id
@@ -41,6 +45,7 @@ SELECT sw.id, sw.name, sw.name_is_temp, sw.kind, c.name, st.name,
        AND m.member_no = (SELECT min(member_no) FROM switch_members WHERE switch_id = sw.id)
   LEFT JOIN racks r ON r.id = m.rack_id
   LEFT JOIN rooms rm ON rm.id = r.room_id
+  LEFT JOIN buildings bd ON bd.id = rm.building_id
  ORDER BY sw.id`
 
 // ListSwitches trả về toàn bộ switch kèm số port đã cắm.
@@ -54,16 +59,18 @@ func ListSwitches(ctx context.Context, q Querier) ([]SwitchRow, error) {
 	out := []SwitchRow{}
 	for rows.Next() {
 		var (
-			s          SwitchRow
-			room, rack sql.NullString
-			uStart, uH sql.NullInt64
+			s            SwitchRow
+			room, rack   sql.NullString
+			buildingName sql.NullString
+			uStart, uH   sql.NullInt64
 		)
-		if err := rows.Scan(&s.ID, &s.Name, &s.NameIsTemp, &s.Kind, &s.Cluster, &s.Model,
+		if err := rows.Scan(&s.ID, &s.Name, &s.NameIsTemp, &s.Kind, &s.Cluster, &s.Model, &s.PortType, &s.PortRows, &s.BuildingID, &buildingName,
 			&room, &rack, &uStart, &uH,
 			&s.MemberCount, &s.PortsTotal, &s.PortsUsed, &s.PortsUnused); err != nil {
 			return nil, err
 		}
 		s.Room = room.String
+		s.BuildingName = buildingName.String
 		if room.Valid && rack.Valid && uStart.Valid {
 			s.Location = FormatLocation(room.String, rack.String, int(uStart.Int64), int(uH.Int64))
 			s.LocationShort = FormatLocationShort(room.String, rack.String, int(uStart.Int64), int(uH.Int64))

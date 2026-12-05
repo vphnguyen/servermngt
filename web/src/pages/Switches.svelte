@@ -19,7 +19,7 @@
   let adding = $state(false);
   const canBulk = $derived(isAdmin && editing);
 
-  const SEARCH_FIELDS = ['name', 'cluster', 'kind', 'model', 'location', 'locationShort'];
+  const SEARCH_FIELDS = ['name', 'cluster', 'kind', 'portType', 'model', 'location', 'locationShort'];
   const KINDS = ['LEAF', 'Optical pair', 'Management'];
 
   let rows = $state([]);
@@ -28,7 +28,12 @@
 
   let query = $state('');
   let cluster = $state('');
-  let kindFilter = $state(''); // Phân loại: LEAF / Optical pair / Management
+  // Phân loại = loại của model switch (quang, đồng…, khai báo ở Settings → Model switch). '-' = chưa khai báo.
+  let kindFilter = $state('');
+  const portTypes = $derived(
+    [...new Map(rows.filter((r) => r.portType).map((r) => [r.portType.toLowerCase(), r.portType])).values()].sort(naturalCompare),
+  );
+  const typeOf = (r) => r.portType?.toLowerCase() ?? '-';
   let tab = $state('switch'); // switch | clusters
 
   const selected = new SvelteSet();
@@ -92,7 +97,7 @@
     rows
       .filter((r) => inRooms(roomSet, r.room))
       .filter((r) => !cluster || r.cluster === cluster)
-      .filter((r) => !kindFilter || r.kind === kindFilter)
+      .filter((r) => !kindFilter || typeOf(r) === kindFilter)
       .filter((r) => matches(r, query, SEARCH_FIELDS))
       .sort((a, b) => naturalCompare(a.cluster, b.cluster) || naturalCompare(a.name, b.name)),
   );
@@ -163,9 +168,10 @@
   </select>
   <select bind:value={kindFilter} aria-label="Lọc theo phân loại">
     <option value="">Tất cả phân loại</option>
-    {#each KINDS as k (k)}
-      <option value={k}>{k} ({rows.filter((r) => r.kind === k).length})</option>
+    {#each portTypes as t (t)}
+      <option value={t.toLowerCase()}>{t} ({rows.filter((r) => typeOf(r) === t.toLowerCase()).length})</option>
     {/each}
+    {#if rows.some((r) => !r.portType)}<option value="-">Chưa khai báo loại ({rows.filter((r) => !r.portType).length})</option>{/if}
   </select>
   {#if isAdmin}
     <button class="primary" onclick={() => (adding = true)}>+ Thêm switch</button>
@@ -188,8 +194,8 @@
     <span class="muted small">IP của server không còn hợp lệ sẽ bị gắn cờ</span>
   </div>
   <div class="bf">
-    {#if singleRow}<span class="tick">Loại</span>{:else}<label class="tick"><input type="checkbox" bind:checked={bulkForm.setKind} /> Loại</label>{/if}
-    <select disabled={!singleRow && !bulkForm.setKind} bind:value={bulkForm.kind} aria-label="Loại mới">
+    {#if singleRow}<span class="tick">Vai trò</span>{:else}<label class="tick"><input type="checkbox" bind:checked={bulkForm.setKind} /> Vai trò</label>{/if}
+    <select disabled={!singleRow && !bulkForm.setKind} bind:value={bulkForm.kind} aria-label="Vai trò mới">
       {#each KINDS as k (k)}<option value={k}>{k}</option>{/each}
     </select>
   </div>
@@ -240,7 +246,8 @@
           {/if}
           <th>Tên</th>
           <th>Cụm</th>
-          <th>Loại</th>
+          <th title="Loại của model switch (quang, đồng…)">Phân loại</th>
+          <th title="LEAF / Optical pair / Management">Vai trò</th>
           <th>Model</th>
           <th>Vị trí</th>
           <th>Port đã cắm</th>
@@ -279,6 +286,7 @@
                 {#if s.nameIsTemp}<span class="badge warn" title="Tên tạm, cần cập nhật">Tên tạm</span>{/if}
               </td>
               <td>{s.cluster ?? ''}</td>
+              <td>{#if s.portType}<span class="badge">{s.portType}</span>{:else}<span class="muted">—</span>{/if}</td>
               <td>{s.kind}</td>
               <td>{s.model}</td>
               <td class="mono">

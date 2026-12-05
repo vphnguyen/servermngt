@@ -40,6 +40,8 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerRacks(mux)
 	a.registerRoomsRacks(mux)
 	a.registerSubnetOps(mux)
+	mux.HandleFunc("GET /api/app-name", a.held(a.appName))
+	mux.Handle("PUT /api/app-name", a.require(auth.RoleAdmin, a.setAppName))
 	mux.Handle("GET /api/servers", a.require(auth.RoleViewer, a.servers))
 	mux.Handle("GET /api/switches", a.require(auth.RoleViewer, a.switches))
 	mux.Handle("GET /api/racks", a.require(auth.RoleViewer, a.racks))

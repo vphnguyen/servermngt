@@ -113,7 +113,7 @@
         </select>
       </label>
       <label>
-        Loại
+        Vai trò
         <select bind:value={form.kind}>
           {#each KINDS as k (k)}<option value={k}>{k}</option>{/each}
         </select>
@@ -123,7 +123,7 @@
         <select bind:value={form.modelId}>
           <option value="">— chọn model —</option>
           {#each models as m (m.id)}
-            <option value={String(m.id)}>{m.name} ({m.ports} port × {m.memberCount} member, {m.uHeight}U)</option>
+            <option value={String(m.id)}>{m.name} ({m.ports} port × {m.memberCount} member, {m.uHeight}U{m.portType ? `, ${m.portType}` : ''})</option>
           {/each}
         </select>
       </label>

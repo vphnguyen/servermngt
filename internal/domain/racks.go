@@ -63,7 +63,7 @@ func OverLimit(powerW, limitW float64) bool {
 
 const racksSQL = `
 SELECT r.id, r.code, r.u_count, r.power_limit_w,
-       rm.id, rm.code, rm.kind, b.id, b.name, st.id, st.name, st.voltage_v
+       rm.id, rm.code, rm.kind, b.id, ` + buildingLabelB + `, st.id, st.name, st.voltage_v
   FROM racks r
   JOIN rooms rm ON rm.id = r.room_id
   JOIN buildings b ON b.id = rm.building_id
