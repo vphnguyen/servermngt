@@ -11,6 +11,8 @@
   import ServerEditFields from '../lib/bulk/ServerEditFields.svelte';
   import { autoTick, SERVER_PAIRS, serverEditForm, toServerBulkRequest } from '../lib/bulk.js';
   import { naturalCompare } from '../lib/text.js';
+  import NetDot from '../lib/NetDot.svelte';
+  import { pingOf, watchPing } from '../lib/ping.svelte.js';
 
   let { id, user } = $props();
 
@@ -73,6 +75,22 @@
   }
 
   onMount(load);
+  onMount(() => watchPing());
+
+  const pingResult = $derived(pingOf(id));
+
+  // Ghi chú: ô bên phải phần thông tin, điền sẵn; sửa được khi bấm Sửa, lưu bằng nút "Cập nhật ghi chú".
+  let noteDraft = $state('');
+  $effect(() => {
+    if (srv && !editing) noteDraft = srv.note ?? '';
+  });
+
+  function saveNote() {
+    run(
+      () => api('/api/servers/bulk', { method: 'POST', body: { ids: [srv.id], setNote: true, note: noteDraft.trim(), noteAppend: false } }),
+      'Đã cập nhật ghi chú',
+    );
+  }
 
   function done(msg) {
     connecting = null;
@@ -160,20 +178,91 @@
     <PlaceDialog mode={placing} server={srv} onClose={() => (placing = null)} onDone={placed} />
   {/if}
 
-  <dl class="info">
-    <div><dt>Vị trí</dt><dd class="mono">{loc(srv) || '—'}</dd></div>
-    <div><dt>Model</dt><dd>{srv.model} · {srv.uHeight}U</dd></div>
-    <div><dt>Nhóm</dt><dd>{srv.group ?? '—'}</dd></div>
-    <div><dt>Function</dt><dd>{srv.function ?? '—'}</dd></div>
-    <div>
-      <dt>Công suất</dt>
-      <dd>{srv.powerW != null ? formatPower(srv.powerW) : 'Model chưa có thông số'}</dd>
+  <div class="overview">
+    <dl class="info">
+      <div>
+        <dt>Trạng thái</dt>
+        <dd>
+          {#if srv.retired}<span class="status off">Thu hồi</span>{:else}<span class="status on">Đang chạy</span>{/if}
+        </dd>
+      </div>
+      <div>
+        <dt>Network</dt>
+        <dd><NetDot result={pingResult} hasDataIp={srv.ips.some((x) => x.kind !== 'Mgmt')} withText /></dd>
+      </div>
+      <div><dt>Vị trí</dt><dd class="mono">{loc(srv) || '—'}</dd></div>
+      <div><dt>Model</dt><dd>{srv.model} · {srv.uHeight}U</dd></div>
+      <div><dt>Nhóm</dt><dd>{srv.group ?? '—'}</dd></div>
+      <div><dt>Function</dt><dd>{srv.function ?? '—'}</dd></div>
+      <div>
+        <dt>Công suất</dt>
+        <dd>{srv.powerW != null ? formatPower(srv.powerW) : 'Model chưa có thông số'}</dd>
+      </div>
+    </dl>
+    <div class="note-box">
+      <label for="srv-note">Ghi chú</label>
+      <textarea
+        id="srv-note"
+        bind:value={noteDraft}
+        readonly={!(canEdit && editing)}
+        placeholder={canEdit && editing ? 'Nhập ghi chú…' : 'Chưa có ghi chú'}
+        maxlength="2000"
+      ></textarea>
+      {#if canEdit && editing}
+        <div class="note-actions">
+          <button class="primary" disabled={busy || noteDraft.trim() === (srv.note ?? '')} onclick={saveNote}>Cập nhật ghi chú</button>
+          {#if noteDraft !== (srv.note ?? '')}<button disabled={busy} onclick={() => (noteDraft = srv.note ?? '')}>Hoàn tác</button>{/if}
+        </div>
+      {/if}
     </div>
-    <div class="wide"><dt>Ghi chú</dt><dd>{srv.note ?? '—'}</dd></div>
-  </dl>
+  </div>
 
   {#if notice}<div class="notice" role="status">{notice}</div>{/if}
   {#if actionError}<div class="error-box" role="alert">{actionError}</div>{/if}
+
+  <section class="card">
+    <h2>
+      IP <span class="muted">{srv.ipCount} IP</span>
+      {#if canEdit && !assigning}
+        <button class="primary right" onclick={() => (assigning = true)} disabled={busy}>Gán IP</button>
+      {/if}
+    </h2>
+    {#if assigning}
+      <AssignIpForm serverId={id} onDone={done} onCancel={() => (assigning = false)} />
+    {/if}
+    {#if srv.ips.length === 0}
+      <div class="empty-small muted">Chưa có IP</div>
+    {:else}
+      <table>
+        <thead>
+          <tr>
+            <th>Địa chỉ</th>
+            <th>Loại</th>
+            <th>Range</th>
+            <th>VLAN</th>
+            <th>Cụm</th>
+            <th>Cảnh báo</th>
+            {#if canEdit}<th></th>{/if}
+          </tr>
+        </thead>
+        <tbody>
+          {#each srv.ips as ip (ip.id)}
+            <tr>
+              <td class="mono"><strong>{ip.address}</strong></td>
+              <td>{ip.kind === 'Mgmt' ? 'MGMT' : 'Data'}</td>
+              <td class="mono">{ip.cidr}</td>
+              <td>{#if ip.vlan}<VlanTag r={{ vlan: ip.vlan }} />{/if}</td>
+              <td>{ip.cluster}</td>
+              <td>{#if ip.warning}<span class="badge warn">⚠ {ip.warning}</span>{/if}</td>
+              {#if canEdit}
+                <td class="act"><button onclick={() => release(ip)} disabled={busy}>Gỡ</button></td>
+              {/if}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+  </section>
 
   <section class="card">
     <h2>Đấu nối <span class="muted">{srv.portsConnected}/{srv.portsTotal} port đã cắm</span></h2>
@@ -222,50 +311,6 @@
         {/each}
       </tbody>
     </table>
-  </section>
-
-  <section class="card">
-    <h2>
-      IP <span class="muted">{srv.ipCount} IP</span>
-      {#if canEdit && !assigning}
-        <button class="primary right" onclick={() => (assigning = true)} disabled={busy}>Gán IP</button>
-      {/if}
-    </h2>
-    {#if assigning}
-      <AssignIpForm serverId={id} onDone={done} onCancel={() => (assigning = false)} />
-    {/if}
-    {#if srv.ips.length === 0}
-      <div class="empty-small muted">Chưa có IP</div>
-    {:else}
-      <table>
-        <thead>
-          <tr>
-            <th>Địa chỉ</th>
-            <th>Loại</th>
-            <th>Range</th>
-            <th>VLAN</th>
-            <th>Cụm</th>
-            <th>Cảnh báo</th>
-            {#if canEdit}<th></th>{/if}
-          </tr>
-        </thead>
-        <tbody>
-          {#each srv.ips as ip (ip.id)}
-            <tr>
-              <td class="mono"><strong>{ip.address}</strong></td>
-              <td>{ip.kind === 'Mgmt' ? 'MGMT' : 'Data'}</td>
-              <td class="mono">{ip.cidr}</td>
-              <td>{#if ip.vlan}<VlanTag r={{ vlan: ip.vlan }} />{/if}</td>
-              <td>{ip.cluster}</td>
-              <td>{#if ip.warning}<span class="badge warn">⚠ {ip.warning}</span>{/if}</td>
-              {#if canEdit}
-                <td class="act"><button onclick={() => release(ip)} disabled={busy}>Gỡ</button></td>
-              {/if}
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    {/if}
   </section>
 
   <section class="card">
@@ -335,6 +380,80 @@
   .subtitle {
     color: var(--text-muted);
     margin-top: 2px;
+  }
+
+  .overview {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 16px 24px;
+    margin: 16px 0;
+    align-items: stretch;
+  }
+
+  .overview .info {
+    margin: 0;
+    align-content: start;
+  }
+
+  .note-box {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .note-box label {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .note-box textarea {
+    flex: 1;
+    min-height: 110px;
+    resize: vertical;
+    font: inherit;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+  }
+
+  .note-box textarea[readonly] {
+    background: var(--surface-2, var(--bg));
+  }
+
+  .note-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .status::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .status.on {
+    color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 14%, transparent);
+  }
+
+  .status.off {
+    color: var(--danger);
+    background: var(--danger-soft);
   }
 
   .info {

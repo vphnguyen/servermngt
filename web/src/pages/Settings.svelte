@@ -11,6 +11,7 @@
   import Racks from '../lib/settings/Racks.svelte';
   import PalettePicker from '../lib/settings/PalettePicker.svelte';
   import AppName from '../lib/settings/AppName.svelte';
+  import PingSettings from '../lib/settings/Ping.svelte';
 
   /** @type {{ user: object, section: 'general' | 'sites' | 'buildings' | 'rooms' | 'racks' | 'server-models' | 'switch-models' | 'users' | 'backup' | 'issues' }} */
   let { user, section = 'general' } = $props();
@@ -25,6 +26,7 @@
     { id: 'server-models', label: 'Model server', hash: '#/settings/server-models' },
     { id: 'switch-models', label: 'Model switch', hash: '#/settings/switch-models' },
     { id: 'issues', label: 'Cần chuẩn hóa', hash: '#/settings/issues' },
+    { id: 'ping', label: 'Ping', hash: '#/settings/ping' },
     { id: 'users', label: 'Người dùng', hash: '#/settings/users', admin: true },
     { id: 'backup', label: 'Backup', hash: '#/settings/backup', admin: true },
   ];
@@ -226,6 +228,8 @@
       </section>
       <PalettePicker />
       {#if isAdmin}<AppName />{/if}
+    {:else if section === 'ping'}
+      <PingSettings {isAdmin} canRun={canOperate(user)} />
     {:else if section === 'issues'}
       <Issues canEdit={canOperate(user)} />
     {:else if section === 'users' || section === 'backup'}

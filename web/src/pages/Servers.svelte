@@ -14,6 +14,9 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { canOperate, formatPower, matches, naturalCompare } from '../lib/text.js';
   import { loc } from '../lib/settings.svelte.js';
+  import NetDot from '../lib/NetDot.svelte';
+  import { netState } from '../lib/netstate.js';
+  import { pingOf, watchPing } from '../lib/ping.svelte.js';
   import { autoTick, compareLocation, sectionByRack, SERVER_PAIRS, serverEditForm, toServerBulkRequest } from '../lib/bulk.js';
   import ServerEditFields from '../lib/bulk/ServerEditFields.svelte';
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
@@ -38,6 +41,7 @@
   /** Cột của bảng, theo thứ tự mặc định. `sort` trả về khóa sắp xếp; không có → không sắp xếp được. */
   const COLUMNS = [
     { id: 'stt', label: 'STT', num: true },
+    { id: 'network', label: 'Network', sort: (s) => NET_RANK[netOf(s).state] },
     { id: 'group', label: 'Nhóm', sort: (s) => s.group },
     { id: 'function', label: 'Function', sort: (s) => s.function },
     { id: 'location', label: 'Vị trí', sort: (s) => s.location, compare: compareLocation },
@@ -124,6 +128,12 @@
       deleteMgmtIps: false,
     };
   }
+
+  onMount(() => watchPing());
+
+  // Network: xanh ping OK, đỏ ping not OK; sắp xếp đỏ lên trước.
+  const NET_RANK = { down: 0, pending: 1, ok: 2, none: 3 };
+  const netOf = (s) => netState(pingOf(s.id), s.dataIPs.length > 0);
 
   onMount(() => {
     load();
@@ -221,6 +231,7 @@
     { label: 'Model', value: (s) => s.model },
     { label: 'Trạng thái', value: (s) => (s.retired ? 'Thu hồi' : 'Đang lắp đặt') },
     { label: 'Building', value: (s) => s.building },
+    { label: 'Network', value: (s) => netOf(s).label },
     { label: 'Vị trí', value: (s) => loc(s) },
     { label: 'DC/Hall', value: (s) => s.room },
     { label: 'Rack', value: (s) => s.rack },
@@ -416,6 +427,8 @@
 {#snippet cell(col, s, i)}
   {#if col.id === 'stt'}
     <td class="num muted">{i + 1}</td>
+  {:else if col.id === 'network'}
+    <td class="net-cell"><NetDot result={pingOf(s.id)} hasDataIp={s.dataIPs.length > 0} /></td>
   {:else if col.id === 'group'}
     <td>{s.group ?? ''}</td>
   {:else if col.id === 'function'}
@@ -749,6 +762,11 @@
 
   .sep {
     color: var(--text-muted);
+  }
+
+  td.net-cell {
+    text-align: center;
+    width: 1%;
   }
 
   .sub {

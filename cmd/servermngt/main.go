@@ -35,6 +35,7 @@ import (
 	"github.com/vphnguyen/servermngt/internal/auth"
 	"github.com/vphnguyen/servermngt/internal/backup"
 	"github.com/vphnguyen/servermngt/internal/db"
+	"github.com/vphnguyen/servermngt/internal/ping"
 	"github.com/vphnguyen/servermngt/migrations"
 	"github.com/vphnguyen/servermngt/web"
 )
@@ -125,7 +126,9 @@ func runServe(args []string) error {
 	mux := http.NewServeMux()
 	bk := &backup.Service{DB: d, Migrations: migrations.FS, Log: log}
 	go bk.RunScheduler(ctx)
-	(&api.API{DB: d, Auth: auth.NewService(d), SecureCookie: *secure, Log: log, Backup: bk}).Register(mux)
+	pg := &ping.Service{DB: d, Log: log}
+	go pg.RunScheduler(ctx)
+	(&api.API{DB: d, Auth: auth.NewService(d), SecureCookie: *secure, Log: log, Backup: bk, Ping: pg}).Register(mux)
 	mux.Handle("/", web.Handler())
 
 	srv := &http.Server{

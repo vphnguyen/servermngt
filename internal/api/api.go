@@ -13,6 +13,7 @@ import (
 	"github.com/vphnguyen/servermngt/internal/backup"
 	"github.com/vphnguyen/servermngt/internal/db"
 	"github.com/vphnguyen/servermngt/internal/domain"
+	"github.com/vphnguyen/servermngt/internal/ping"
 )
 
 // CookieName là tên cookie phiên.
@@ -25,6 +26,7 @@ type API struct {
 	SecureCookie bool // true khi chạy sau HTTPS (Traefik)
 	Log          *slog.Logger
 	Backup       *backup.Service // nil = tắt chức năng backup (test)
+	Ping         *ping.Service   // nil = tắt chức năng ping (test)
 }
 
 // Register gắn các route vào mux.
@@ -40,6 +42,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerRacks(mux)
 	a.registerRoomsRacks(mux)
 	a.registerSubnetOps(mux)
+	a.registerPing(mux)
 	mux.HandleFunc("GET /api/app-name", a.held(a.appName))
 	mux.Handle("PUT /api/app-name", a.require(auth.RoleAdmin, a.setAppName))
 	mux.Handle("GET /api/servers", a.require(auth.RoleViewer, a.servers))
