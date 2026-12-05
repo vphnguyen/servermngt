@@ -64,7 +64,7 @@ func TestBuildingInfoAndServerLabels(t *testing.T) {
 		for _, p := range sv.Ports {
 			if p.SwitchPortID != nil {
 				cabled++
-				if p.SwitchLocation == "" || p.SwitchLocationShort == "" {
+				if p.SwitchLocation == "" || p.SwitchLocationShort == "" || p.SwitchBuildingName == "" {
 					t.Fatalf("port %s đã cắm phải có vị trí switch", p.Name)
 				}
 			}

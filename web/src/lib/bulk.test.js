@@ -47,10 +47,8 @@ describe('toServerBulkRequest', () => {
 describe('toSwitchBulkRequest', () => {
   it('cụm trống = bỏ cụm', () => {
     expect(toSwitchBulkRequest([5], { setCluster: true, clusterId: '' })).toEqual({ ids: [5], setCluster: true, clusterId: null });
-    expect(toSwitchBulkRequest([5], { setKind: true, kind: 'LEAF', setModel: true, modelId: '' })).toEqual({
+    expect(toSwitchBulkRequest([5], { setModel: true, modelId: '' })).toEqual({
       ids: [5],
-      setKind: true,
-      kind: 'LEAF',
     });
   });
 });

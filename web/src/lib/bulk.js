@@ -54,7 +54,6 @@ export function toServerBulkRequest(ids, form) {
 export function toSwitchBulkRequest(ids, form) {
   const req = { ids: [...ids] };
   if (form.setCluster) Object.assign(req, { setCluster: true, clusterId: blank(form.clusterId) ? null : Number(form.clusterId) });
-  if (form.setKind) Object.assign(req, { setKind: true, kind: form.kind });
   if (form.setModel && !blank(form.modelId)) Object.assign(req, { setModel: true, modelId: Number(form.modelId) });
   return req;
 }
@@ -85,7 +84,6 @@ export const SERVER_PAIRS = [
 ];
 export const SWITCH_PAIRS = [
   ['setCluster', 'clusterId'],
-  ['setKind', 'kind'],
   ['setModel', 'modelId'],
 ];
 

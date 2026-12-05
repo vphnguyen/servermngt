@@ -19,8 +19,7 @@
   let adding = $state(false);
   const canBulk = $derived(isAdmin && editing);
 
-  const SEARCH_FIELDS = ['name', 'cluster', 'kind', 'portType', 'model', 'location', 'locationShort'];
-  const KINDS = ['LEAF', 'Optical pair', 'Management'];
+  const SEARCH_FIELDS = ['name', 'cluster', 'portType', 'model', 'location', 'locationShort'];
 
   let rows = $state([]);
   let loading = $state(true);
@@ -48,7 +47,7 @@
   function singleForm(r) {
     const c = clusterList.find((x) => x.name === r.cluster);
     const m = models.find((x) => x.name === r.model);
-    return { ...emptyBulkForm(), clusterId: c ? String(c.id) : '', kind: r.kind, modelId: m ? String(m.id) : '' };
+    return { ...emptyBulkForm(), clusterId: c ? String(c.id) : '', modelId: m ? String(m.id) : '' };
   }
   $effect(() => {
     const r = singleRow;
@@ -66,7 +65,7 @@
   });
 
   function emptyBulkForm() {
-    return { setCluster: false, clusterId: '', setKind: false, kind: 'LEAF', setModel: false, modelId: '' };
+    return { setCluster: false, clusterId: '', setModel: false, modelId: '' };
   }
 
   async function load() {
@@ -109,7 +108,7 @@
     if (collapsed.has(c)) collapsed.delete(c);
     else collapsed.add(c);
   }
-  const colspan = $derived(canBulk ? 9 : 8);
+  const colspan = $derived(canBulk ? 8 : 7);
 
   const allVisibleSelected = $derived(visible.length > 0 && visible.every((s) => selected.has(s.id)));
 
@@ -194,12 +193,6 @@
     <span class="muted small">IP của server không còn hợp lệ sẽ bị gắn cờ</span>
   </div>
   <div class="bf">
-    {#if singleRow}<span class="tick">Vai trò</span>{:else}<label class="tick"><input type="checkbox" bind:checked={bulkForm.setKind} /> Vai trò</label>{/if}
-    <select disabled={!singleRow && !bulkForm.setKind} bind:value={bulkForm.kind} aria-label="Vai trò mới">
-      {#each KINDS as k (k)}<option value={k}>{k}</option>{/each}
-    </select>
-  </div>
-  <div class="bf">
     {#if singleRow}<span class="tick">Model</span>{:else}<label class="tick"><input type="checkbox" bind:checked={bulkForm.setModel} /> Model</label>{/if}
     <select disabled={!singleRow && !bulkForm.setModel} bind:value={bulkForm.modelId} aria-label="Model mới">
       <option value="">— chọn model —</option>
@@ -247,7 +240,6 @@
           <th>Tên</th>
           <th>Cụm</th>
           <th title="Loại của model switch (quang, đồng…)">Phân loại</th>
-          <th title="LEAF / Optical pair / Management">Vai trò</th>
           <th>Model</th>
           <th>Vị trí</th>
           <th>Port đã cắm</th>
@@ -287,7 +279,6 @@
               </td>
               <td>{s.cluster ?? ''}</td>
               <td>{#if s.portType}<span class="badge">{s.portType}</span>{:else}<span class="muted">—</span>{/if}</td>
-              <td>{s.kind}</td>
               <td>{s.model}</td>
               <td class="mono">
                 {loc(s)}

@@ -96,7 +96,7 @@
         <input type="number" min="10" max="86400" bind:value={form.intervalSec} disabled={!isAdmin} />
       </label>
       <label>
-        Số gói mỗi IP (<code>-c</code>)
+        Số gói mỗi IP
         <input type="number" min="1" max="10" bind:value={form.count} disabled={!isAdmin} />
       </label>
       <label>

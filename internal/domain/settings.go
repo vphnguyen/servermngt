@@ -257,7 +257,6 @@ func UpdateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, id int64, 
 	return tx.Commit()
 }
 
-
 // BuildingLabel là nhãn hiển thị của building: "Tên (Mô tả)".
 func BuildingLabel(name string, description *string) string {
 	if description == nil || *description == "" {

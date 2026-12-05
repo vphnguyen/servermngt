@@ -79,10 +79,12 @@
 
   const pingResult = $derived(pingOf(id));
 
-  // Ghi chú: ô bên phải phần thông tin, điền sẵn; sửa được khi bấm Sửa, lưu bằng nút "Cập nhật ghi chú".
+  // Ghi chú: ô bên phải phần thông tin, điền sẵn, sửa trực tiếp (Vận hành trở lên), lưu bằng nút "Cập nhật ghi chú".
+  // Chỉ điền lại khi ghi chú trên server đổi, để không xóa chữ đang gõ khi trang tải lại vì thao tác khác.
+  const serverNote = $derived(srv?.note ?? '');
   let noteDraft = $state('');
   $effect(() => {
-    if (srv && !editing) noteDraft = srv.note ?? '';
+    noteDraft = serverNote;
   });
 
   function saveNote() {
@@ -198,22 +200,23 @@
         <dt>Công suất</dt>
         <dd>{srv.powerW != null ? formatPower(srv.powerW) : 'Model chưa có thông số'}</dd>
       </div>
+      <div class="wide"><dt>Ghi chú</dt><dd class="pre">{srv.note ?? '—'}</dd></div>
     </dl>
     <div class="note-box">
-      <label for="srv-note">Ghi chú</label>
+      <div class="note-head">
+        <label for="srv-note">Ghi chú</label>
+        {#if canEdit}
+          <button class="primary" disabled={busy || noteDraft.trim() === (srv.note ?? '')} onclick={saveNote}>Cập nhật ghi chú</button>
+          {#if noteDraft !== (srv.note ?? '')}<button disabled={busy} onclick={() => (noteDraft = srv.note ?? '')}>Hoàn tác</button>{/if}
+        {/if}
+      </div>
       <textarea
         id="srv-note"
         bind:value={noteDraft}
-        readonly={!(canEdit && editing)}
-        placeholder={canEdit && editing ? 'Nhập ghi chú…' : 'Chưa có ghi chú'}
+        readonly={!canEdit}
+        placeholder={canEdit ? 'Nhập ghi chú rồi bấm "Cập nhật ghi chú"' : 'Chưa có ghi chú'}
         maxlength="2000"
       ></textarea>
-      {#if canEdit && editing}
-        <div class="note-actions">
-          <button class="primary" disabled={busy || noteDraft.trim() === (srv.note ?? '')} onclick={saveNote}>Cập nhật ghi chú</button>
-          {#if noteDraft !== (srv.note ?? '')}<button disabled={busy} onclick={() => (noteDraft = srv.note ?? '')}>Hoàn tác</button>{/if}
-        </div>
-      {/if}
     </div>
   </div>
 
@@ -421,6 +424,21 @@
 
   .note-box textarea[readonly] {
     background: var(--surface-2, var(--bg));
+  }
+
+  .note-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+  }
+
+  .note-head label {
+    margin-right: auto;
+  }
+
+  dd.pre {
+    white-space: pre-wrap;
   }
 
   .note-actions {

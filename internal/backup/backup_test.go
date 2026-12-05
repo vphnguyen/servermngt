@@ -307,3 +307,39 @@ func TestSchedulerAndRetention(t *testing.T) {
 		t.Errorf("trạng thái: %+v", st)
 	}
 }
+
+// Restore từ file tải lên: file đã tải về từ S3 → upload lại → dữ liệu về bản đó; checksum sai / file rác bị chặn.
+func TestRestoreUpload(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	d := f.svc.DB
+	info, err := f.svc.Backup(ctx, f.actor, KindManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := append([]byte{}, f.store.objs[info.Key].data...)
+	if _, err := d.W.Exec(`INSERT INTO sites(name) VALUES ('SAU-BACKUP')`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.svc.RestoreUpload(ctx, f.actor, bytes.NewReader(file), "x.db", strings.Repeat("0", 64)); err == nil || !strings.Contains(err.Error(), "Checksum") {
+		t.Fatalf("checksum sai phải bị chặn: %v", err)
+	}
+	if _, err := f.svc.RestoreUpload(ctx, f.actor, strings.NewReader("rác"), "rac.db", ""); err == nil {
+		t.Fatal("file không phải SQLite phải bị chặn")
+	}
+	res, err := f.svc.RestoreUpload(ctx, f.actor, bytes.NewReader(file), "servermngt-x.db", info.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.R.QueryRow(`SELECT count(*) FROM sites WHERE name = 'SAU-BACKUP'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("restore upload chưa đưa dữ liệu về bản backup: n=%d err=%v", n, err)
+	}
+	if res.PreRestoreKey == "" || !strings.Contains(res.Key, "servermngt-x.db") {
+		t.Fatalf("kết quả: %+v", res)
+	}
+	if err := d.R.QueryRow(`SELECT count(*) FROM history WHERE action = 'Restore từ backup'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("thiếu lịch sử restore: %d %v", n, err)
+	}
+}

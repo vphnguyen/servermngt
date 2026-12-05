@@ -94,7 +94,6 @@ erDiagram
     int name_is_temp
     int cluster_id FK "NULL được"
     int model_id FK
-    text kind
   }
   switch_members {
     int id PK

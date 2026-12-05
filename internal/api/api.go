@@ -110,7 +110,7 @@ func (a *API) requireUnheld(min auth.Role, h http.HandlerFunc) http.Handler {
 
 func (a *API) auth(min auth.Role, hold bool, h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !isJSON(r) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !isJSON(r) && !isUpload(r) {
 			writeError(w, http.StatusUnsupportedMediaType, "Yêu cầu phải là JSON")
 			return
 		}
@@ -281,4 +281,15 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// UploadPath là route duy nhất nhận file nhị phân (restore từ file DB tải lên).
+const UploadPath = "/api/backup/restore-upload"
+
+// isUpload: tải file lên route restore. Bắt buộc header tùy biến X-Servermngt-Confirm:
+// trình duyệt không cho trang khác gửi header này mà không qua CORS preflight (chống CSRF như isJSON).
+func isUpload(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mt == "application/octet-stream" && r.URL.Path == UploadPath &&
+		r.Header.Get("X-Servermngt-Confirm") != ""
 }

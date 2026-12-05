@@ -593,14 +593,10 @@ type SwitchBulkRequest struct {
 	IDs        []int64 `json:"ids"`
 	SetCluster bool    `json:"setCluster"`
 	ClusterID  *int64  `json:"clusterId"` // null = không thuộc cụm nào
-	SetKind    bool    `json:"setKind"`
-	Kind       string  `json:"kind"`
 	SetModel   bool    `json:"setModel"`
 	ModelID    int64   `json:"modelId"`
 }
 
-// SwitchKinds là các loại switch hợp lệ.
-var SwitchKinds = []string{"LEAF", "Optical pair", "Management"}
 
 func (r *SwitchBulkRequest) validate() error {
 	ids, err := cleanIDs(r.IDs)
@@ -608,16 +604,7 @@ func (r *SwitchBulkRequest) validate() error {
 		return err
 	}
 	r.IDs = ids
-	if r.SetKind {
-		ok := false
-		for _, k := range SwitchKinds {
-			ok = ok || k == r.Kind
-		}
-		if !ok {
-			return ruleErr("Loại switch không hợp lệ: %q", r.Kind)
-		}
-	}
-	if !(r.SetCluster || r.SetKind || r.SetModel) {
+	if !(r.SetCluster || r.SetModel) {
 		return ruleErr("Chưa chọn trường nào")
 	}
 	return nil
@@ -644,7 +631,6 @@ func SwitchBulk(ctx context.Context, d *db.DB, actor audit.Actor, req SwitchBulk
 type bulkSwitch struct {
 	id        int64
 	name      string
-	kind      string
 	clusterID sql.NullInt64
 	cluster   sql.NullString
 	modelID   int64
@@ -658,11 +644,11 @@ func applySwitchBulk(ctx context.Context, tx *sql.Tx, actor audit.Actor, req Swi
 	for _, id := range req.IDs {
 		var s bulkSwitch
 		err := tx.QueryRowContext(ctx, `
-SELECT sw.id, sw.name, sw.kind, sw.cluster_id, cl.name, sw.model_id, m.name,
+SELECT sw.id, sw.name, sw.cluster_id, cl.name, sw.model_id, m.name,
        (SELECT count(*) FROM switch_members mm WHERE mm.switch_id = sw.id)
   FROM switches sw JOIN switch_models m ON m.id = sw.model_id
   LEFT JOIN switch_clusters cl ON cl.id = sw.cluster_id WHERE sw.id = ?`, id).
-			Scan(&s.id, &s.name, &s.kind, &s.clusterID, &s.cluster, &s.modelID, &s.model, &s.members)
+			Scan(&s.id, &s.name, &s.clusterID, &s.cluster, &s.modelID, &s.model, &s.members)
 		if errors.Is(err, sql.ErrNoRows) {
 			return imp, ruleErr("Switch id %d không tồn tại, hãy tải lại trang", id)
 		}
@@ -766,7 +752,7 @@ SELECT m.member_no, p.port_no FROM connections c
 	changed := 0
 	for _, s := range sws {
 		oldV, newV := map[string]any{}, map[string]any{}
-		clusterID, kind, modelID := s.clusterID, s.kind, s.modelID
+		clusterID, modelID := s.clusterID, s.modelID
 		if req.SetCluster {
 			var want sql.NullInt64
 			if req.ClusterID != nil {
@@ -777,10 +763,6 @@ SELECT m.member_no, p.port_no FROM connections c
 				clusterID = want
 				clusterChanged = true
 			}
-		}
-		if req.SetKind && req.Kind != s.kind {
-			oldV["loại"], newV["loại"] = s.kind, req.Kind
-			kind = req.Kind
 		}
 		if modelMoving[s.id] {
 			oldV["model"], newV["model"] = s.model, mName
@@ -798,8 +780,8 @@ SELECT m.member_no, p.port_no FROM connections c
 		if len(newV) == 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE switches SET cluster_id = ?, kind = ?, model_id = ? WHERE id = ?`,
-			clusterID, kind, modelID, s.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE switches SET cluster_id = ?, model_id = ? WHERE id = ?`,
+			clusterID, modelID, s.id); err != nil {
 			return imp, err
 		}
 		id := s.id

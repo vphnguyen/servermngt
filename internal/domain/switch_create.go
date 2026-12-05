@@ -16,7 +16,6 @@ import (
 type SwitchCreate struct {
 	Name      string      `json:"name"`
 	ClusterID *int64      `json:"clusterId"` // null = không thuộc cụm
-	Kind      string      `json:"kind"`
 	ModelID   int64       `json:"modelId"`
 	Members   []Placement `json:"members"`
 }
@@ -38,13 +37,6 @@ func createSwitch(ctx context.Context, tx *sql.Tx, actor audit.Actor, req Switch
 	}
 	if len([]rune(name)) > 100 {
 		return ruleErr("Tên switch quá dài (tối đa 100 ký tự)")
-	}
-	kindOK := false
-	for _, k := range SwitchKinds {
-		kindOK = kindOK || k == req.Kind
-	}
-	if !kindOK {
-		return ruleErr("Chọn loại switch (%s)", strings.Join(SwitchKinds, ", "))
 	}
 	var dup string
 	err := tx.QueryRowContext(ctx, `SELECT name FROM switches WHERE lower(name) = lower(?)`, name).Scan(&dup)
@@ -80,8 +72,8 @@ func createSwitch(ctx context.Context, tx *sql.Tx, actor audit.Actor, req Switch
 	}
 
 	isTemp := strings.HasPrefix(strings.ToUpper(name), "TMP-")
-	res, err := tx.ExecContext(ctx, `INSERT INTO switches(name, name_is_temp, cluster_id, model_id, kind) VALUES (?, ?, ?, ?, ?)`,
-		name, isTemp, req.ClusterID, req.ModelID, req.Kind)
+	res, err := tx.ExecContext(ctx, `INSERT INTO switches(name, name_is_temp, cluster_id, model_id) VALUES (?, ?, ?, ?)`,
+		name, isTemp, req.ClusterID, req.ModelID)
 	if err != nil {
 		return err
 	}
@@ -124,6 +116,6 @@ func createSwitch(ctx context.Context, tx *sql.Tx, actor audit.Actor, req Switch
 	}
 	return audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "switch", ObjectID: &id, Action: "Thêm switch",
-		New: map[string]any{"tên": name, "cụm": cluster, "loại": req.Kind, "model": model, "vị trí": imp.To},
+		New: map[string]any{"tên": name, "cụm": cluster, "model": model, "vị trí": imp.To},
 	})
 }

@@ -77,9 +77,9 @@
     return s && COL_BY_ID.get(s.id)?.sort && (s.dir === 'asc' || s.dir === 'desc') ? s : null;
   }
 
-  /** Vị trí switch của port đã cắm (theo cài đặt tọa độ), chưa có vị trí thì tên switch. Tên switch hiện ở tooltip. */
+  /** Vị trí switch của port đã cắm (theo cài đặt tọa độ rút gọn / kèm Building), chưa có vị trí thì tên switch. Tên switch hiện ở tooltip. */
   function switchLoc(p) {
-    return loc({ location: p.switchLocation, locationShort: p.switchLocationShort }) || p.switch;
+    return loc({ location: p.switchLocation, locationShort: p.switchLocationShort, buildingName: p.switchBuildingName }) || p.switch;
   }
 
   /** Port đầu tiên đã cắm dây: "tên switch + port", để sắp xếp. */

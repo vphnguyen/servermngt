@@ -110,15 +110,76 @@
       await loadList();
     });
 
+
+  // Tick chọn bản backup để tải về nhiều file một lần.
+  let picked = $state([]); // key đã chọn
+  $effect(() => {
+    const keys = new Set(list.map((b) => b.key));
+    if (picked.some((k) => !keys.has(k))) picked = picked.filter((k) => keys.has(k));
+  });
+  const allPicked = $derived(list.length > 0 && picked.length === list.length);
+  function togglePick(key) {
+    picked = picked.includes(key) ? picked.filter((k) => k !== key) : [...picked, key];
+  }
+  function togglePickAll() {
+    picked = allPicked ? [] : list.map((b) => b.key);
+  }
+
+  /** Tải lần lượt các bản đã chọn (trình duyệt có thể hỏi cho phép tải nhiều file). */
+  async function downloadPicked() {
+    const keys = [...picked];
+    for (const k of keys) {
+      const a = document.createElement('a');
+      a.href = `/api/backup/download?key=${encodeURIComponent(k)}`;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    notice = `Đã gửi lệnh tải ${keys.length} bản backup`;
+  }
+
+  // Restore từ file DB trên máy (VD bản đã tải về từ S3).
+  let uploadFile = $state(null);
+  let uploadSum = $state('');
+  function pickUpload(e) {
+    uploadFile = e.currentTarget.files?.[0] ?? null;
+  }
+  function openUploadRestore() {
+    restoring = { upload: true, name: uploadFile.name, size: uploadFile.size, file: uploadFile, sha256: uploadSum.trim() };
+    restoreText = '';
+    restoreError = '';
+    restoreDone = null;
+  }
+
+  async function restoreUpload() {
+    const res = await fetch('/api/backup/restore-upload', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Servermngt-Confirm': restoreText.trim(),
+        'X-File-Name': encodeURIComponent(restoring.name),
+        ...(restoring.sha256 ? { 'X-Checksum-SHA256': restoring.sha256 } : {}),
+      },
+      body: restoring.file,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ?? `Lỗi ${res.status}`);
+    return data;
+  }
   async function doRestore() {
     busy = 'restore';
     restoreError = '';
     try {
-      restoreDone = await api('/api/backup/restore', {
-        method: 'POST',
-        body: { key: restoring.key, confirm: restoreText.trim() },
-        silent401: true,
-      });
+      restoreDone = restoring.upload
+        ? await restoreUpload()
+        : await api('/api/backup/restore', {
+            method: 'POST',
+            body: { key: restoring.key, confirm: restoreText.trim() },
+            silent401: true,
+          });
     } catch (err) {
       restoreError = err.message;
     } finally {
@@ -231,6 +292,10 @@
         {busy === 'run' ? 'Đang backup…' : 'Backup ngay'}
       </button>
       <button disabled={listLoading || !status.config.ready} onclick={loadList}>Tải lại</button>
+      {#if picked.length}
+        <button class="primary" onclick={downloadPicked}>Tải về {picked.length} bản đã chọn</button>
+        <button onclick={() => (picked = [])}>Bỏ chọn</button>
+      {/if}
     </div>
     {#if status.last}
       <p class:err={!status.last.ok} class="small">
@@ -248,6 +313,9 @@
         <table>
           <thead>
             <tr>
+              <th class="sel">
+                <input type="checkbox" aria-label="Chọn tất cả bản backup" checked={allPicked} indeterminate={picked.length > 0 && !allPicked} onchange={togglePickAll} disabled={!list.length} />
+              </th>
               <th>Thời gian</th>
               <th>Loại</th>
               <th>Người tạo</th>
@@ -259,12 +327,15 @@
           </thead>
           <tbody>
             {#if listLoading}
-              <tr><td colspan="7" class="empty">Đang tải…</td></tr>
+              <tr><td colspan="8" class="empty">Đang tải…</td></tr>
             {:else if list.length === 0}
-              <tr><td colspan="7" class="empty">Chưa có bản backup nào</td></tr>
+              <tr><td colspan="8" class="empty">Chưa có bản backup nào</td></tr>
             {:else}
               {#each list as b (b.key)}
-                <tr>
+                <tr class:picked={picked.includes(b.key)}>
+                  <td class="sel">
+                    <input type="checkbox" aria-label="Chọn {b.name}" checked={picked.includes(b.key)} onchange={() => togglePick(b.key)} />
+                  </td>
                   <td>{fmtAt(b.at)}</td>
                   <td><span class="badge" class:accent={b.kind === 'manual'}>{KIND[b.kind] ?? (b.kind || '—')}</span></td>
                   <td>{b.actor || '—'}</td>
@@ -293,6 +364,29 @@
       <code>servermngt restore -key &lt;file&gt;</code>.
     </p>
   </section>
+
+  <section class="card">
+    <h2>Restore từ file trên máy</h2>
+    <p class="muted small">
+      Chọn file DB đã tải về (từ danh sách trên hoặc bản backup cũ), tải lên và nạp vào hệ thống. File được kiểm tra tính toàn vẹn và
+      phiên bản schema trước khi thay.
+      {#if status.config.ready}DB hiện tại được backup lên S3 trước khi thay.{:else}Chưa cấu hình S3: DB hiện tại chỉ được giữ lại thành file cạnh file DB.{/if}
+    </p>
+    <div class="form">
+      <label>
+        <span>File DB (.db)</span>
+        <input type="file" accept=".db,.sqlite,application/octet-stream" onchange={pickUpload} />
+      </label>
+      <label>
+        <span>SHA-256 (không bắt buộc, có thì kiểm)</span>
+        <input class="mono" bind:value={uploadSum} maxlength="64" placeholder="64 ký tự hex" />
+      </label>
+    </div>
+    <div class="buttons">
+      <button class="danger" disabled={busy !== '' || !uploadFile} onclick={openUploadRestore}>Restore từ file…</button>
+      {#if uploadFile}<span class="muted small">{uploadFile.name} · {fmtSize(uploadFile.size)}</span>{/if}
+    </div>
+  </section>
 {/if}
 
 {#if restoring}
@@ -300,15 +394,21 @@
     {#if restoreDone}
       <p class="ok">Đã restore xong từ <b class="mono">{restoringName(restoreDone.key)}</b>.</p>
       <ul class="small">
-        <li>Dữ liệu ngay trước restore đã được backup thành <span class="mono">{restoringName(restoreDone.preRestoreKey)}</span> — restore bản đó nếu cần quay lại.</li>
+        {#if restoreDone.preRestoreKey}
+          <li>Dữ liệu ngay trước restore đã được backup thành <span class="mono">{restoringName(restoreDone.preRestoreKey)}</span> — restore bản đó nếu cần quay lại.</li>
+        {/if}
         <li>File DB cũ còn giữ cạnh file DB: <span class="mono">{restoreDone.keptFile}</span>.</li>
         {#if restoreDone.migrated.length}<li>Đã nâng cấp schema: {restoreDone.migrated.join(', ')}.</li>{/if}
       </ul>
       <p class="muted small">Phiên đăng nhập có thể không còn trong bản backup: trang sẽ tải lại, đăng nhập lại nếu được hỏi.</p>
     {:else}
       <p>
-        Thay <b>toàn bộ dữ liệu</b> hiện tại bằng bản backup lúc <b>{fmtAt(restoring.at)}</b>
-        (<span class="mono">{restoring.name}</span>).
+        {#if restoring.upload}
+          Thay <b>toàn bộ dữ liệu</b> hiện tại bằng file tải lên <span class="mono">{restoring.name}</span> ({fmtSize(restoring.size)}).
+        {:else}
+          Thay <b>toàn bộ dữ liệu</b> hiện tại bằng bản backup lúc <b>{fmtAt(restoring.at)}</b>
+          (<span class="mono">{restoring.name}</span>).
+        {/if}
       </p>
       <ul class="small">
         <li>Mọi thay đổi sau thời điểm đó sẽ mất khỏi DB đang dùng (vẫn còn trong bản backup "trước restore" được tạo tự động).</li>
@@ -342,6 +442,15 @@
 </script>
 
 <style>
+  th.sel,
+  td.sel {
+    width: 1%;
+  }
+
+  tr.picked td {
+    background: var(--accent-soft);
+  }
+
   .card {
     background: var(--surface);
     border: 1px solid var(--border);

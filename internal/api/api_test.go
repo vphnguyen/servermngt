@@ -287,10 +287,43 @@ func TestCrudAndBulkPermissions(t *testing.T) {
 	if code, body := do(t, admin, "DELETE", srv.URL+"/api/models/servers/1", "application/json", `{}`); code != http.StatusConflict {
 		t.Fatalf("xóa model đang dùng phải 409: %d %s", code, body)
 	}
-	if code, body := do(t, admin, "POST", srv.URL+"/api/switches/bulk", "application/json", `{"ids":[1],"setKind":true,"kind":"LEAF"}`); code != http.StatusOK {
+	if code, body := do(t, admin, "POST", srv.URL+"/api/switches/bulk", "application/json", `{"ids":[1],"setCluster":true,"clusterId":1}`); code != http.StatusOK {
 		t.Fatalf("Quản trị đổi hàng loạt switch: %d %s", code, body)
 	}
 	if code, body := do(t, viewer, "GET", srv.URL+"/api/clusters", "", ""); code != http.StatusOK || !strings.Contains(body, "L03") {
 		t.Fatalf("GET clusters: %d %s", code, body)
+	}
+}
+
+// File nhị phân chỉ nhận ở route restore-upload và phải có header xác nhận (chống CSRF).
+func TestUploadContentTypeGuard(t *testing.T) {
+	srv := newServer(t)
+	c := login(t, srv.URL, "qt")
+	if code, _ := do(t, c, "POST", srv.URL+"/api/sites", "application/octet-stream", "x"); code != http.StatusUnsupportedMediaType {
+		t.Fatalf("octet-stream ở route khác phải 415, được %d", code)
+	}
+	if code, _ := do(t, c, "POST", srv.URL+api.UploadPath, "application/octet-stream", "x"); code != http.StatusUnsupportedMediaType {
+		t.Fatalf("thiếu header xác nhận phải 415, được %d", code)
+	}
+	req, _ := http.NewRequest("POST", srv.URL+api.UploadPath, strings.NewReader("x"))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Servermngt-Confirm", "RESTORE")
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	// API test không bật backup → 404 "chưa bật", nghĩa là đã qua lớp chống CSRF.
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("có header xác nhận phải qua kiểm content-type, được %d", res.StatusCode)
+	}
+	vh := login(t, srv.URL, "vh")
+	req, _ = http.NewRequest("POST", srv.URL+api.UploadPath, strings.NewReader("x"))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Servermngt-Confirm", "RESTORE")
+	res, _ = vh.Do(req)
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("Vận hành không được restore, được %d", res.StatusCode)
 	}
 }

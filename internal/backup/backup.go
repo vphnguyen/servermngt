@@ -377,10 +377,56 @@ func (s *Service) Restore(ctx context.Context, actor audit.Actor, key string) (R
 	if err := s.verifyFile(ctx, tmp); err != nil {
 		return RestoreResult{}, err
 	}
+	return s.replaceWith(ctx, actor, tmp, sum, key, true)
+}
 
-	pre, err := s.backup(ctx, actor, KindPreRestore)
+// MaxUploadSize giới hạn file DB tải lên để restore.
+const MaxUploadSize = 2 << 30 // 2 GiB
+
+// RestoreUpload thay DB bằng file DB người dùng tải lên từ máy (VD bản đã tải về từ S3 trước đó):
+// lưu tạm → kiểm SHA-256 nếu có (wantSum) → integrity_check, migration → backup DB hiện tại lên S3
+// (nếu đã cấu hình S3; chưa cấu hình thì chỉ giữ file DB cũ tại chỗ) → thay file → migration → lịch sử.
+// Phải gọi khi KHÔNG giữ DB.Hold().
+func (s *Service) RestoreUpload(ctx context.Context, actor audit.Actor, src io.Reader, name, wantSum string) (RestoreResult, error) {
+	if err := s.lock(); err != nil {
+		return RestoreResult{}, err
+	}
+	defer s.busy.Unlock()
+
+	tmp := filepath.Join(filepath.Dir(s.DB.Path), fmt.Sprintf(".restore-%d.db", s.now().UnixNano()))
+	defer os.Remove(tmp)
+	sum, err := download(io.NopCloser(io.LimitReader(src, MaxUploadSize+1)), tmp)
 	if err != nil {
-		return RestoreResult{}, fmt.Errorf("không backup được DB hiện tại trước khi restore, đã hủy restore: %w", err)
+		return RestoreResult{}, ruleErr("Tải file lên lỗi: %v", err)
+	}
+	if fi, err := os.Stat(tmp); err == nil && fi.Size() > MaxUploadSize {
+		return RestoreResult{}, ruleErr("File quá lớn (tối đa 2 GiB)")
+	}
+	if wantSum != "" && !strings.EqualFold(strings.TrimSpace(wantSum), sum) {
+		return RestoreResult{}, ruleErr("Checksum không khớp: cần %s, nhận %s", wantSum, sum)
+	}
+	if err := s.verifyFile(ctx, tmp); err != nil {
+		return RestoreResult{}, err
+	}
+	cfg, _, err := LoadConfig(ctx, s.DB.R)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	if name == "" {
+		name = "upload.db"
+	}
+	return s.replaceWith(ctx, actor, tmp, sum, "tải lên: "+filepath.Base(name), cfg.ready())
+}
+
+// replaceWith thay DB bằng file tmp đã kiểm tra. preBackup: backup DB hiện tại lên S3 trước (lỗi thì hủy).
+func (s *Service) replaceWith(ctx context.Context, actor audit.Actor, tmp, sum, source string, preBackup bool) (RestoreResult, error) {
+	var pre Info
+	if preBackup {
+		var err error
+		pre, err = s.backup(ctx, actor, KindPreRestore)
+		if err != nil {
+			return RestoreResult{}, fmt.Errorf("không backup được DB hiện tại trước khi restore, đã hủy restore: %w", err)
+		}
 	}
 	keep := s.DB.Path + ".before-restore-" + s.now().UTC().Format("20060102T150405Z")
 	if err := s.DB.Replace(tmp, keep); err != nil {
@@ -397,14 +443,18 @@ func (s *Service) Restore(ctx context.Context, actor audit.Actor, key string) (R
 	if migrated == nil {
 		migrated = []string{}
 	}
-	res := RestoreResult{Key: key, PreRestoreKey: pre.Key, KeptFile: filepath.Base(keep), Migrated: migrated}
-	if err := s.recordHistory(ctx, actor, "Restore từ backup", map[string]any{
-		"file": key, "sha256": sum, "bản backup trước restore": pre.Key, "file DB cũ giữ tại": filepath.Base(keep),
-	}); err != nil {
+	res := RestoreResult{Key: source, PreRestoreKey: pre.Key, KeptFile: filepath.Base(keep), Migrated: migrated}
+	hist := map[string]any{"file": source, "sha256": sum, "file DB cũ giữ tại": filepath.Base(keep)}
+	if pre.Key != "" {
+		hist["bản backup trước restore"] = pre.Key
+	}
+	if err := s.recordHistory(ctx, actor, "Restore từ backup", hist); err != nil {
 		return res, err
 	}
-	_ = saveSetting(ctx, s.DB.W, keyLast, LastResult{At: s.now().UTC().Format(time.RFC3339), Kind: KindPreRestore, OK: true, Key: pre.Key})
-	s.log().Warn("đã restore DB từ backup", "key", key, "actor", actor.Name, "pre", pre.Key, "kept", keep)
+	if pre.Key != "" {
+		_ = saveSetting(ctx, s.DB.W, keyLast, LastResult{At: s.now().UTC().Format(time.RFC3339), Kind: KindPreRestore, OK: true, Key: pre.Key})
+	}
+	s.log().Warn("đã restore DB", "source", source, "actor", actor.Name, "pre", pre.Key, "kept", keep)
 	return res, nil
 }
 

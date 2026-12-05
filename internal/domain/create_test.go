@@ -15,7 +15,7 @@ func TestCreateSwitch(t *testing.T) {
 	d := dbtest.New(t)
 	dbtest.Seed(t, d)
 	cl := int64(1)
-	req := domain.SwitchCreate{Name: "leaf-01", ClusterID: &cl, Kind: "LEAF", ModelID: 1,
+	req := domain.SwitchCreate{Name: "leaf-01", ClusterID: &cl, ModelID: 1,
 		Members: []domain.Placement{{RackID: 1, UStart: 20}}}
 
 	if _, err := domain.PreviewCreateSwitch(ctx, d, op, req); !isRule(err) {

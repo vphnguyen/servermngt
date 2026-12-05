@@ -17,15 +17,11 @@
   let error = $state('');
   let busy = $state(false);
 
-  // Port mgmt thường cắm switch Management, port data cắm LEAF → đưa loại phù hợp lên đầu.
-  const preferKind = $derived(port.kind === 'Mgmt' ? 'Management' : 'LEAF');
-
   onMount(async () => {
     try {
       const list = await api('/api/switches');
       allSwitches = list.sort(
         (a, b) =>
-          (a.kind === preferKind ? 0 : 1) - (b.kind === preferKind ? 0 : 1) ||
           naturalCompare(a.cluster, b.cluster) ||
           naturalCompare(a.name, b.name),
       );
@@ -92,7 +88,7 @@
         <option value="">{switches.length === 0 && allSwitches.length > 0 ? 'Không có switch phù hợp' : '— Chọn switch —'}</option>
         {#each switches as s (s.id)}
           <option value={String(s.id)} disabled={free(s) <= 0}>
-            {s.name} · {s.cluster ? `cụm ${s.cluster}` : 'chưa có cụm'} · {s.kind}{s.portType ? ` · ${s.portType}` : ''} · trống {free(s)}
+            {s.name} · {s.cluster ? `cụm ${s.cluster}` : 'chưa có cụm'}{s.portType ? ` · ${s.portType}` : ''} · trống {free(s)}
           </option>
         {/each}
       </select>

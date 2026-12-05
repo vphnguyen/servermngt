@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -42,6 +43,7 @@ func (a *API) registerAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/backup/download", a.require(auth.RoleAdmin, a.backupDownload))
 	mux.Handle("POST /api/backup/delete", a.require(auth.RoleAdmin, a.backupDelete))
 	mux.Handle("POST /api/backup/restore", a.requireUnheld(auth.RoleAdmin, a.backupRestore))
+	mux.Handle("POST "+UploadPath, a.requireUnheld(auth.RoleAdmin, a.backupRestoreUpload))
 }
 
 // ---------- Tổng quan, lịch sử ----------
@@ -420,6 +422,29 @@ func (a *API) backupRestore(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	// Không hủy giữa chừng khi trình duyệt đóng: đang thay file DB.
 	res, err := a.Backup.Restore(context.WithoutCancel(r.Context()), actorOf(r), body.Key)
+	if err != nil {
+		a.backupError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// backupRestoreUpload: restore từ file DB tải lên (body = nội dung file). Header X-Servermngt-Confirm phải là
+// "RESTORE"; X-File-Name (tên file, đã encodeURIComponent) và X-Checksum-SHA256 (nếu có thì kiểm) không bắt buộc.
+func (a *API) backupRestoreUpload(w http.ResponseWriter, r *http.Request) {
+	if !a.backupEnabled(w) {
+		return
+	}
+	if r.Header.Get("X-Servermngt-Confirm") != "RESTORE" {
+		writeError(w, http.StatusConflict, `Gõ RESTORE để xác nhận`)
+		return
+	}
+	name, _ := url.QueryUnescape(r.Header.Get("X-File-Name"))
+	r.Body = http.MaxBytesReader(w, r.Body, backup.MaxUploadSize+1)
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(30 * time.Minute))
+	_ = rc.SetWriteDeadline(time.Now().Add(40 * time.Minute))
+	res, err := a.Backup.RestoreUpload(context.WithoutCancel(r.Context()), actorOf(r), r.Body, name, r.Header.Get("X-Checksum-SHA256"))
 	if err != nil {
 		a.backupError(w, r, err)
 		return

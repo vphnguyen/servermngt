@@ -48,7 +48,7 @@ INSERT INTO racks(id, room_id, code) VALUES (1, 1, 'F1'), (2, 1, 'F12');
 
 INSERT INTO switch_clusters(id, name) VALUES (1, 'L03');
 INSERT INTO switch_models(id, name, ports, u_height) VALUES (1, 'QFX-4', 4, 1);
-INSERT INTO switches(id, name, name_is_temp, cluster_id, model_id, kind) VALUES (1, 'LEAF-01', 0, 1, 1, 'LEAF');
+INSERT INTO switches(id, name, name_is_temp, cluster_id, model_id) VALUES (1, 'LEAF-01', 0, 1, 1);
 INSERT INTO switch_members(id, switch_id, member_no, rack_id, u_start, u_height) VALUES (1, 1, 0, 2, 40, 1);
 INSERT INTO switch_ports(id, member_id, port_no, unusable) VALUES (1, 1, 0, 0), (2, 1, 1, 0), (3, 1, 2, 0), (4, 1, 3, 1);
 
@@ -65,7 +65,7 @@ INSERT INTO servers(id, serial, serial_is_temp, group_name, model_id, rack_id, u
 INSERT INTO connections(server_id, model_port_id, switch_port_id) VALUES (1, 1, 1), (1, 2, 2);
 
 INSERT INTO switch_clusters(id, name) VALUES (2, 'MGMT');
-INSERT INTO switches(id, name, name_is_temp, cluster_id, model_id, kind) VALUES (2, 'MGMT-01', 1, 2, 1, 'Management');
+INSERT INTO switches(id, name, name_is_temp, cluster_id, model_id) VALUES (2, 'MGMT-01', 1, 2, 1);
 INSERT INTO switch_members(id, switch_id, member_no, rack_id, u_start, u_height) VALUES (2, 2, 0, 2, 38, 1);
 INSERT INTO switch_ports(id, member_id, port_no, unusable) VALUES (5, 2, 0, 0), (6, 2, 1, 0);
 

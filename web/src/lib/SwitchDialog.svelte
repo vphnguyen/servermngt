@@ -12,13 +12,12 @@
    */
   let { onClose, onDone } = $props();
 
-  const KINDS = ['LEAF', 'Optical pair', 'Management'];
 
   let racks = $state([]);
   let models = $state([]);
   let clusters = $state([]);
   let loadError = $state('');
-  let form = $state({ name: '', clusterId: '', kind: 'LEAF', modelId: '', members: [{ rackId: '', uStart: '' }] });
+  let form = $state({ name: '', clusterId: '', modelId: '', members: [{ rackId: '', uStart: '' }] });
   let impact = $state(null);
   let busy = $state(false);
   let error = $state('');
@@ -72,7 +71,6 @@
     return {
       name: form.name,
       clusterId: form.clusterId ? Number(form.clusterId) : null,
-      kind: form.kind,
       modelId: Number(form.modelId),
       members: form.members.map((m) => ({ rackId: Number(m.rackId), uStart: Number(m.uStart) })),
     };
@@ -110,12 +108,6 @@
         <select bind:value={form.clusterId}>
           <option value="">(không thuộc cụm)</option>
           {#each clusters as c (c.id)}<option value={String(c.id)}>{c.name}</option>{/each}
-        </select>
-      </label>
-      <label>
-        Vai trò
-        <select bind:value={form.kind}>
-          {#each KINDS as k (k)}<option value={k}>{k}</option>{/each}
         </select>
       </label>
       <label>

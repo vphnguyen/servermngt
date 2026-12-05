@@ -333,13 +333,13 @@ func TestSwitchBulk(t *testing.T) {
 	ctx := context.Background()
 	who := audit.Actor{Name: "qt"}
 
-	if _, err := domain.SwitchBulk(ctx, d, who, domain.SwitchBulkRequest{IDs: []int64{1}, SetKind: true, Kind: "Router"}); !isRule(err) {
-		t.Errorf("loại sai phải lỗi: %v", err)
+	if _, err := domain.SwitchBulk(ctx, d, who, domain.SwitchBulkRequest{IDs: []int64{1}}); !isRule(err) {
+		t.Errorf("không chọn trường nào phải lỗi: %v", err)
 	}
 
 	// Đổi cụm LEAF-01 sang MGMT: IP 10.0.0.10 của server 1 (range cụm L03) bị gắn cờ.
 	mgmt := int64(2)
-	imp, err := domain.SwitchBulk(ctx, d, who, domain.SwitchBulkRequest{IDs: []int64{1}, SetCluster: true, ClusterID: &mgmt, SetKind: true, Kind: "LEAF"})
+	imp, err := domain.SwitchBulk(ctx, d, who, domain.SwitchBulkRequest{IDs: []int64{1}, SetCluster: true, ClusterID: &mgmt})
 	if err != nil {
 		t.Fatal(err)
 	}

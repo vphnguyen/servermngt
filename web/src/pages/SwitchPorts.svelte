@@ -158,7 +158,7 @@
         {#if s.nameIsTemp}<span class="badge warn">Tên tạm</span>{/if}
         {#if s.portType}<span class="badge">{s.portType}</span>{/if}
         <span class="muted">
-          {s.kind} · {s.model} · <span class="mono">{loc(s)}</span> ·
+          {s.model} · <span class="mono">{loc(s)}</span> ·
           {countOf(ports, 'free')} trống · {countOf(ports, 'used')} đã cắm · {countOf(ports, 'unusable')} không dùng
         </span>
       </div>

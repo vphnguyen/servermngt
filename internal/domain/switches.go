@@ -10,7 +10,6 @@ type SwitchRow struct {
 	ID            int64   `json:"id"`
 	Name          string  `json:"name"`
 	NameIsTemp    bool    `json:"nameIsTemp"`
-	Kind          string  `json:"kind"`
 	Cluster       *string `json:"cluster"`
 	Model         string  `json:"model"`
 	PortType      *string `json:"portType"`      // loại port của model switch (quang, đồng...)
@@ -27,7 +26,7 @@ type SwitchRow struct {
 }
 
 const switchesSQL = `
-SELECT sw.id, sw.name, sw.name_is_temp, sw.kind, c.name, st.name, st.port_type, st.port_rows, rm.building_id, bd.name,
+SELECT sw.id, sw.name, sw.name_is_temp, c.name, st.name, st.port_type, st.port_rows, rm.building_id, bd.name,
        rm.code, r.code, m.u_start, m.u_height,
        (SELECT count(*) FROM switch_members mm WHERE mm.switch_id = sw.id),
        (SELECT count(*) FROM switch_ports p JOIN switch_members mm ON mm.id = p.member_id
@@ -64,7 +63,7 @@ func ListSwitches(ctx context.Context, q Querier) ([]SwitchRow, error) {
 			buildingName sql.NullString
 			uStart, uH   sql.NullInt64
 		)
-		if err := rows.Scan(&s.ID, &s.Name, &s.NameIsTemp, &s.Kind, &s.Cluster, &s.Model, &s.PortType, &s.PortRows, &s.BuildingID, &buildingName,
+		if err := rows.Scan(&s.ID, &s.Name, &s.NameIsTemp, &s.Cluster, &s.Model, &s.PortType, &s.PortRows, &s.BuildingID, &buildingName,
 			&room, &rack, &uStart, &uH,
 			&s.MemberCount, &s.PortsTotal, &s.PortsUsed, &s.PortsUnused); err != nil {
 			return nil, err

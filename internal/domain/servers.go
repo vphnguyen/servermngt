@@ -27,6 +27,7 @@ type PortConn struct {
 	// Vị trí member switch đang cắm (tọa độ đầy đủ / rút gọn).
 	SwitchLocation      string `json:"switchLocation"`
 	SwitchLocationShort string `json:"switchLocationShort"`
+	SwitchBuildingName  string `json:"switchBuildingName"` // ghép vào tọa độ khi bật "Tọa độ kèm Building"
 }
 
 // ServerIP là một IP đã cấp cho server. Loại IP lấy theo loại range.
@@ -201,7 +202,7 @@ func loadServers(ctx context.Context, q Querier, id any) ([]ServerRow, error) {
 
 const portsSQL = `
 SELECT s.id, tp.id, tp.name, tp.kind, tp.speed, tp.port_type,
-       sw.id, sw.name, cl.name, p.id, m.member_no, p.port_no, srm.code, srk.code, m.u_start, m.u_height
+       sw.id, sw.name, cl.name, p.id, m.member_no, p.port_no, srm.code, srk.code, m.u_start, m.u_height, sbd.name
   FROM servers s
   JOIN server_model_ports tp ON tp.model_id = s.model_id
   LEFT JOIN connections c ON c.server_id = s.id AND c.model_port_id = tp.id
@@ -211,6 +212,7 @@ SELECT s.id, tp.id, tp.name, tp.kind, tp.speed, tp.port_type,
   LEFT JOIN switch_clusters cl ON cl.id = sw.cluster_id
   LEFT JOIN racks srk ON srk.id = m.rack_id
   LEFT JOIN rooms srm ON srm.id = srk.room_id
+  LEFT JOIN buildings sbd ON sbd.id = srm.building_id
  WHERE (?1 IS NULL OR s.id = ?1)
  ORDER BY s.id, tp.kind = 'Mgmt', length(tp.name), tp.name`
 
@@ -227,10 +229,11 @@ func attachPorts(ctx context.Context, q Querier, id any, out []ServerRow, idx ma
 			swName, cluster sql.NullString
 			member, portNo  sql.NullInt64
 			swRoom, swRack  sql.NullString
+			swBuilding      sql.NullString
 			swU, swH        sql.NullInt64
 		)
 		if err := rows.Scan(&sid, &p.ModelPortID, &p.Name, &p.Kind, &p.Speed, &p.PortType,
-			&p.SwitchID, &swName, &cluster, &p.SwitchPortID, &member, &portNo, &swRoom, &swRack, &swU, &swH); err != nil {
+			&p.SwitchID, &swName, &cluster, &p.SwitchPortID, &member, &portNo, &swRoom, &swRack, &swU, &swH, &swBuilding); err != nil {
 			return err
 		}
 		i, ok := idx[sid]
@@ -244,6 +247,7 @@ func attachPorts(ctx context.Context, q Querier, id any, out []ServerRow, idx ma
 			if swRoom.Valid && swRack.Valid && swU.Valid {
 				p.SwitchLocation = FormatLocation(swRoom.String, swRack.String, int(swU.Int64), int(swH.Int64))
 				p.SwitchLocationShort = FormatLocationShort(swRoom.String, swRack.String, int(swU.Int64), int(swH.Int64))
+				p.SwitchBuildingName = swBuilding.String
 			}
 			out[i].PortsConnected++
 		}
