@@ -11,3 +11,5 @@ web/dist
 .env
 .env.*
 graphify-out
+.cache
+.gitlab-ci.yml*

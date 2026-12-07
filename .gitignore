@@ -70,3 +70,4 @@ CLAUDE.local.md
 
 # === graphify ===
 graphify-out/
+.cache/

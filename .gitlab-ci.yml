@@ -1,0 +1,116 @@
+# GitLab CI/CD cho ServerMNGT: test -> build image (kaniko) và đẩy lên Harbor.
+# Mọi job chạy trên runner có tag "fli-controller-cluster".
+#
+# Biến CI/CD cần đặt (Settings > CI/CD > Variables):
+#   HARBOR_USER, HARBOR_PASSWORD   quyền push vào project Harbor (HARBOR_PASSWORD: masked)
+# Tùy chọn: HARBOR_REGISTRY, IMAGE_PATH, KANIKO_EXTRA_ARGS (ví dụ "--skip-tls-verify")
+#
+# Tag image:
+#   main       -> <short sha> và latest
+#   git tag    -> <short sha> và <tên tag>
+#   nhánh khác -> chỉ chạy test; build tay được (nút "play") -> <short sha>
+
+default:
+  tags:
+    - fli-controller-cluster
+
+stages:
+  - test
+  - build
+
+variables:
+  HARBOR_REGISTRY: harbor.hni-internal-cluster.cloud.fcam.vn
+  IMAGE_PATH: fli-platform/servermngt
+  GOPATH: "$CI_PROJECT_DIR/.cache/go"
+  GOCACHE: "$CI_PROJECT_DIR/.cache/go-build"
+  CGO_ENABLED: "0"
+  npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+# một pipeline cho mỗi nhánh / merge request / tag (không chạy trùng nhánh + MR)
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+# ----------------------------------------------------------------------------------------------------------------- test
+
+# Backend: SQLite là modernc.org/sqlite (pure Go) nên chạy được với CGO_ENABLED=0.
+# web/dist có sẵn .gitkeep nên go:embed không lỗi khi chưa build giao diện.
+go-test:
+  stage: test
+  image: golang:1.27-alpine
+  cache:
+    key:
+      files: [go.sum]
+      prefix: go
+    paths:
+      - .cache/go/pkg/mod
+      - .cache/go-build
+  script:
+    - go vet ./...
+    - go test ./...
+
+web-test:
+  stage: test
+  image: node:22-alpine
+  cache:
+    key:
+      files: [web/package-lock.json]
+      prefix: npm
+    paths:
+      - .cache/npm
+  script:
+    - cd web
+    - npm ci --no-audit --no-fund
+    - npx vitest run
+    - npm run build
+
+# Script nạp Excel (tools/import_xlsx.py): chỉ kiểm tra cài được thư viện và cú pháp hợp lệ.
+import-tool:
+  stage: test
+  image: python:3.12-slim
+  cache:
+    key: pip-$CI_COMMIT_REF_SLUG
+    paths:
+      - .cache/pip
+  script:
+    - pip install -r requirements.txt
+    - python -m py_compile tools/import_xlsx.py
+
+# ---------------------------------------------------------------------------------------------------------------- build
+
+# kaniko build không cần Docker daemon nên chạy được trên runner Kubernetes; image theo kiến trúc của node runner.
+# Dockerfile nằm ở deploy/, context là gốc repo (giống `docker build -f deploy/Dockerfile .`).
+build-image:
+  stage: build
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  needs: [go-test, web-test]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        EXTRA_TAGS: "--destination $HARBOR_REGISTRY/$IMAGE_PATH:latest"
+    - if: $CI_COMMIT_TAG
+      variables:
+        EXTRA_TAGS: "--destination $HARBOR_REGISTRY/$IMAGE_PATH:$CI_COMMIT_TAG"
+    - if: $CI_COMMIT_BRANCH
+      when: manual
+      allow_failure: true
+  script:
+    - mkdir -p /kaniko/.docker
+    - AUTH=$(printf '%s:%s' "$HARBOR_USER" "$HARBOR_PASSWORD" | base64 | tr -d '\n')
+    - printf '{"auths":{"%s":{"auth":"%s"}}}' "$HARBOR_REGISTRY" "$AUTH" > /kaniko/.docker/config.json
+    - >
+      /kaniko/executor
+      --context "$CI_PROJECT_DIR"
+      --dockerfile "$CI_PROJECT_DIR/deploy/Dockerfile"
+      --destination "$HARBOR_REGISTRY/$IMAGE_PATH:$CI_COMMIT_SHORT_SHA"
+      --label "org.opencontainers.image.revision=$CI_COMMIT_SHA"
+      --label "org.opencontainers.image.source=$CI_PROJECT_URL"
+      $EXTRA_TAGS
+      $KANIKO_EXTRA_ARGS
