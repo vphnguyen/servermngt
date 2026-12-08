@@ -112,7 +112,7 @@ build-image:
     - REGISTRY=$(echo "${FLI_HARBOR_REGISTRY_URL:-$HARBOR_REGISTRY}" | sed -E -e 's#^[a-zA-Z]+://##' -e 's#/.*$##')
     # Biến group có thể lưu dạng base64 -> giải mã; nếu không giải mã được ra chữ in được thì dùng nguyên giá trị.
     - |
-      unb64() { if d=$(printf '%s' "$1" | base64 -d 2>/dev/null) && [ -n "$d" ] && [ -z "$(printf '%s' "$d" | tr -d '[:print:]')" ]; then printf '%s' "$d"; else printf '%s' "$1"; fi; }
+      unb64() { if d=$(printf '%s' "$1" | base64 -d 2>/dev/null) && [ -n "$d" ] && ! printf '%s' "$d" | LC_ALL=C grep -q '[^ -~]'; then printf '%s' "$d"; else printf '%s' "$1"; fi; }
       REG_USER=$(unb64 "$FLI_HARBOR_REGISTRY_USER")
       REG_PASS=$(unb64 "$FLI_REGISTRY_PASSWORD")
     - |
