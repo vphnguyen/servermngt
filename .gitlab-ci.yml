@@ -4,7 +4,7 @@
 # Đăng nhập Harbor bằng biến cấp group fli-platform (không cần đặt ở project):
 #   FLI_HARBOR_REGISTRY_URL        Harbor (chỉ lấy tên host; bỏ https:// và đường dẫn nếu có)
 #   FLI_HARBOR_REGISTRY_USER       tài khoản push (base64, CI tự giải mã)
-#   FLI_HARBOR_REGISTRY_PASSWORD   mật khẩu (base64); nếu group không có biến này thì dùng CSOC_HCM_REGISTRY_PASSWORD
+#   FLI_REGISTRY_PASSWORD          mật khẩu (giống job build:ci-tools của oss/fli-ci)
 # Image luôn đẩy vào IMAGE_PATH (oss/servermngt) trên Harbor đó.
 # Tùy chọn: HARBOR_REGISTRY (khi không có FLI_HARBOR_REGISTRY_URL), IMAGE_PATH,
 #           KANIKO_EXTRA_ARGS (ví dụ "--skip-tls-verify")
@@ -110,16 +110,15 @@ build-image:
       allow_failure: true
   script:
     - REGISTRY=$(echo "${FLI_HARBOR_REGISTRY_URL:-$HARBOR_REGISTRY}" | sed -E -e 's#^[a-zA-Z]+://##' -e 's#/.*$##')
-    # Biến group FLI_HARBOR_REGISTRY_USER / _PASSWORD lưu dạng base64 -> giải mã; giá trị không phải base64 thì dùng nguyên.
+    # Biến group có thể lưu dạng base64 -> giải mã; nếu không giải mã được ra chữ in được thì dùng nguyên giá trị.
     - |
-      unb64() { if d=$(printf '%s' "$1" | base64 -d 2>/dev/null) && [ -n "$d" ]; then printf '%s' "$d"; else printf '%s' "$1"; fi; }
+      unb64() { if d=$(printf '%s' "$1" | base64 -d 2>/dev/null) && [ -n "$d" ] && [ -z "$(printf '%s' "$d" | tr -d '[:print:]')" ]; then printf '%s' "$d"; else printf '%s' "$1"; fi; }
       REG_USER=$(unb64 "$FLI_HARBOR_REGISTRY_USER")
-      REG_PASS=$(unb64 "${FLI_HARBOR_REGISTRY_PASSWORD:-$CSOC_HCM_REGISTRY_PASSWORD}")
+      REG_PASS=$(unb64 "$FLI_REGISTRY_PASSWORD")
     - |
-      if [ -n "$FLI_HARBOR_REGISTRY_PASSWORD" ]; then PASS_FROM=FLI_HARBOR_REGISTRY_PASSWORD; else PASS_FROM=CSOC_HCM_REGISTRY_PASSWORD; fi
-      echo "Harbor: $REGISTRY, user: $REG_USER, mật khẩu lấy từ: $PASS_FROM, image: $REGISTRY/$IMAGE_PATH"
+      echo "Harbor: $REGISTRY, user: $REG_USER, image: $REGISTRY/$IMAGE_PATH"
       if [ -z "$REGISTRY" ] || [ -z "$REG_USER" ] || [ -z "$REG_PASS" ]; then
-        echo "LỖI: thiếu FLI_HARBOR_REGISTRY_URL / FLI_HARBOR_REGISTRY_USER / mật khẩu Harbor"; exit 1
+        echo "LỖI: thiếu FLI_HARBOR_REGISTRY_URL / FLI_HARBOR_REGISTRY_USER / FLI_REGISTRY_PASSWORD"; exit 1
       fi
     - mkdir -p /kaniko/.docker
     - AUTH=$(printf '%s:%s' "$REG_USER" "$REG_PASS" | base64 | tr -d '\n')
