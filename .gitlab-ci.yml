@@ -72,10 +72,32 @@ web-test:
     - npm ci --no-audit --no-fund
     - npx vitest run
     - npm run build
-  # build-image dùng lại web/dist này (deploy/Dockerfile.ci) thay vì chạy npm trong kaniko
+  # go-build nhúng web/dist này vào binary
   artifacts:
     paths:
       - web/dist
+    expire_in: 1 day
+
+# Build binary ở đây (job thường có mạng) vì lệnh RUN bên trong kaniko không ra được internet
+# (npm ci / go mod download đều timeout). build-image chỉ copy binary vào image.
+go-build:
+  stage: test
+  image: golang:1.27-alpine
+  needs: [web-test]
+  cache:
+    key:
+      files: [go.sum]
+      prefix: go
+    paths:
+      - .cache/go/pkg/mod
+      - .cache/go-build
+    policy: pull
+  script:
+    - test -f web/dist/index.html
+    - go build -trimpath -ldflags="-s -w" -o bin/servermngt ./cmd/servermngt
+  artifacts:
+    paths:
+      - bin/servermngt
     expire_in: 1 day
 
 # Script nạp Excel (tools/import_xlsx.py): chỉ kiểm tra cài được thư viện và cú pháp hợp lệ.
@@ -93,14 +115,14 @@ import-tool:
 # ---------------------------------------------------------------------------------------------------------------- build
 
 # kaniko build không cần Docker daemon nên chạy được trên runner Kubernetes; image theo kiến trúc của node runner.
-# Dùng deploy/Dockerfile.ci, context là gốc repo: web/dist lấy từ artifact của web-test,
-# kaniko chỉ build Go (npm chạy trong kaniko bị lỗi "Exit handler never called!").
+# Dùng deploy/Dockerfile.ci, context là gốc repo: chỉ copy bin/servermngt (artifact của go-build)
+# vào image distroless, không có lệnh RUN nào (RUN trong kaniko không có mạng).
 build-image:
   stage: build
   image:
     name: gcr.io/kaniko-project/executor:v1.23.2-debug
     entrypoint: [""]
-  needs: [go-test, web-test]
+  needs: [go-test, go-build]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       variables:
@@ -126,8 +148,8 @@ build-image:
       if [ -z "$REGISTRY" ] || [ -z "$REG_USER" ] || [ -z "$REG_PASS" ]; then
         echo "LỖI: thiếu FLI_HARBOR_REGISTRY_URL / FLI_HARBOR_REGISTRY_USER / FLI_REGISTRY_PASSWORD"; exit 1
       fi
-    # .dockerignore bỏ web/dist (cho build tay); trong CI cần đưa web/dist (artifact) vào context
-    - grep -v "^web/dist" .dockerignore > .dockerignore.ci; mv .dockerignore.ci .dockerignore
+    # .dockerignore bỏ bin/ (cho build tay); trong CI cần đưa bin/servermngt (artifact) vào context
+    - grep -v "^bin" .dockerignore > .dockerignore.ci; mv .dockerignore.ci .dockerignore
     - mkdir -p /kaniko/.docker
     - AUTH=$(printf '%s:%s' "$REG_USER" "$REG_PASS" | base64 | tr -d '\n')
     - printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$AUTH" > /kaniko/.docker/config.json

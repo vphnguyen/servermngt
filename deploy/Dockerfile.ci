@@ -1,20 +1,11 @@
 # Dockerfile cho GitLab CI (job build-image, kaniko).
-# web/dist đã được build sẵn ở job web-test (artifact), nên ở đây chỉ build Go.
-# Lý do: `npm ci` chạy trong kaniko bị lỗi "npm error Exit handler never called!".
-# Build tay trên máy vẫn dùng deploy/Dockerfile (tự build cả giao diện).
+# Binary bin/servermngt đã được build ở job go-build (artifact, đã nhúng web/dist từ web-test).
+# Không có lệnh RUN: lệnh RUN chạy trong kaniko không ra được internet (npm ci / go mod download timeout).
+# Build tay trên máy vẫn dùng deploy/Dockerfile (tự build giao diện + Go).
 
-# 1. Build binary Go (pure Go, không CGO), nhúng web/dist có sẵn trong context
-FROM golang:1.27-alpine AS build
-WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY . .
-RUN test -f web/dist/index.html || (echo "thiếu web/dist: job web-test chưa tạo artifact" && exit 1)
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/servermngt ./cmd/servermngt
-
-# 2. Image chạy: chỉ có binary, user không phải root (uid 65532) — giống deploy/Dockerfile
+# Image chạy: chỉ có binary, user không phải root (uid 65532) — giống deploy/Dockerfile
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /out/servermngt /servermngt
+COPY bin/servermngt /servermngt
 ENV SERVERMNGT_DB=/data/servermngt.db \
     SERVERMNGT_ADDR=:8080
 VOLUME /data
