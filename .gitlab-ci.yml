@@ -127,7 +127,7 @@ build-image:
         echo "LỖI: thiếu FLI_HARBOR_REGISTRY_URL / FLI_HARBOR_REGISTRY_USER / FLI_REGISTRY_PASSWORD"; exit 1
       fi
     # .dockerignore bỏ web/dist (cho build tay); trong CI cần đưa web/dist (artifact) vào context
-    - grep -v "^web/dist" .dockerignore > /tmp/dockerignore; cp /tmp/dockerignore .dockerignore
+    - grep -v "^web/dist" .dockerignore > .dockerignore.ci; mv .dockerignore.ci .dockerignore
     - mkdir -p /kaniko/.docker
     - AUTH=$(printf '%s:%s' "$REG_USER" "$REG_PASS" | base64 | tr -d '\n')
     - printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$AUTH" > /kaniko/.docker/config.json
