@@ -37,6 +37,8 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerAdmin(mux)
 	a.registerOps(mux)
 	a.registerCreate(mux)
+	a.registerSwitchEdit(mux)
+	a.registerServerEdit(mux)
 	a.registerVLANs(mux)
 	a.registerIPs(mux)
 	a.registerRacks(mux)

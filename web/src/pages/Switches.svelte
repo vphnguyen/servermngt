@@ -17,6 +17,7 @@
   // Chế độ chỉnh sửa: chỉ khi bật mới hiện ô chọn từng switch để sửa một / hàng loạt.
   let editing = $state(false);
   let adding = $state(false);
+  let editId = $state(null); // switch đang mở form sửa tên / vị trí / xóa
   const canBulk = $derived(isAdmin && editing);
 
   const SEARCH_FIELDS = ['name', 'cluster', 'portType', 'model', 'location', 'locationShort'];
@@ -108,7 +109,8 @@
     if (collapsed.has(c)) collapsed.delete(c);
     else collapsed.add(c);
   }
-  const colspan = $derived(canBulk ? 8 : 7);
+  // 8 cột dữ liệu; chế độ Chỉnh sửa thêm cột chọn + cột Sửa / Xóa.
+  const colspan = $derived(canBulk ? 10 : 8);
 
   const allVisibleSelected = $derived(visible.length > 0 && visible.every((s) => selected.has(s.id)));
 
@@ -139,6 +141,19 @@
   async function added(res) {
     adding = false;
     notice = `Đã thêm switch ${res.to}`;
+    await load();
+  }
+
+  async function edited() {
+    editId = null;
+    notice = 'Đã lưu switch';
+    await load();
+  }
+
+  async function deleted(name) {
+    selected.delete(editId);
+    editId = null;
+    notice = `Đã xóa switch ${name}`;
     await load();
   }
 
@@ -219,6 +234,9 @@
 {/if}
 
 {#if adding}<SwitchDialog onClose={() => (adding = false)} onDone={added} />{/if}
+{#if editId != null}
+  <SwitchDialog switchId={editId} onClose={() => (editId = null)} onDone={edited} onDeleted={deleted} />
+{/if}
 
 {#if error}
   <div class="error-box" role="alert">{error}</div>
@@ -245,6 +263,7 @@
           <th>Port đã cắm</th>
           <th class="num">Còn trống</th>
           <th class="num">Không dùng</th>
+          {#if canBulk}<th class="sel"></th>{/if}
         </tr>
       </thead>
       <tbody>
@@ -294,6 +313,9 @@
               </td>
               <td class="num"><a href="#/switch/{s.id}" class="free">{s.portsTotal - s.portsUsed - s.portsUnusable}</a></td>
               <td class="num">{s.portsUnusable || ''}</td>
+              {#if canBulk}
+                <td class="sel"><button class="row-edit" title="Sửa tên, vị trí hoặc xóa switch {s.name}" onclick={() => (editId = s.id)}>Sửa / Xóa</button></td>
+              {/if}
             </tr>
           {/each}
             {/if}
@@ -406,6 +428,13 @@
 
   .ok {
     color: var(--ok);
+  }
+
+  .row-edit {
+    min-height: 0;
+    padding: 2px 8px;
+    font-size: 12px;
+    white-space: nowrap;
   }
 
   .bf {

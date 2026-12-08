@@ -8,9 +8,13 @@
 
   /**
    * Thêm một switch: tên, cụm, loại, model + vị trí (rack, U) cho từng member của model.
-   * Luôn "Xem tác động" trước (kiểm tra trùng tên, chồng U), rồi mới "Thêm switch".
+   * Có `switchId`: sửa tên + vị trí switch đó (cụm, model đổi ở khung sửa khi tick chọn switch), kèm nút xóa.
+   * Luôn "Xem tác động" trước (kiểm tra trùng tên, chồng U), rồi mới lưu.
    */
-  let { onClose, onDone } = $props();
+  let { onClose, onDone, switchId = null, onDeleted } = $props();
+  const isEdit = $derived(switchId != null);
+  let portsUsed = $state(0);
+  let confirmDelete = $state(false);
 
 
   let racks = $state([]);
@@ -24,7 +28,23 @@
 
   onMount(async () => {
     try {
-      const [r, m, c] = await Promise.all([api('/api/racks'), api('/api/models/switches'), api('/api/clusters')]);
+      let [r, m, c, sw] = await Promise.all([
+        api('/api/racks'),
+        api('/api/models/switches'),
+        api('/api/clusters'),
+        isEdit ? api(`/api/switches/${switchId}`) : null,
+      ]);
+      if (sw) {
+        // Bỏ chính switch này khỏi rack để chọn được U hiện tại hoặc U chồng lên chỗ cũ.
+        r = r.map((x) => ({ ...x, items: (x.items ?? []).filter((it) => !(it.type === 'switch' && it.id === switchId)) }));
+        portsUsed = sw.portsUsed;
+        form = {
+          name: sw.name,
+          clusterId: sw.clusterId != null ? String(sw.clusterId) : '',
+          modelId: String(sw.modelId),
+          members: sw.members.map((p) => ({ rackId: String(p.rackId), uStart: String(p.uStart) })),
+        };
+      }
       racks = r.sort((a, b) => naturalCompare(a.room, b.room) || naturalCompare(a.code, b.code));
       models = m.sort((a, b) => naturalCompare(a.name, b.name));
       clusters = c;
@@ -68,6 +88,9 @@
   });
 
   function body() {
+    if (isEdit) {
+      return { name: form.name, members: form.members.map((m) => ({ rackId: Number(m.rackId), uStart: Number(m.uStart) })) };
+    }
     return {
       name: form.name,
       clusterId: form.clusterId ? Number(form.clusterId) : null,
@@ -78,11 +101,26 @@
 
   const ready = $derived(form.name.trim() && form.modelId && form.members.every((m) => m.rackId && Number(m.uStart) >= 1));
 
+  async function remove() {
+    busy = true;
+    error = '';
+    try {
+      await api(`/api/switches/${switchId}`, { method: 'DELETE' });
+      onDeleted?.(form.name);
+    } catch (err) {
+      error = err.message;
+    } finally {
+      busy = false;
+    }
+  }
+
   async function send(preview) {
     busy = true;
     error = '';
     try {
-      const res = await api(preview ? '/api/switches/preview' : '/api/switches', { method: 'POST', body: body() });
+      const url = isEdit ? `/api/switches/${switchId}` : '/api/switches';
+      const method = preview || !isEdit ? 'POST' : 'PUT';
+      const res = await api(preview ? `${url}/preview` : url, { method, body: body() });
       if (preview) impact = res;
       else onDone?.(res);
     } catch (err) {
@@ -93,7 +131,7 @@
   }
 </script>
 
-<Modal title="Thêm switch" {onClose}>
+<Modal title={isEdit ? 'Sửa switch' : 'Thêm switch'} {onClose}>
   {#if loadError}
     <div class="error-box" role="alert">{loadError}</div>
   {:else}
@@ -105,14 +143,14 @@
       </label>
       <label>
         Cụm
-        <select bind:value={form.clusterId}>
+        <select bind:value={form.clusterId} disabled={isEdit} title={isEdit ? 'Đổi cụm: tick chọn switch ở chế độ Chỉnh sửa' : ''}>
           <option value="">(không thuộc cụm)</option>
           {#each clusters as c (c.id)}<option value={String(c.id)}>{c.name}</option>{/each}
         </select>
       </label>
       <label>
         Model
-        <select bind:value={form.modelId}>
+        <select bind:value={form.modelId} disabled={isEdit} title={isEdit ? 'Đổi model: tick chọn switch ở chế độ Chỉnh sửa' : ''}>
           <option value="">— chọn model —</option>
           {#each models as m (m.id)}
             <option value={String(m.id)}>{m.name} ({m.ports} port × {m.memberCount} member, {m.uHeight}U{m.portType ? `, ${m.portType}` : ''})</option>
@@ -152,18 +190,35 @@
 
     {#if impact}
       <div class="impact">
+        {#if isEdit && impact.from !== impact.to}<div>Vị trí cũ: <span class="mono">{impact.from}</span></div>{/if}
         <div>Vị trí: <span class="mono">{impact.to}</span></div>
         {#each impact.blocks as b, i (i)}<div class="err">⛔ {b}</div>{/each}
         {#if !impact.blocks.length}<div class="ok">Có thể lưu.</div>{/if}
+      </div>
+    {/if}
+    {#if isEdit && confirmDelete}
+      <div class="impact">
+        {#if portsUsed > 0}
+          <div class="err">⛔ Switch còn {portsUsed} dây đang cắm: gỡ dây trước khi xóa.</div>
+        {:else}
+          <div class="err">Xóa switch {form.name} cùng mọi member và lỗ cắm. Không hoàn tác được (lịch sử vẫn ghi lại).</div>
+        {/if}
       </div>
     {/if}
     {#if error}<div class="error-box" role="alert">{error}</div>{/if}
   {/if}
 
   {#snippet footer()}
+    {#if isEdit && !loadError}
+      {#if !confirmDelete}
+        <button class="danger left" onclick={() => (confirmDelete = true)} disabled={busy}>Xóa switch</button>
+      {:else if portsUsed === 0}
+        <button class="danger left" onclick={remove} disabled={busy}>Xác nhận xóa</button>
+      {/if}
+    {/if}
     <button onclick={onClose} disabled={busy}>Hủy</button>
     {#if impact && !impact.blocks.length}
-      <button class="primary" onclick={() => send(false)} disabled={busy}>{busy ? 'Đang lưu…' : 'Thêm switch'}</button>
+      <button class="primary" onclick={() => send(false)} disabled={busy}>{busy ? 'Đang lưu…' : isEdit ? 'Lưu' : 'Thêm switch'}</button>
     {:else}
       <button class="primary" onclick={() => send(true)} disabled={busy || !ready}>{busy ? 'Đang kiểm tra…' : 'Xem tác động'}</button>
     {/if}
@@ -204,6 +259,15 @@
 
   .err {
     color: var(--danger);
+  }
+
+  button.danger {
+    color: var(--danger);
+    border-color: var(--danger);
+  }
+
+  button.left {
+    margin-right: auto;
   }
 
   .ok {

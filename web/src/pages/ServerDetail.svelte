@@ -117,6 +117,35 @@
     }
   }
 
+  // Đổi serial (Vận hành) / xóa hẳn server (Quản trị): khung ngay dưới tiêu đề, xác nhận trong trang.
+  let headPanel = $state(null); // null | serial | delete
+  let serialDraft = $state('');
+  const isAdmin = $derived(user?.role === 'Quản trị');
+
+  function openSerial() {
+    serialDraft = srv.serial;
+    headPanel = headPanel === 'serial' ? null : 'serial';
+  }
+
+  async function saveSerial() {
+    const next = serialDraft.trim();
+    await run(() => api(`/api/servers/${srv.id}/serial`, { method: 'PUT', body: { serial: next } }), `Đã đổi serial thành ${next}`);
+    if (!actionError) headPanel = null;
+  }
+
+  async function deleteServer() {
+    actionError = '';
+    busy = true;
+    try {
+      await api(`/api/servers/${srv.id}`, { method: 'DELETE' });
+      location.hash = '#/server';
+    } catch (err) {
+      actionError = err.message;
+    } finally {
+      busy = false;
+    }
+  }
+
   function disconnect(p) {
     const ok = confirm(
       `Rút dây ${p.name} khỏi ${p.switch} ${p.switchPort}?\n\n` +
@@ -153,9 +182,35 @@
         {:else}
           <button onclick={() => (placing = 'move')} title="Chuyển sang vị trí khác: xóa toàn bộ IP và gỡ mọi dây">Chuyển server…</button>
         {/if}
+        <button aria-pressed={headPanel === 'serial'} onclick={openSerial}>Đổi serial…</button>
+        {#if isAdmin}
+          <button class="danger" aria-pressed={headPanel === 'delete'} onclick={() => (headPanel = headPanel === 'delete' ? null : 'delete')}
+            title="Xóa hẳn server khai báo nhầm. Server không còn dùng thì nên Thu hồi">Xóa server…</button>
+        {/if}
       </div>
     {/if}
   </div>
+
+  {#if headPanel === 'serial'}
+    <div class="head-panel">
+      <label>
+        Serial mới
+        <input bind:value={serialDraft} maxlength="100" placeholder="Chưa có serial thật: TMP-…" />
+      </label>
+      <button class="primary" disabled={busy || !serialDraft.trim() || serialDraft.trim() === srv.serial} onclick={saveSerial}>Lưu serial</button>
+      <button disabled={busy} onclick={() => (headPanel = null)}>Hủy</button>
+    </div>
+  {:else if headPanel === 'delete'}
+    <div class="head-panel danger-panel">
+      <div>
+        Xóa hẳn server <b class="mono">{srv.serial}</b>: xóa {srv.ipCount} IP, gỡ {srv.portsConnected} dây, giải phóng U.
+        Không khôi phục được (lịch sử vẫn ghi lại danh sách IP và dây).
+        {#if !srv.retired}<br />Server không còn dùng nhưng có thể dùng lại thì chọn <b>Sửa → Trạng thái: Thu hồi</b> thay vì xóa.{/if}
+      </div>
+      <button class="danger" disabled={busy} onclick={deleteServer}>Xác nhận xóa</button>
+      <button disabled={busy} onclick={() => (headPanel = null)}>Hủy</button>
+    </div>
+  {/if}
 
   {#snippet editFields()}
     <ServerEditFields bind:form={editForm} single {groups} {functions} {models} />
@@ -358,6 +413,40 @@
     margin-left: auto;
     display: flex;
     gap: 8px;
+  }
+
+  .head-panel {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 0 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+
+  .head-panel label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .head-panel > div {
+    flex: 1 1 300px;
+  }
+
+  .danger-panel {
+    border-color: var(--danger);
+    background: var(--danger-soft);
+  }
+
+  button.danger {
+    color: var(--danger);
+    border-color: var(--danger);
   }
 
   .back {
