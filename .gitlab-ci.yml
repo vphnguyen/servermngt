@@ -72,6 +72,11 @@ web-test:
     - npm ci --no-audit --no-fund
     - npx vitest run
     - npm run build
+  # build-image dùng lại web/dist này (deploy/Dockerfile.ci) thay vì chạy npm trong kaniko
+  artifacts:
+    paths:
+      - web/dist
+    expire_in: 1 day
 
 # Script nạp Excel (tools/import_xlsx.py): chỉ kiểm tra cài được thư viện và cú pháp hợp lệ.
 import-tool:
@@ -88,7 +93,8 @@ import-tool:
 # ---------------------------------------------------------------------------------------------------------------- build
 
 # kaniko build không cần Docker daemon nên chạy được trên runner Kubernetes; image theo kiến trúc của node runner.
-# Dockerfile nằm ở deploy/, context là gốc repo (giống `docker build -f deploy/Dockerfile .`).
+# Dùng deploy/Dockerfile.ci, context là gốc repo: web/dist lấy từ artifact của web-test,
+# kaniko chỉ build Go (npm chạy trong kaniko bị lỗi "Exit handler never called!").
 build-image:
   stage: build
   image:
@@ -120,6 +126,8 @@ build-image:
       if [ -z "$REGISTRY" ] || [ -z "$REG_USER" ] || [ -z "$REG_PASS" ]; then
         echo "LỖI: thiếu FLI_HARBOR_REGISTRY_URL / FLI_HARBOR_REGISTRY_USER / FLI_REGISTRY_PASSWORD"; exit 1
       fi
+    # .dockerignore bỏ web/dist (cho build tay); trong CI cần đưa web/dist (artifact) vào context
+    - grep -v "^web/dist" .dockerignore > /tmp/dockerignore; cp /tmp/dockerignore .dockerignore
     - mkdir -p /kaniko/.docker
     - AUTH=$(printf '%s:%s' "$REG_USER" "$REG_PASS" | base64 | tr -d '\n')
     - printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$AUTH" > /kaniko/.docker/config.json
@@ -127,7 +135,7 @@ build-image:
     - >
       /kaniko/executor
       --context "$CI_PROJECT_DIR"
-      --dockerfile "$CI_PROJECT_DIR/deploy/Dockerfile"
+      --dockerfile "$CI_PROJECT_DIR/deploy/Dockerfile.ci"
       --destination "$REGISTRY/$IMAGE_PATH:$CI_COMMIT_SHORT_SHA"
       --label "org.opencontainers.image.revision=$CI_COMMIT_SHA"
       --label "org.opencontainers.image.source=$CI_PROJECT_URL"
