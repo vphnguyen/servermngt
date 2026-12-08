@@ -1,0 +1,6 @@
+apiVersion: v2
+name: servermngt
+description: ServerMNGT - website nội bộ quản lý server, rack, switch, đấu nối, range IP (Go + SQLite, 1 binary)
+type: application
+version: 0.1.0
+appVersion: "latest"

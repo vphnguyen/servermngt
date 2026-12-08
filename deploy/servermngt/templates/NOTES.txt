@@ -1,0 +1,12 @@
+ServerMNGT đã được cài: {{ include "servermngt.fullname" . }} (namespace {{ .Release.Namespace }}), image {{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}
+{{- if .Values.ingress.enabled }}
+
+Truy cập: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
+{{- end }}
+
+Tạo tài khoản quản trị đầu tiên (DB mới chưa có user):
+  kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "servermngt.fullname" . }} -- /servermngt adduser -username admin -role admin
+{{- if not .Values.persistence.enabled }}
+
+CẢNH BÁO: persistence.enabled=false -> DB nằm trong emptyDir, mất khi pod khởi động lại.
+{{- end }}

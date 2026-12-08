@@ -1,0 +1,30 @@
+# Giá trị riêng cho cụm hcm-monitoring-cluster.
+#   helm upgrade --install servermngt . -n <namespace> -f values/hcm-monitoring-cluster.values.yaml --set image.tag=<short sha>
+# Các chỗ có "TODO" cần điền trước khi cài.
+
+image:
+  tag: latest
+
+imagePullSecrets:
+  - name: harbor-pull   # TODO: tên Secret kéo image từ Harbor oss trong namespace
+
+persistence:
+  storageClass: ""      # TODO: StorageClass của cụm (trống = mặc định)
+  size: 2Gi
+
+ingress:
+  className: traefik
+  host: servermngt.example.internal   # TODO: domain thật
+  tls: []
+  #  - secretName: servermngt-tls
+  #    hosts: [servermngt.example.internal]
+
+# Chưa có TLS ở ingress -> tắt Secure cookie, nếu không sẽ không đăng nhập được qua HTTP.
+secureCookie: false
+
+backup:
+  s3:
+    enabled: false
+    # endpoint: minio.example.internal:9000
+    # bucket: servermngt-backup
+    # existingSecret: servermngt-s3

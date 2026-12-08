@@ -1,0 +1,82 @@
+# ServerMNGT: 1 binary Go, dữ liệu là 1 file SQLite trên PVC.
+# Luôn chạy 1 pod (SQLite chỉ có 1 tiến trình ghi) và strategy Recreate: pod cũ dừng hẳn rồi pod mới mới mở DB.
+# Số replica cố định = 1 trong template, không cấu hình ở đây.
+
+image:
+  repository: harbor.hni-internal-cluster.cloud.fcam.vn/oss/servermngt
+  # Tag do CI build (short SHA của commit, hoặc "latest" trên master). Trống -> appVersion trong Chart.yaml.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Secret kéo image từ Harbor (project oss là private), ví dụ [{name: harbor-pull}]
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Đặt cờ Secure cho cookie phiên đăng nhập. Bật khi người dùng vào qua HTTPS (ingress có TLS);
+# tắt nếu chỉ vào bằng HTTP, nếu không trình duyệt sẽ không gửi cookie và không đăng nhập được.
+secureCookie: true
+
+# Dữ liệu: /data/servermngt.db (+ -wal, -shm, file tạm khi backup/restore)
+persistence:
+  enabled: true
+  # Dùng PVC có sẵn (ví dụ khi chuyển dữ liệu cũ sang) thay vì tạo mới
+  existingClaim: ""
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 2Gi
+  # Giữ PVC khi `helm uninstall` (tránh mất DB)
+  keep: true
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations: {}
+  host: servermngt.example.internal
+  # tls:
+  #   - secretName: servermngt-tls
+  #     hosts: [servermngt.example.internal]
+  tls: []
+
+# Backup tự động lên S3/MinIO. Có thể cấu hình trên web (Settings -> Backup);
+# đặt ở đây thì biến môi trường SERVERMNGT_S3_* ghi đè cấu hình trên web.
+backup:
+  s3:
+    enabled: false
+    endpoint: ""       # ví dụ minio.example.internal:9000 (không có http://)
+    bucket: ""
+    prefix: servermngt/
+    region: ""
+    useSSL: true
+    # Secret có sẵn chứa key access-key và secret-key (khuyên dùng)
+    existingSecret: ""
+    # Chỉ dùng khi không có existingSecret: chart tự tạo Secret từ 2 giá trị này
+    accessKey: ""
+    secretKey: ""
+
+# Module ping (cột Network): cho tiến trình không phải root mở socket ICMP
+# bằng sysctl an toàn net.ipv4.ping_group_range (không cần NET_RAW).
+ping:
+  enabled: true
+
+# Biến môi trường thêm, ví dụ [{name: TZ, value: Asia/Ho_Chi_Minh}]
+extraEnv: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
