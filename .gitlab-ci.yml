@@ -1,9 +1,13 @@
 # GitLab CI/CD cho ServerMNGT: test -> build image (kaniko) và đẩy lên Harbor.
 # Mọi job chạy trên runner có tag "fli-controller-cluster".
 #
-# Biến CI/CD cần đặt (Settings > CI/CD > Variables):
-#   HARBOR_USER, HARBOR_PASSWORD   quyền push vào project Harbor (HARBOR_PASSWORD: masked)
-# Tùy chọn: HARBOR_REGISTRY, IMAGE_PATH, KANIKO_EXTRA_ARGS (ví dụ "--skip-tls-verify")
+# Đăng nhập Harbor bằng biến cấp group fli-platform (không cần đặt ở project):
+#   FLI_HARBOR_REGISTRY_URL        Harbor (chỉ lấy tên host; bỏ https:// và đường dẫn nếu có)
+#   FLI_HARBOR_REGISTRY_USER       tài khoản push
+#   FLI_HARBOR_REGISTRY_PASSWORD   mật khẩu; nếu group không có biến này thì dùng CSOC_HCM_REGISTRY_PASSWORD
+# Image luôn đẩy vào IMAGE_PATH (oss/servermngt) trên Harbor đó.
+# Tùy chọn: HARBOR_REGISTRY (khi không có FLI_HARBOR_REGISTRY_URL), IMAGE_PATH,
+#           KANIKO_EXTRA_ARGS (ví dụ "--skip-tls-verify")
 #
 # Tag image:
 #   master     -> <short sha> và latest
@@ -94,10 +98,10 @@ build-image:
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       variables:
-        EXTRA_TAGS: "--destination $HARBOR_REGISTRY/$IMAGE_PATH:latest"
+        EXTRA_TAG: latest
     - if: $CI_COMMIT_TAG
       variables:
-        EXTRA_TAGS: "--destination $HARBOR_REGISTRY/$IMAGE_PATH:$CI_COMMIT_TAG"
+        EXTRA_TAG: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: manual
       allow_failure: true
@@ -105,15 +109,25 @@ build-image:
       when: manual
       allow_failure: true
   script:
+    - REGISTRY=$(echo "${FLI_HARBOR_REGISTRY_URL:-$HARBOR_REGISTRY}" | sed -E -e 's#^[a-zA-Z]+://##' -e 's#/.*$##')
+    - REG_USER="$FLI_HARBOR_REGISTRY_USER"
+    - REG_PASS="${FLI_HARBOR_REGISTRY_PASSWORD:-$CSOC_HCM_REGISTRY_PASSWORD}"
+    - |
+      if [ -n "$FLI_HARBOR_REGISTRY_PASSWORD" ]; then PASS_FROM=FLI_HARBOR_REGISTRY_PASSWORD; else PASS_FROM=CSOC_HCM_REGISTRY_PASSWORD; fi
+      echo "Harbor: $REGISTRY, user: $REG_USER, mật khẩu lấy từ: $PASS_FROM, image: $REGISTRY/$IMAGE_PATH"
+      if [ -z "$REGISTRY" ] || [ -z "$REG_USER" ] || [ -z "$REG_PASS" ]; then
+        echo "LỖI: thiếu FLI_HARBOR_REGISTRY_URL / FLI_HARBOR_REGISTRY_USER / mật khẩu Harbor"; exit 1
+      fi
     - mkdir -p /kaniko/.docker
-    - AUTH=$(printf '%s:%s' "$HARBOR_USER" "$HARBOR_PASSWORD" | base64 | tr -d '\n')
-    - printf '{"auths":{"%s":{"auth":"%s"}}}' "$HARBOR_REGISTRY" "$AUTH" > /kaniko/.docker/config.json
+    - AUTH=$(printf '%s:%s' "$REG_USER" "$REG_PASS" | base64 | tr -d '\n')
+    - printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$AUTH" > /kaniko/.docker/config.json
+    - if [ -n "$EXTRA_TAG" ]; then EXTRA_DEST="--destination $REGISTRY/$IMAGE_PATH:$EXTRA_TAG"; else EXTRA_DEST=""; fi
     - >
       /kaniko/executor
       --context "$CI_PROJECT_DIR"
       --dockerfile "$CI_PROJECT_DIR/deploy/Dockerfile"
-      --destination "$HARBOR_REGISTRY/$IMAGE_PATH:$CI_COMMIT_SHORT_SHA"
+      --destination "$REGISTRY/$IMAGE_PATH:$CI_COMMIT_SHORT_SHA"
       --label "org.opencontainers.image.revision=$CI_COMMIT_SHA"
       --label "org.opencontainers.image.source=$CI_PROJECT_URL"
-      $EXTRA_TAGS
+      $EXTRA_DEST
       $KANIKO_EXTRA_ARGS
