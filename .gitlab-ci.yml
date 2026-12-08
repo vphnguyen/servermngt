@@ -108,6 +108,24 @@ build-image:
     - mkdir -p /kaniko/.docker
     - AUTH=$(printf '%s:%s' "$HARBOR_USER" "$HARBOR_PASSWORD" | base64 | tr -d '\n')
     - printf '{"auths":{"%s":{"auth":"%s"}}}' "$HARBOR_REGISTRY" "$AUTH" > /kaniko/.docker/config.json
+    # Kiểm tra quyền trước khi build: xin token Harbor cho repository này, in ra quyền được cấp (không in token).
+    #   401        -> sai HARBOR_USER / HARBOR_PASSWORD
+    #   thiếu push -> đăng nhập được nhưng tài khoản không có quyền push trong project Harbor
+    - |
+      echo "Harbor: $HARBOR_REGISTRY, user: $HARBOR_USER, repository: $IMAGE_PATH"
+      if ! wget -q -O /tmp/harbor-token --header "Authorization: Basic $AUTH" \
+          "https://$HARBOR_REGISTRY/service/token?service=harbor-registry&scope=repository:$IMAGE_PATH:pull,push"; then
+        echo "LỖI: Harbor từ chối đăng nhập -> kiểm tra lại HARBOR_USER / HARBOR_PASSWORD"; exit 1
+      fi
+      P=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' /tmp/harbor-token | cut -d. -f2 | tr '_-' '/+')
+      while [ $(( ${#P} % 4 )) -ne 0 ]; do P="$P="; done
+      ACCESS=$(echo "$P" | base64 -d 2>/dev/null | sed -n 's/.*"access":\(\[[^]]*\]\).*/\1/p')
+      rm -f /tmp/harbor-token
+      echo "Quyền Harbor cấp: ${ACCESS:-[]}"
+      case "$ACCESS" in
+        *push*) echo "OK: có quyền push" ;;
+        *) echo "LỖI: đăng nhập được nhưng không có quyền push vào $IMAGE_PATH (hoặc project Harbor chưa tồn tại) -> cấp role Developer trở lên (hoặc quyền push cho robot account) trong project Harbor"; exit 1 ;;
+      esac
     - >
       /kaniko/executor
       --context "$CI_PROJECT_DIR"
