@@ -6,9 +6,9 @@
 # Tùy chọn: HARBOR_REGISTRY, IMAGE_PATH, KANIKO_EXTRA_ARGS (ví dụ "--skip-tls-verify")
 #
 # Tag image:
-#   main       -> <short sha> và latest
+#   master     -> <short sha> và latest
 #   git tag    -> <short sha> và <tên tag>
-#   nhánh khác -> chỉ chạy test; build tay được (nút "play") -> <short sha>
+#   nhánh khác / merge request -> chỉ chạy test; build tay được (nút "play") -> <short sha>
 
 default:
   tags:
@@ -20,7 +20,7 @@ stages:
 
 variables:
   HARBOR_REGISTRY: harbor.hni-internal-cluster.cloud.fcam.vn
-  IMAGE_PATH: fli-platform/servermngt
+  IMAGE_PATH: oss/servermngt
   GOPATH: "$CI_PROJECT_DIR/.cache/go"
   GOCACHE: "$CI_PROJECT_DIR/.cache/go-build"
   CGO_ENABLED: "0"
@@ -98,6 +98,9 @@ build-image:
     - if: $CI_COMMIT_TAG
       variables:
         EXTRA_TAGS: "--destination $HARBOR_REGISTRY/$IMAGE_PATH:$CI_COMMIT_TAG"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH
       when: manual
       allow_failure: true
