@@ -1222,6 +1222,38 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			}); err != nil {
 				return err
 			}
+			// Range đã có nằm trong range mới mà dải mẹ hiện tại rộng hơn range mới (hoặc chưa có dải mẹ)
+			// → chuyển sang làm con của range mới (dải mẹ luôn là range nhỏ nhất chứa nó).
+			var adopted []string
+			for _, rf := range all {
+				if rf.id == n.id || rf.prefix.Bits() <= it.prefix.Bits() || !it.prefix.Contains(rf.prefix.Addr()) {
+					continue
+				}
+				if rf.parentID.Valid {
+					var p *rangeRef
+					for _, x := range all {
+						if x.id == rf.parentID.Int64 {
+							p = x
+						}
+					}
+					if p != nil && p.prefix.Bits() >= it.prefix.Bits() {
+						continue // đã có dải mẹ nằm trong (hoặc bằng) range mới
+					}
+				}
+				old := parentCIDR(rf.parentID)
+				if _, err := tx.ExecContext(ctx, `UPDATE ip_ranges SET parent_id = ? WHERE id = ?`, n.id, rf.id); err != nil {
+					return err
+				}
+				rf.parentID = sql.NullInt64{Int64: n.id, Valid: true}
+				if err := im.record("range", rf.id, "Sửa range"+im.suffix,
+					map[string]any{"dải mẹ": old}, map[string]any{"dải mẹ": it.prefix.String()}); err != nil {
+					return err
+				}
+				adopted = append(adopted, rf.prefix.String())
+			}
+			if len(adopted) > 0 {
+				r.Changes = append(r.Changes, "Nhận làm con: "+strings.Join(adopted, ", "))
+			}
 			im.add(r)
 			continue
 		}

@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -339,5 +340,65 @@ func TestHistoryAndOverview(t *testing.T) {
 	}
 	if ov.Racks.Total != 2 || len(ov.Recent) == 0 {
 		t.Errorf("thống kê rack / lịch sử gần đây sai: %+v %d", ov.Racks, len(ov.Recent))
+	}
+}
+
+// Thêm subnet con trước, dải mẹ sau: subnet con phải tự chuyển vào làm con của dải mẹ mới
+// (dải mẹ luôn là range nhỏ nhất chứa nó).
+func TestImportRangeAdoptsChildren(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	apply := func(rows ...domain.ImportRange) domain.ImportResult {
+		t.Helper()
+		res, err := domain.ApplyImport(ctx, d, importer, domain.ImportData{Ranges: rows})
+		if err != nil {
+			t.Fatalf("%v %+v", err, res.Rows)
+		}
+		return res
+	}
+	parentOf := func(cidr string) string {
+		t.Helper()
+		var p sql.NullString
+		if err := d.R.QueryRowContext(ctx, `SELECT p.cidr FROM ip_ranges c LEFT JOIN ip_ranges p ON p.id = c.parent_id WHERE c.cidr = ?`, cidr).Scan(&p); err != nil {
+			t.Fatal(err)
+		}
+		return p.String
+	}
+	apply(domain.ImportRange{Row: 2, CIDR: "172.16.1.0/25", Kind: "Data", Link: "L03", VLAN: "100"})
+	apply(domain.ImportRange{Row: 2, CIDR: "172.16.9.0/24", Kind: "Data", Link: "L03", VLAN: "100"})
+	if p := parentOf("172.16.1.0/25"); p != "" {
+		t.Fatalf("chưa có dải mẹ: %q", p)
+	}
+	// Dải mẹ rộng nhận cả hai.
+	res := apply(domain.ImportRange{Row: 2, CIDR: "172.16.0.0/16", Kind: "Data", Link: "Dải mẹ"})
+	if r := rowFor(t, res, "Range", 2); !strings.Contains(strings.Join(r.Changes, " "), "Nhận làm con") {
+		t.Errorf("phải báo nhận con: %+v", r)
+	}
+	for _, c := range []string{"172.16.1.0/25", "172.16.9.0/24"} {
+		if p := parentOf(c); p != "172.16.0.0/16" {
+			t.Errorf("%s: dải mẹ = %q, muốn 172.16.0.0/16", c, p)
+		}
+	}
+	// Dải mẹ hẹp hơn chen giữa: chỉ lấy 172.16.1.0/25, rồi tự nằm dưới /16.
+	apply(domain.ImportRange{Row: 2, CIDR: "172.16.0.0/20", Kind: "Data", Link: "Dải mẹ"})
+	if p := parentOf("172.16.0.0/20"); p != "172.16.0.0/16" {
+		t.Errorf("/20: dải mẹ = %q", p)
+	}
+	for _, c := range []string{"172.16.1.0/25", "172.16.9.0/24"} {
+		if p := parentOf(c); p != "172.16.0.0/20" {
+			t.Errorf("%s: dải mẹ = %q, muốn 172.16.0.0/20", c, p)
+		}
+	}
+	// Dải rộng hơn thêm sau cùng: chỉ nhận /16 (con trực tiếp), không lấy cháu.
+	apply(domain.ImportRange{Row: 2, CIDR: "172.16.0.0/12", Kind: "Data", Link: "Dải mẹ"})
+	if p := parentOf("172.16.0.0/16"); p != "172.16.0.0/12" {
+		t.Errorf("/16: dải mẹ = %q", p)
+	}
+	if p := parentOf("172.16.0.0/20"); p != "172.16.0.0/16" {
+		t.Errorf("/20 không được đổi dải mẹ: %q", p)
+	}
+	if n := count(t, d, `SELECT count(*) FROM history WHERE object_type = 'range' AND action LIKE 'Sửa range%'`); n != 5 {
+		t.Errorf("lịch sử sửa dải mẹ = %d, muốn 5", n)
 	}
 }
