@@ -12,18 +12,19 @@ import (
 )
 
 // CreateServerModel thêm model server mới (port đều là port mới). Trả về id.
-func CreateServerModel(ctx context.Context, d *db.DB, actor audit.Actor, req ServerModelUpdate) (int64, error) {
+func CreateServerModel(ctx context.Context, d *db.DB, actor audit.Actor, req ServerModelUpdate) (id int64, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { id, err = createServerModel(ctx, tx, actor, req); return err })
+	return id, err
+}
+
+func createServerModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, req ServerModelUpdate) (int64, error) {
+	req.Ports = append([]ModelPort(nil), req.Ports...)
 	for i := range req.Ports {
 		req.Ports[i].ID = 0
 	}
 	if err := validateServerModel(&req); err != nil {
 		return 0, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	var dup int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM server_models WHERE name = ?`, req.Name).Scan(&dup); err != nil {
 		return 0, err
@@ -63,7 +64,7 @@ INSERT INTO server_models(name, description, u_height, psu_count, psu_watt, load
 	}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // DeleteServerModel xóa model server. Chặn nếu còn server (kể cả server thu hồi) dùng model.
@@ -135,7 +136,12 @@ type SwitchModelCreate struct {
 const maxMembers = 8
 
 // CreateSwitchModel thêm model switch mới. Trả về id.
-func CreateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, req SwitchModelCreate) (int64, error) {
+func CreateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, req SwitchModelCreate) (id int64, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { id, err = createSwitchModel(ctx, tx, actor, req); return err })
+	return id, err
+}
+
+func createSwitchModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, req SwitchModelCreate) (int64, error) {
 	upd := SwitchModelUpdate{Name: req.Name, PortType: req.PortType, PortRows: req.PortRows, Ports: req.Ports, UHeight: req.UHeight}
 	if err := validateSwitchModel(&upd); err != nil {
 		return 0, err
@@ -143,12 +149,8 @@ func CreateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, req Swi
 	if req.MemberCount < 1 || req.MemberCount > maxMembers {
 		return 0, ruleErr("Số member phải từ 1 đến %d", maxMembers)
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	var dup int
+	var err error
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM switch_models WHERE name = ?`, upd.Name).Scan(&dup); err != nil {
 		return 0, err
 	}
@@ -175,7 +177,7 @@ func CreateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, req Swi
 	}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // DeleteSwitchModel xóa model switch. Chặn nếu còn switch dùng model.

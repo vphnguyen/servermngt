@@ -104,6 +104,10 @@ func cleanName(name, what string) (string, error) {
 
 // UpdateSite đổi tên và điện áp site (role Quản trị, kiểm ở API). Ghi history trong cùng transaction.
 func UpdateSite(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req SiteUpdate) error {
+	return inTx(ctx, d, func(tx *sql.Tx) error { return updateSite(ctx, tx, actor, id, req) })
+}
+
+func updateSite(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, req SiteUpdate) error {
 	name, err := cleanName(req.Name, "site")
 	if err != nil {
 		return err
@@ -111,12 +115,6 @@ func UpdateSite(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	if math.IsNaN(req.VoltageV) || req.VoltageV < minVoltage || req.VoltageV > maxVoltage {
 		return ruleErr("Điện áp phải trong khoảng %d–%d V", minVoltage, maxVoltage)
 	}
-
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 
 	var oldName string
 	var oldV float64
@@ -147,7 +145,7 @@ func UpdateSite(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // BuildingUpdate là dữ liệu sửa building. SiteID = 0: giữ site hiện tại.
@@ -187,6 +185,10 @@ func buildingSnapshot(name, site string, address, description *string) map[strin
 // UpdateBuilding đổi tên và/hoặc chuyển building sang site khác (tên không trùng trong site đích).
 // Building mặc định phải ở lại site mặc định. Ghi history trong cùng transaction.
 func UpdateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req BuildingUpdate) error {
+	return inTx(ctx, d, func(tx *sql.Tx) error { return updateBuilding(ctx, tx, actor, id, req) })
+}
+
+func updateBuilding(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, req BuildingUpdate) error {
 	name, err := cleanName(req.Name, "building")
 	if err != nil {
 		return err
@@ -195,12 +197,6 @@ func UpdateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, id int64, 
 	if err != nil {
 		return err
 	}
-
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 
 	var oldName, oldSite string
 	var oldAddress, oldDesc *string
@@ -254,7 +250,7 @@ func UpdateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, id int64, 
 	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // BuildingLabel là nhãn hiển thị của building: "Tên (Mô tả)".

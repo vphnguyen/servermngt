@@ -25,9 +25,24 @@ func TestTemplateRoundTrip(t *testing.T) {
 	if _, err := d.W.Exec(`UPDATE servers SET function_name = 'db' WHERE serial = 'SN-A'`); err != nil {
 		t.Fatal(err)
 	}
+	// Dữ liệu cho các sheet mới: cụm có vị trí, building có mô tả, lỗ không dùng có lý do, IP có hostname.
+	if _, err := d.W.Exec(`
+UPDATE switch_clusters SET room_id = 1 WHERE id = 1;
+UPDATE buildings SET description = 'Tòa A', address = '1 Lê Lợi' WHERE id = 1;
+UPDATE switch_ports SET unusable_reason = 'hỏng' WHERE id = 4;
+UPDATE server_model_ports SET port_type = 'SFP28' WHERE id = 1;
+UPDATE switch_models SET port_type = 'SFP28' WHERE id = 1;
+UPDATE ips SET hostname = 'web-01', mac = 'aa:bb:cc:dd:ee:ff' WHERE address = '10.0.0.10';
+INSERT INTO ips(address, range_id, server_id, status, owner) VALUES ('10.0.0.50', 1, NULL, 'Reserved', 'NOC');`); err != nil {
+		t.Fatal(err)
+	}
 	servers, _ := domain.ListServers(ctx, d.R)
 	ranges, _ := domain.ListRanges(ctx, d.R)
-	b, err := xlsx.BuildTemplate(cat, xlsx.TemplateData{Servers: servers, Ranges: ranges})
+	extra, err := domain.ExportSheets(ctx, d.R)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := xlsx.BuildTemplate(cat, xlsx.TemplateData{Servers: servers, Ranges: ranges, Extra: extra})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +64,26 @@ func TestTemplateRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.HasErrors() || res.Servers.Unchanged != 2 || res.Ranges.Unchanged != 4 {
+	if res.HasErrors() || res.Servers.Unchanged != 2 || res.Ranges.Unchanged != 4 || len(res.Rows) != 0 {
 		t.Errorf("nhập lại file vừa xuất phải không đổi gì: %+v %+v %+v", res.Servers, res.Ranges, res.Rows)
+	}
+	// Mọi sheet mới đều có dòng và đều "Không đổi".
+	want := map[string]int{
+		domain.SheetSite: 1, domain.SheetBuilding: 1, domain.SheetRoom: 1, domain.SheetRack: 2, domain.SheetZone: 1,
+		domain.SheetVLAN: 2, domain.SheetCluster: 2, domain.SheetSwitchModel: 1, domain.SheetServerModel: 2,
+		domain.SheetModelPort: 5, domain.SheetSwitch: 2, domain.SheetSwitchPort: 1, domain.SheetCable: 2, domain.SheetIP: 3,
+	}
+	got := map[string]int{}
+	for _, s := range res.Sheets {
+		if s.Created+s.Updated+s.Errors > 0 {
+			t.Errorf("sheet %s: %+v", s.Sheet, s.ImportSummary)
+		}
+		got[s.Sheet] = s.Unchanged
+	}
+	for sheet, n := range want {
+		if got[sheet] != n {
+			t.Errorf("sheet %s: %d dòng không đổi, muốn %d (dữ liệu %v)", sheet, got[sheet], n, data.Sheets[sheet])
+		}
 	}
 
 	// Template trắng vẫn có đủ sheet.
@@ -62,7 +95,7 @@ func TestTemplateRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.GetSheetList(); len(got) != 4 {
+	if got := f.GetSheetList(); len(got) != 4+len(domain.ExtraSheets) {
 		t.Errorf("sheet: %v", got)
 	}
 }

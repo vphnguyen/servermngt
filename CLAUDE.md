@@ -33,7 +33,8 @@ internal/api/          handler JSON /api/..., chỉ gọi domain
 internal/auth/         đăng nhập, session cookie, bcrypt, 3 role
 internal/audit/        ghi bảng history cho MỌI thao tác ghi
 internal/backup/       backup/restore S3 (minio-go), lịch tự động; DB.Hold()/Replace() để thay DB khi đang chạy
-internal/xlsx/         template Excel (Server, Range, Danh mục) + đọc file nhập lại (kiểm tra nghiệp vụ ở domain/importdata.go)
+internal/xlsx/         template Excel (Server, Range + 14 sheet ở domain.ExtraSheets, Danh mục) + đọc file nhập lại
+                       (nghiệp vụ ở domain/importdata.go, importsheets*.go: mỗi dòng gọi hàm ghi bản *sql.Tx trong SAVEPOINT)
 migrations/            0001_init.sql = db/schema.sql
 web/                   Svelte app
 deploy/                Dockerfile, k8s manifests, cronjob backup

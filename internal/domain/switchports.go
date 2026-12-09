@@ -18,16 +18,15 @@ type PortUnusableRequest struct {
 
 // SetPortUnusable: "Không dùng" chỉ đặt cho lỗ trống (quy tắc 9). Ghi lịch sử trên switch.
 func SetPortUnusable(ctx context.Context, d *db.DB, actor audit.Actor, switchID, portID int64, req PortUnusableRequest) error {
+	return inTx(ctx, d, func(tx *sql.Tx) error { return setPortUnusable(ctx, tx, actor, switchID, portID, req) })
+}
+
+func setPortUnusable(ctx context.Context, tx *sql.Tx, actor audit.Actor, switchID, portID int64, req PortUnusableRequest) error {
 	reason := strings.TrimSpace(req.Reason)
 	if len([]rune(reason)) > 200 {
 		return ruleErr("Lý do tối đa 200 ký tự")
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
+	var err error
 	var (
 		member, portNo int
 		unusable       bool
@@ -83,5 +82,5 @@ SELECT m.member_no, p.port_no, p.unusable, p.unusable_reason, sw.name, s.serial
 	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }

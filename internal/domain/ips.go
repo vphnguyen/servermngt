@@ -134,13 +134,12 @@ type AssignRequest struct {
 }
 
 // AssignIPs cấp IP cho server theo quy tắc 1, 2, 3. Trả về các địa chỉ đã cấp.
-func AssignIPs(ctx context.Context, d *db.DB, actor audit.Actor, serverID int64, req AssignRequest) ([]string, error) {
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
+func AssignIPs(ctx context.Context, d *db.DB, actor audit.Actor, serverID int64, req AssignRequest) (out []string, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { out, err = assignIPs(ctx, tx, actor, serverID, req); return err })
+	return out, err
+}
 
+func assignIPs(ctx context.Context, tx *sql.Tx, actor audit.Actor, serverID int64, req AssignRequest) ([]string, error) {
 	srv, err := loadServerForWrite(ctx, tx, serverID)
 	if err != nil {
 		return nil, err
@@ -239,7 +238,7 @@ SELECT r.cidr, r.gateway, r.link, r.cluster_id, cl.name, r.status
 	}); err != nil {
 		return nil, err
 	}
-	return out, tx.Commit()
+	return out, nil
 }
 
 // ReleaseIP gỡ một IP khỏi server và ghi lịch sử.

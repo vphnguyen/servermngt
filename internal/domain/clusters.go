@@ -120,15 +120,15 @@ func locText(label string) string {
 }
 
 // CreateCluster thêm cụm switch (Quản trị).
-func CreateCluster(ctx context.Context, d *db.DB, actor audit.Actor, req ClusterSave) (int64, error) {
+func CreateCluster(ctx context.Context, d *db.DB, actor audit.Actor, req ClusterSave) (id int64, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { id, err = createCluster(ctx, tx, actor, req); return err })
+	return id, err
+}
+
+func createCluster(ctx context.Context, tx *sql.Tx, actor audit.Actor, req ClusterSave) (int64, error) {
 	if err := req.normalize(); err != nil {
 		return 0, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	if err := clusterNameTaken(ctx, tx, req.Name, 0); err != nil {
 		return 0, err
 	}
@@ -149,23 +149,22 @@ func CreateCluster(ctx context.Context, d *db.DB, actor audit.Actor, req Cluster
 		New: map[string]any{"tên": req.Name, "ghi chú": req.Note, "vị trí": locText(loc.label)}}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // UpdateCluster đổi tên / ghi chú / vị trí cụm (Quản trị). Chặn khi switch của cụm nằm ngoài vị trí mới.
 func UpdateCluster(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req ClusterSave) error {
+	return inTx(ctx, d, func(tx *sql.Tx) error { return updateCluster(ctx, tx, actor, id, req) })
+}
+
+func updateCluster(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, req ClusterSave) error {
 	if err := req.normalize(); err != nil {
 		return err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	var oldName string
 	var note sql.NullString
 	var old LocationPick
-	err = tx.QueryRowContext(ctx, `SELECT name, note, site_id, building_id, room_id FROM switch_clusters WHERE id = ?`, id).
+	err := tx.QueryRowContext(ctx, `SELECT name, note, site_id, building_id, room_id FROM switch_clusters WHERE id = ?`, id).
 		Scan(&oldName, &note, &old.SiteID, &old.BuildingID, &old.RoomID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
@@ -199,7 +198,7 @@ func UpdateCluster(ctx context.Context, d *db.DB, actor audit.Actor, id int64, r
 		New: map[string]any{"tên": req.Name, "ghi chú": req.Note, "vị trí": locText(loc.label)}}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // DeleteCluster xóa cụm không còn switch và subnet nào (Quản trị).

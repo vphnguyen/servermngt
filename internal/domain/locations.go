@@ -87,7 +87,12 @@ func ensureDefaultBuilding(ctx context.Context, tx *sql.Tx, actor audit.Actor) (
 }
 
 // CreateSite thêm site mới (điện áp bỏ trống = 230 V). Trả về id.
-func CreateSite(ctx context.Context, d *db.DB, actor audit.Actor, req SiteUpdate) (int64, error) {
+func CreateSite(ctx context.Context, d *db.DB, actor audit.Actor, req SiteUpdate) (id int64, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { id, err = createSite(ctx, tx, actor, req); return err })
+	return id, err
+}
+
+func createSite(ctx context.Context, tx *sql.Tx, actor audit.Actor, req SiteUpdate) (int64, error) {
 	name, err := cleanName(req.Name, "site")
 	if err != nil {
 		return 0, err
@@ -98,11 +103,6 @@ func CreateSite(ctx context.Context, d *db.DB, actor audit.Actor, req SiteUpdate
 	if err := checkVoltage(req.VoltageV); err != nil {
 		return 0, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	var dup int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sites WHERE name = ?`, name).Scan(&dup); err != nil {
 		return 0, err
@@ -124,7 +124,7 @@ func CreateSite(ctx context.Context, d *db.DB, actor audit.Actor, req SiteUpdate
 	}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 type idName struct {
@@ -244,7 +244,12 @@ type BuildingCreate struct {
 }
 
 // CreateBuilding thêm building vào một site. Trả về id.
-func CreateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, req BuildingCreate) (int64, error) {
+func CreateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, req BuildingCreate) (id int64, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { id, err = createBuilding(ctx, tx, actor, req); return err })
+	return id, err
+}
+
+func createBuilding(ctx context.Context, tx *sql.Tx, actor audit.Actor, req BuildingCreate) (int64, error) {
 	name, err := cleanName(req.Name, "building")
 	if err != nil {
 		return 0, err
@@ -253,11 +258,6 @@ func CreateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, req Buildi
 	if err != nil {
 		return 0, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	var siteName string
 	err = tx.QueryRowContext(ctx, `SELECT name FROM sites WHERE id = ?`, req.SiteID).Scan(&siteName)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -288,7 +288,7 @@ func CreateBuilding(ctx context.Context, d *db.DB, actor audit.Actor, req Buildi
 	}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // DeleteBuilding xóa building. DC/Hall của building chuyển sang building mặc định "Chưa rõ".

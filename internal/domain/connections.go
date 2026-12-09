@@ -126,12 +126,10 @@ type ConnectRequest struct {
 // Connect cắm một dây. Chặn: server đã thu hồi, port không thuộc model,
 // port server đã có dây, port switch "không dùng" hoặc đã có dây (quy tắc 10).
 func Connect(ctx context.Context, d *db.DB, actor audit.Actor, serverID int64, req ConnectRequest) error {
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return inTx(ctx, d, func(tx *sql.Tx) error { return connect(ctx, tx, actor, serverID, req) })
+}
 
+func connect(ctx context.Context, tx *sql.Tx, actor audit.Actor, serverID int64, req ConnectRequest) error {
 	srv, err := loadServerForWrite(ctx, tx, serverID)
 	if err != nil {
 		return err
@@ -213,18 +211,16 @@ SELECT p.unusable, m.member_no, p.port_no, sw.name, s.serial
 	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Disconnect rút dây khỏi một port của server. IP được giữ lại và gắn cờ
 // cảnh báo nếu không còn thỏa quy tắc 1 (quy tắc 4).
 func Disconnect(ctx context.Context, d *db.DB, actor audit.Actor, serverID, modelPortID int64) error {
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return inTx(ctx, d, func(tx *sql.Tx) error { return disconnect(ctx, tx, actor, serverID, modelPortID) })
+}
 
+func disconnect(ctx context.Context, tx *sql.Tx, actor audit.Actor, serverID, modelPortID int64) error {
 	if _, err := loadServerForWrite(ctx, tx, serverID); err != nil {
 		return err
 	}
@@ -235,7 +231,7 @@ func Disconnect(ctx context.Context, d *db.DB, actor audit.Actor, serverID, mode
 		switchName      string
 		member, portNo  int
 	)
-	err = tx.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 SELECT c.id, tp.name, tp.speed, sw.name, m.member_no, p.port_no
   FROM connections c
   JOIN server_model_ports tp ON tp.id = c.model_port_id
@@ -271,5 +267,5 @@ SELECT c.id, tp.name, tp.speed, sw.name, m.member_no, p.port_no
 	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }

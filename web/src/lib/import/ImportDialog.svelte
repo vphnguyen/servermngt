@@ -5,7 +5,7 @@
 
   /**
    * Nhập file Excel (template) đã điền: chọn file → xem trước từng dòng → lưu (tất cả hoặc không).
-   * `isAdmin`: sheet Range chỉ Quản trị nhập được (server vẫn kiểm lại).
+   * `isAdmin`: Range, vị trí, rack, cụm, model, switch, lỗ switch chỉ Quản trị nhập được (server vẫn kiểm lại).
    */
   let { isAdmin, onClose, onSaved } = $props();
 
@@ -28,7 +28,7 @@
     saved = null;
     try {
       result = await api('/api/import/preview', { method: 'POST', body: payload() });
-      onlyProblems = result.servers.errors + result.ranges.errors > 0;
+      onlyProblems = sum(result, 'errors') > 0;
     } catch (err) {
       error = err.message;
     } finally {
@@ -36,11 +36,14 @@
     }
   }
 
+  /** Cộng một trường tổng kết qua mọi sheet. */
+  function sum(res, key) {
+    return (res?.sheets ?? []).reduce((n, s) => n + s[key], 0);
+  }
+
   const ACTION_CLASS = { Thêm: 'accent', 'Cập nhật': 'warn', Lỗi: 'danger' };
-  const totalErrors = $derived(result ? result.servers.errors + result.ranges.errors : 0);
-  const totalChanges = $derived(
-    result ? result.servers.created + result.servers.updated + result.ranges.created + result.ranges.updated : 0,
-  );
+  const totalErrors = $derived(sum(result, 'errors'));
+  const totalChanges = $derived(sum(result, 'created') + sum(result, 'updated'));
   const shownRows = $derived(result ? result.rows.filter((r) => !onlyProblems || r.action === 'Lỗi') : []);
 
   function readBase64(f) {
@@ -71,7 +74,7 @@
     try {
       file = { name: f.name, data: await readBase64(f) };
       result = await api('/api/import/preview', { method: 'POST', body: payload() });
-      onlyProblems = result.servers.errors + result.ranges.errors > 0;
+      onlyProblems = sum(result, 'errors') > 0;
     } catch (err) {
       error = err.message;
       file = null;
@@ -134,26 +137,32 @@
     </span>
   </label>
   {#if !isAdmin}
-    <p class="muted small">Bạn chỉ nhập được sheet Server. Sheet Range cần quyền Quản trị (để trống sheet Range).</p>
+    <p class="muted small">
+      Bạn nhập được sheet Server, Đấu nối, IP, VLAN, Zone. Các sheet còn lại (Range, vị trí, rack, cụm, model, switch) cần quyền
+      Quản trị: để trống các sheet đó.
+    </p>
   {/if}
 
   {#if error}<div class="error-box" role="alert">{error}</div>{/if}
 
   {#if saved}
     <div class="ok-box" role="status">
-      Đã lưu: Server {summary(saved.servers)}; Range {summary(saved.ranges)}. Mọi thay đổi đã ghi lịch sử.
+      Đã lưu:
+      {#each saved.sheets.filter((s) => s.created + s.updated) as s, i (s.sheet)}{i ? '; ' : ''}{s.sheet} {summary(s)}{/each}.
+      Mọi thay đổi đã ghi lịch sử.
     </div>
   {/if}
 
   {#if result}
     <div class="sum">
-      <div><b>Server:</b> {summary(result.servers)}</div>
-      <div><b>Range:</b> {summary(result.ranges)}</div>
+      {#each result.sheets as s (s.sheet)}
+        <div><b>{s.sheet}:</b> {summary(s)}</div>
+      {/each}
       {#if result.zonesNew.length}<div><b>Zone mới:</b> {result.zonesNew.join(', ')}</div>{/if}
     </div>
     {#if result.racksOver.length}
       <div class="warn-box">
-        Rack sẽ vượt ngưỡng công suất sau khi thêm server:
+        Rack sẽ vượt ngưỡng công suất sau khi lưu:
         {#each result.racksOver as r, i (r.rack)}{i ? ', ' : ''}<b>{r.rack}</b> {formatPower(r.afterW)} / {formatPower(r.limitW)}{/each}
       </div>
     {/if}
@@ -165,7 +174,7 @@
       <div class="table-wrap rows">
         <table>
           <thead>
-            <tr><th>Sheet</th><th class="num">Dòng</th><th>Serial / CIDR</th><th>Kết quả</th><th>Chi tiết</th></tr>
+            <tr><th>Sheet</th><th class="num">Dòng</th><th>Đối tượng</th><th>Kết quả</th><th>Chi tiết</th></tr>
           </thead>
           <tbody>
             {#each shownRows as r (r.sheet + r.row)}

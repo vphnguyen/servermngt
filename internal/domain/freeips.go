@@ -124,19 +124,18 @@ SELECT coalesce('cho server ' || s.serial, '(không gắn server, trạng thái 
 // CreateIP thêm một IP không gắn server vào range (Vận hành).
 // Quy tắc: range gắn cụm switch hoặc Anycast, chưa "Không còn dùng"; địa chỉ trong range,
 // không phải network/gateway/broadcast, chưa cấp; hostname không trùng.
-func CreateIP(ctx context.Context, d *db.DB, actor audit.Actor, rangeID int64, s IPSave) (int64, error) {
+func CreateIP(ctx context.Context, d *db.DB, actor audit.Actor, rangeID int64, s IPSave) (id int64, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { id, err = createIP(ctx, tx, actor, rangeID, s); return err })
+	return id, err
+}
+
+func createIP(ctx context.Context, tx *sql.Tx, actor audit.Actor, rangeID int64, s IPSave) (int64, error) {
 	if err := s.normalize(false); err != nil {
 		return 0, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-
 	var cidr, link string
 	var gateway, status sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT cidr, gateway, link, status FROM ip_ranges WHERE id = ?`, rangeID).
+	err := tx.QueryRowContext(ctx, `SELECT cidr, gateway, link, status FROM ip_ranges WHERE id = ?`, rangeID).
 		Scan(&cidr, &gateway, &link, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
@@ -187,7 +186,7 @@ INSERT INTO ips(address, range_id, server_id, status, mac, owner, hostname, note
 	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "range", ObjectID: &rangeID, Action: "Thêm IP", New: newV}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 type ipRec struct {
@@ -212,11 +211,10 @@ func loadIP(ctx context.Context, tx *sql.Tx, id int64) (ipRec, error) {
 // UpdateIP sửa trạng thái, MAC, người phụ trách, hostname, ghi chú của một IP (có hoặc không gắn server).
 // Địa chỉ không đổi được: muốn đổi thì xóa rồi thêm lại.
 func UpdateIP(ctx context.Context, d *db.DB, actor audit.Actor, id int64, s IPSave) error {
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return inTx(ctx, d, func(tx *sql.Tx) error { return updateIP(ctx, tx, actor, id, s) })
+}
+
+func updateIP(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, s IPSave) error {
 	rec, err := loadIP(ctx, tx, id)
 	if err != nil {
 		return err
@@ -244,7 +242,7 @@ func UpdateIP(ctx context.Context, d *db.DB, actor audit.Actor, id int64, s IPSa
 	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: objType, ObjectID: &objID, Action: "Sửa IP", Old: oldV, New: newV}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // DeleteIP xóa một IP không gắn server. IP của server gỡ ở trang server (ReleaseIP).

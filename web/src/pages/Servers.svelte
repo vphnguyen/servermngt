@@ -26,6 +26,7 @@
   import { selectedRooms } from '../lib/location.svelte.js';
   import { inRooms } from '../lib/location.js';
   import ImportDialog from '../lib/import/ImportDialog.svelte';
+  import { importNotice } from '../lib/import/notice.js';
   import PlaceDialog from '../lib/PlaceDialog.svelte';
 
   let { user } = $props();
@@ -263,7 +264,7 @@
     await load();
   }
   async function imported(res) {
-    notice = `Đã nhập Excel: thêm ${res.servers.created}, cập nhật ${res.servers.updated} server`;
+    notice = importNotice(res);
     await load();
   }
 

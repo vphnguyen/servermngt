@@ -10,6 +10,7 @@
   import { csvFileName, downloadText, toCSV } from '../lib/csv.js';
   import DataMenu from '../lib/import/DataMenu.svelte';
   import ImportDialog from '../lib/import/ImportDialog.svelte';
+  import { importNotice } from '../lib/import/notice.js';
   import IPGrid from '../lib/ranges/IPGrid.svelte';
   import Zones from '../lib/ranges/Zones.svelte';
   import Vlans from '../lib/ranges/Vlans.svelte';
@@ -158,7 +159,7 @@
   let importing = $state(false);
   let notice = $state('');
   async function imported(res) {
-    notice = `Đã nhập Excel: thêm ${res.ranges.created}, cập nhật ${res.ranges.updated} range`;
+    notice = importNotice(res);
     await load();
   }
 

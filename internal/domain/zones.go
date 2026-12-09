@@ -158,15 +158,15 @@ func zoneNameTaken(ctx context.Context, tx *sql.Tx, name string, exceptID int64)
 }
 
 // CreateZone thêm zone (Vận hành). Giao diện mặc định tick DMZ (zone sau firewall).
-func CreateZone(ctx context.Context, d *db.DB, actor audit.Actor, req ZoneSave) (int64, error) {
+func CreateZone(ctx context.Context, d *db.DB, actor audit.Actor, req ZoneSave) (id int64, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { id, err = createZone(ctx, tx, actor, req); return err })
+	return id, err
+}
+
+func createZone(ctx context.Context, tx *sql.Tx, actor audit.Actor, req ZoneSave) (int64, error) {
 	if err := req.normalize(); err != nil {
 		return 0, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	if err := zoneNameTaken(ctx, tx, req.Name, 0); err != nil {
 		return 0, err
 	}
@@ -182,22 +182,21 @@ func CreateZone(ctx context.Context, d *db.DB, actor audit.Actor, req ZoneSave) 
 	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "zone", ObjectID: &id, Action: "Thêm zone", New: req.audit()}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // UpdateZone sửa tên / DMZ / ghi chú zone (Vận hành).
 func UpdateZone(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req ZoneSave) error {
+	return inTx(ctx, d, func(tx *sql.Tx) error { return updateZone(ctx, tx, actor, id, req) })
+}
+
+func updateZone(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, req ZoneSave) error {
 	if err := req.normalize(); err != nil {
 		return err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	var old ZoneSave
 	var note sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT name, is_dmz, note FROM zones WHERE id = ?`, id).
+	err := tx.QueryRowContext(ctx, `SELECT name, is_dmz, note FROM zones WHERE id = ?`, id).
 		Scan(&old.Name, &old.DMZ, &note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
@@ -219,7 +218,7 @@ func UpdateZone(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "zone", ObjectID: &id, Action: "Sửa zone", Old: old.audit(), New: req.audit()}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // DeleteZone xóa zone không còn VLAN / subnet nào (Vận hành).

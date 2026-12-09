@@ -121,16 +121,16 @@ func checkRoomCodeFree(ctx context.Context, tx *sql.Tx, code string, exceptID in
 }
 
 // CreateRoom thêm DC/Hall (mã duy nhất toàn hệ thống). Trả về id.
-func CreateRoom(ctx context.Context, d *db.DB, actor audit.Actor, in RoomInput) (int64, error) {
+func CreateRoom(ctx context.Context, d *db.DB, actor audit.Actor, in RoomInput) (id int64, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { id, err = createRoom(ctx, tx, actor, in); return err })
+	return id, err
+}
+
+func createRoom(ctx context.Context, tx *sql.Tx, actor audit.Actor, in RoomInput) (int64, error) {
 	in, err := in.clean()
 	if err != nil {
 		return 0, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	bl, err := buildingLabel(ctx, tx, in.BuildingID)
 	if err != nil {
 		return 0, err
@@ -152,20 +152,19 @@ func CreateRoom(ctx context.Context, d *db.DB, actor audit.Actor, in RoomInput) 
 	}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // UpdateRoom đổi mã, loại, building của DC/Hall. Rack và server bên trong đi theo.
 func UpdateRoom(ctx context.Context, d *db.DB, actor audit.Actor, id int64, in RoomInput) error {
+	return inTx(ctx, d, func(tx *sql.Tx) error { return updateRoom(ctx, tx, actor, id, in) })
+}
+
+func updateRoom(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, in RoomInput) error {
 	in, err := in.clean()
 	if err != nil {
 		return err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	var old RoomInput
 	err = tx.QueryRowContext(ctx, `SELECT code, kind, building_id FROM rooms WHERE id = ?`, id).Scan(&old.Code, &old.Kind, &old.BuildingID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -202,7 +201,7 @@ func UpdateRoom(ctx context.Context, d *db.DB, actor audit.Actor, id int64, in R
 	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // DeleteRoom xóa DC/Hall. Chặn khi còn rack (xóa rack trước).
@@ -330,6 +329,10 @@ type RackUpdate struct {
 // UpdateRack đổi mã, DC/Hall, số U, ngưỡng công suất của rack. Thiết bị trong rack đi theo.
 // Chặn giảm số U xuống dưới U cao nhất đang có thiết bị.
 func UpdateRack(ctx context.Context, d *db.DB, actor audit.Actor, id int64, in RackUpdate) error {
+	return inTx(ctx, d, func(tx *sql.Tx) error { return updateRack(ctx, tx, actor, id, in) })
+}
+
+func updateRack(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, in RackUpdate) error {
 	code, err := cleanCode(in.Code, "rack")
 	if err != nil {
 		return err
@@ -338,11 +341,6 @@ func UpdateRack(ctx context.Context, d *db.DB, actor audit.Actor, id int64, in R
 	if err != nil {
 		return err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	var old RackUpdate
 	var maxUsed int
 	err = tx.QueryRowContext(ctx, `SELECT k.code, k.room_id, k.u_count, k.power_limit_w, `+rackMaxUsedSQL+` FROM racks k WHERE k.id = ?`, id).
@@ -392,7 +390,7 @@ func UpdateRack(ctx context.Context, d *db.DB, actor audit.Actor, id int64, in R
 	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // DeleteRack xóa rack trống. Chặn khi còn server hoặc switch đặt trong rack.
@@ -567,22 +565,27 @@ func CreateRacks(ctx context.Context, d *db.DB, actor audit.Actor, in RackBulkCr
 			res.Skipped = append(res.Skipped, code)
 			continue
 		}
-		r, err := tx.ExecContext(ctx, `INSERT INTO racks(room_id, code, u_count, power_limit_w) VALUES (?, ?, ?, ?)`,
-			in.RoomID, code, uCount, limitW)
-		if err != nil {
-			return res, err
-		}
-		id, err := r.LastInsertId()
-		if err != nil {
-			return res, err
-		}
-		if err := audit.Record(ctx, tx, audit.Entry{
-			Actor: actor, ObjectType: "rack", ObjectID: &id, Action: "Thêm rack",
-			New: map[string]any{"mã": code, "DC/Hall": room, "số U": uCount, "ngưỡng W": limitW},
-		}); err != nil {
+		if _, err := insertRack(ctx, tx, actor, in.RoomID, room, code, uCount, limitW); err != nil {
 			return res, err
 		}
 		res.Created = append(res.Created, code)
 	}
 	return res, tx.Commit()
+}
+
+// insertRack thêm một rack (mã, số U, ngưỡng đã chuẩn hóa; chưa kiểm trùng) và ghi lịch sử.
+func insertRack(ctx context.Context, tx *sql.Tx, actor audit.Actor, roomID int64, room, code string, uCount int, limitW float64) (int64, error) {
+	r, err := tx.ExecContext(ctx, `INSERT INTO racks(room_id, code, u_count, power_limit_w) VALUES (?, ?, ?, ?)`,
+		roomID, code, uCount, limitW)
+	if err != nil {
+		return 0, err
+	}
+	id, err := r.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return id, audit.Record(ctx, tx, audit.Entry{
+		Actor: actor, ObjectType: "rack", ObjectID: &id, Action: "Thêm rack",
+		New: map[string]any{"mã": code, "DC/Hall": room, "số U": uCount, "ngưỡng W": limitW},
+	})
 }

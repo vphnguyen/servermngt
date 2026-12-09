@@ -92,6 +92,8 @@ type ImportRange struct {
 type ImportData struct {
 	Servers []ImportServer
 	Ranges  []ImportRange
+	// Sheets: các sheet mới (ExtraSheets) theo tên sheet.
+	Sheets map[string][]SheetRow
 	// AllowUpdate: người dùng đã tick "Cho phép cập nhật server đã có". Tắt thì dòng Server trùng serial
 	// (có thay đổi) hoặc trùng vị trí server đang có đều là lỗi. Bật thì trùng serial → cập nhật (kể cả chuyển
 	// vị trí / khôi phục, quy tắc 6, 7); trùng đúng vị trí (DC/Hall + Rack + U bắt đầu) → đổi serial server ở đó.
@@ -131,14 +133,27 @@ type ImportSummary struct {
 type ImportResult struct {
 	Servers   ImportSummary     `json:"servers"`
 	Ranges    ImportSummary     `json:"ranges"`
-	Rows      []ImportRowResult `json:"rows"` // chỉ dòng có thay đổi hoặc lỗi
+	Sheets    []SheetSummary    `json:"sheets"` // mọi sheet có dữ liệu, theo SheetOrder (gồm cả Server, Range)
+	Rows      []ImportRowResult `json:"rows"`   // chỉ dòng có thay đổi hoặc lỗi
 	Saved     bool              `json:"saved"`
 	ZonesNew  []string          `json:"zonesNew"`  // zone sẽ được tạo
 	RacksOver []RackPowerChange `json:"racksOver"` // rack vượt ngưỡng sau khi thêm server
 }
 
 // HasErrors cho biết có dòng lỗi.
-func (r ImportResult) HasErrors() bool { return r.Servers.Errors+r.Ranges.Errors > 0 }
+func (r ImportResult) HasErrors() bool { return r.total().Errors > 0 }
+
+// total cộng tổng kết mọi sheet.
+func (r ImportResult) total() ImportSummary {
+	var t ImportSummary
+	for _, s := range r.Sheets {
+		t.Created += s.Created
+		t.Updated += s.Updated
+		t.Unchanged += s.Unchanged
+		t.Errors += s.Errors
+	}
+	return t
+}
 
 func (s *ImportSummary) count(action string) {
 	switch action {
@@ -184,17 +199,18 @@ type importSource struct {
 
 var (
 	srcExcel = importSource{" (import Excel)", "Import Excel",
-		"File không có dòng dữ liệu nào ở sheet Server hoặc Range", "File không có thay đổi nào so với dữ liệu hiện tại", "sửa file rồi tải lên lại"}
+		"File không có dòng dữ liệu nào ở các sheet nhập liệu", "File không có thay đổi nào so với dữ liệu hiện tại", "sửa file rồi tải lên lại"}
 	srcWeb = importSource{"", "",
 		"Chưa có subnet nào", "Không có thay đổi nào so với dữ liệu hiện tại", "sửa rồi thử lại"}
 )
 
 func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData, commit bool, src importSource) (ImportResult, error) {
-	res := ImportResult{Rows: []ImportRowResult{}, ZonesNew: []string{}, RacksOver: []RackPowerChange{}}
-	if len(data.Servers) == 0 && len(data.Ranges) == 0 {
+	res := ImportResult{Rows: []ImportRowResult{}, Sheets: []SheetSummary{}, ZonesNew: []string{}, RacksOver: []RackPowerChange{}}
+	total, most := data.rowCount()
+	if total == 0 {
 		return res, ruleErr("%s", src.empty)
 	}
-	if len(data.Servers) > MaxImportRows || len(data.Ranges) > MaxImportRows {
+	if most > MaxImportRows {
 		return res, ruleErr("Mỗi sheet tối đa %d dòng", MaxImportRows)
 	}
 	tx, err := d.W.BeginTx(ctx, nil)
@@ -207,13 +223,30 @@ func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData
 	if err != nil {
 		return res, err
 	}
-	imp := &importer{ctx: ctx, tx: tx, actor: actor, res: &res, suffix: src.suffix, allowUpdate: data.AllowUpdate}
-	// Range trước: server không phụ thuộc range, nhưng giữ thứ tự cố định cho dễ đọc.
-	if err := imp.ranges(data.Ranges); err != nil {
-		return res, err
+	imp := &importer{ctx: ctx, tx: tx, actor: actor, res: &res, suffix: src.suffix, allowUpdate: data.AllowUpdate,
+		counts: map[string]*ImportSummary{}}
+	// Theo SheetOrder: đối tượng được tham chiếu (vị trí, model, cụm, VLAN...) đi trước.
+	handlers := map[string]func([]SheetRow) error{
+		SheetSite: imp.sheetSites, SheetBuilding: imp.sheetBuildings, SheetRoom: imp.sheetRooms, SheetRack: imp.sheetRacks,
+		SheetZone: imp.sheetZones, SheetVLAN: imp.sheetVLANs, SheetCluster: imp.sheetClusters,
+		SheetSwitchModel: imp.sheetSwitchModels, SheetServerModel: imp.sheetServerModels, SheetModelPort: imp.sheetModelPorts,
+		SheetSwitch: imp.sheetSwitches, SheetSwitchPort: imp.sheetSwitchPorts, SheetCable: imp.sheetCables, SheetIP: imp.sheetIPs,
 	}
-	if err := imp.servers(data.Servers); err != nil {
-		return res, err
+	for _, name := range SheetOrder {
+		var err error
+		switch name {
+		case SheetRange:
+			err = imp.ranges(data.Ranges)
+		case SheetServer:
+			err = imp.servers(data.Servers)
+		default:
+			if rows := data.Sheets[name]; len(rows) > 0 {
+				err = handlers[name](rows)
+			}
+		}
+		if err != nil {
+			return res, err
+		}
 	}
 	after, err := rackPowerMap(ctx, tx)
 	if err != nil {
@@ -223,9 +256,14 @@ func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData
 	if res.RacksOver == nil {
 		res.RacksOver = []RackPowerChange{}
 	}
+	for _, name := range SheetOrder {
+		if s, ok := imp.counts[name]; ok {
+			res.Sheets = append(res.Sheets, SheetSummary{Sheet: name, ImportSummary: *s})
+		}
+	}
 	sort.SliceStable(res.Rows, func(a, b int) bool {
-		if res.Rows[a].Sheet != res.Rows[b].Sheet {
-			return res.Rows[a].Sheet == "Range"
+		if ia, ib := sheetIndex(res.Rows[a].Sheet), sheetIndex(res.Rows[b].Sheet); ia != ib {
+			return ia < ib
 		}
 		return res.Rows[a].Row < res.Rows[b].Row
 	})
@@ -233,16 +271,20 @@ func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData
 	if !commit {
 		return res, nil
 	}
-	if res.HasErrors() {
-		return res, ruleErr("Không lưu được: còn %d dòng lỗi, %s", res.Servers.Errors+res.Ranges.Errors, src.fixHint)
+	t := res.total()
+	if t.Errors > 0 {
+		return res, ruleErr("Không lưu được: còn %d dòng lỗi, %s", t.Errors, src.fixHint)
 	}
-	if res.Servers.Created+res.Servers.Updated+res.Ranges.Created+res.Ranges.Updated == 0 {
+	if t.Created+t.Updated == 0 {
 		return res, ruleErr("%s", src.noop)
 	}
 	if src.action != "" {
+		summary := map[string]any{}
+		for _, s := range res.Sheets {
+			summary[strings.ToLower(s.Sheet)] = s.vi()
+		}
 		if err := audit.Record(ctx, tx, audit.Entry{
-			Actor: actor, ObjectType: "import", Action: src.action,
-			New: map[string]any{"server": res.Servers.vi(), "range": res.Ranges.vi()},
+			Actor: actor, ObjectType: "import", Action: src.action, New: summary,
 		}); err != nil {
 			return res, err
 		}
@@ -262,6 +304,7 @@ type importer struct {
 	suffix string // " (import Excel)" hoặc "" khi sửa trên web
 	// allowUpdate: xem ImportData.AllowUpdate
 	allowUpdate bool
+	counts      map[string]*ImportSummary // tổng kết theo sheet
 }
 
 func (im *importer) add(r ImportRowResult) {
@@ -274,11 +317,18 @@ func (im *importer) add(r ImportRowResult) {
 	if r.Errors == nil {
 		r.Errors = []string{}
 	}
-	if r.Sheet == "Server" {
+	switch r.Sheet {
+	case SheetServer:
 		im.res.Servers.count(r.Action)
-	} else {
+	case SheetRange:
 		im.res.Ranges.count(r.Action)
 	}
+	s := im.counts[r.Sheet]
+	if s == nil {
+		s = &ImportSummary{}
+		im.counts[r.Sheet] = s
+	}
+	s.count(r.Action)
 	if r.Action != ImportUnchanged {
 		im.res.Rows = append(im.res.Rows, r)
 	}
@@ -1226,6 +1276,11 @@ type TemplateCatalog struct {
 	Racks    []string // "L03_01.F12 (42U)"
 	Clusters []string // tên cụm switch
 	Zones    []string
+	// Cho các sheet mới.
+	Sites        []string
+	SwitchModels []string
+	Switches     []string
+	PortTypes    []string // loại port khai báo ở model switch
 }
 
 // LoadTemplateCatalog đọc danh mục, mỗi danh sách xếp theo tên.
@@ -1260,7 +1315,19 @@ func LoadTemplateCatalog(ctx context.Context, q Querier) (TemplateCatalog, error
 	if c.Clusters, err = list(`SELECT name FROM switch_clusters ORDER BY name`); err != nil {
 		return c, err
 	}
-	c.Zones, err = list(`SELECT name FROM zones ORDER BY name`)
+	if c.Zones, err = list(`SELECT name FROM zones ORDER BY name`); err != nil {
+		return c, err
+	}
+	if c.Sites, err = list(`SELECT name FROM sites ORDER BY name`); err != nil {
+		return c, err
+	}
+	if c.SwitchModels, err = list(`SELECT name FROM switch_models ORDER BY lower(name)`); err != nil {
+		return c, err
+	}
+	if c.Switches, err = list(`SELECT name FROM switches ORDER BY lower(name)`); err != nil {
+		return c, err
+	}
+	c.PortTypes, err = PortTypes(ctx, q)
 	return c, err
 }
 

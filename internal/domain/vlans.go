@@ -221,15 +221,15 @@ func vlanNoTaken(ctx context.Context, tx *sql.Tx, no int, exceptID int64) error 
 }
 
 // CreateVLAN thêm VLAN (Vận hành).
-func CreateVLAN(ctx context.Context, d *db.DB, actor audit.Actor, req VLANSave) (int64, error) {
+func CreateVLAN(ctx context.Context, d *db.DB, actor audit.Actor, req VLANSave) (id int64, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { id, err = createVLAN(ctx, tx, actor, req); return err })
+	return id, err
+}
+
+func createVLAN(ctx context.Context, tx *sql.Tx, actor audit.Actor, req VLANSave) (int64, error) {
 	if err := req.normalize(); err != nil {
 		return 0, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	if err := vlanNoTaken(ctx, tx, req.No, 0); err != nil {
 		return 0, err
 	}
@@ -249,22 +249,21 @@ func CreateVLAN(ctx context.Context, d *db.DB, actor audit.Actor, req VLANSave) 
 	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "vlan", ObjectID: &id, Action: "Thêm VLAN", New: newV}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // UpdateVLAN sửa số / Public-zone / ghi chú VLAN (Vận hành). Đổi zone → mọi subnet của VLAN đổi zone theo.
 func UpdateVLAN(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req VLANSave) error {
+	return inTx(ctx, d, func(tx *sql.Tx) error { return updateVLAN(ctx, tx, actor, id, req) })
+}
+
+func updateVLAN(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, req VLANSave) error {
 	if err := req.normalize(); err != nil {
 		return err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	var old VLANSave
 	var note, label sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT vlan_no, is_public, is_local, zone_id, label, note FROM vlans WHERE id = ?`, id).
+	err := tx.QueryRowContext(ctx, `SELECT vlan_no, is_public, is_local, zone_id, label, note FROM vlans WHERE id = ?`, id).
 		Scan(&old.No, &old.Public, &old.Local, &old.ZoneID, &label, &note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
@@ -303,7 +302,7 @@ func UpdateVLAN(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req 
 	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "vlan", ObjectID: &id, Action: "Sửa VLAN", Old: oldV, New: newV}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // DeleteVLAN xóa VLAN không còn subnet nào (Vận hành).

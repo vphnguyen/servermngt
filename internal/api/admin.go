@@ -231,6 +231,10 @@ func (a *API) importTemplate(w http.ResponseWriter, r *http.Request) {
 			a.internal(w, r, err)
 			return
 		}
+		if data.Extra, err = domain.ExportSheets(ctx, a.DB.R); err != nil {
+			a.internal(w, r, err)
+			return
+		}
 		name = "servermngt-du-lieu-" + time.Now().Format("20060102-1504") + ".xlsx"
 	}
 	b, err := xlsx.BuildTemplate(cat, data)
@@ -276,8 +280,9 @@ func (a *API) readImport(w http.ResponseWriter, r *http.Request) (domain.ImportD
 	}
 	data.AllowUpdate = body.AllowUpdate
 	u, _ := UserFrom(r.Context())
-	if len(data.Ranges) > 0 && !u.Role.AtLeast(auth.RoleAdmin) {
-		writeError(w, http.StatusForbidden, "Sheet Range có dữ liệu: cần quyền Quản trị. Xóa các dòng ở sheet Range nếu chỉ nhập server")
+	if sheets := data.AdminSheetsWithRows(); len(sheets) > 0 && !u.Role.AtLeast(auth.RoleAdmin) {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("Sheet %s có dữ liệu: cần quyền Quản trị. Xóa các dòng ở các sheet này nếu chỉ nhập server, đấu nối, IP, VLAN, zone",
+			strings.Join(sheets, ", ")))
 		return domain.ImportData{}, false
 	}
 	return data, true

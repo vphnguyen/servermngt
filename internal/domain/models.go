@@ -377,16 +377,15 @@ SELECT rack_id, count(*) FROM servers
 // UpdateServerModel sửa model server, áp dụng cho mọi server dùng model (quy tắc 8).
 // Port bị xóa: gỡ dây như rút dây — IP giữ lại và gắn cờ cảnh báo (quy tắc 4).
 // Chặn khi đổi số U làm chồng U hoặc vượt khỏi rack (quy tắc 10).
-func UpdateServerModel(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req ServerModelUpdate) (ModelImpact, error) {
+func UpdateServerModel(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req ServerModelUpdate) (imp ModelImpact, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { imp, err = updateServerModel(ctx, tx, actor, id, req); return err })
+	return imp, err
+}
+
+func updateServerModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, req ServerModelUpdate) (ModelImpact, error) {
 	if err := validateServerModel(&req); err != nil {
 		return ModelImpact{}, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return ModelImpact{}, err
-	}
-	defer tx.Rollback()
-
 	imp, old, err := serverModelImpact(ctx, tx, id, req)
 	if err != nil {
 		return imp, err
@@ -512,7 +511,7 @@ UPDATE server_models SET name = ?, description = ?, u_height = ?, psu_count = ?,
 	}); err != nil {
 		return imp, err
 	}
-	return imp, tx.Commit()
+	return imp, nil
 }
 
 func modelSnapshot(name string, u int, psu *int, watt, factor *float64, ports []string) map[string]any {
@@ -914,16 +913,15 @@ func PreviewSwitchModel(ctx context.Context, d *db.DB, id int64, req SwitchModel
 
 // UpdateSwitchModel sửa model switch, áp dụng cho mọi switch dùng model.
 // Chặn khi bỏ port đang có dây (quy tắc 9) hoặc đổi số U làm chồng U (quy tắc 10).
-func UpdateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req SwitchModelUpdate) (ModelImpact, error) {
+func UpdateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, id int64, req SwitchModelUpdate) (imp ModelImpact, err error) {
+	err = inTx(ctx, d, func(tx *sql.Tx) error { imp, err = updateSwitchModel(ctx, tx, actor, id, req); return err })
+	return imp, err
+}
+
+func updateSwitchModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, req SwitchModelUpdate) (ModelImpact, error) {
 	if err := validateSwitchModel(&req); err != nil {
 		return ModelImpact{}, err
 	}
-	tx, err := d.W.BeginTx(ctx, nil)
-	if err != nil {
-		return ModelImpact{}, err
-	}
-	defer tx.Rollback()
-
 	imp, old, err := switchModelImpact(ctx, tx, id, &req)
 	if err != nil {
 		return imp, err
@@ -969,7 +967,7 @@ UPDATE switch_members SET u_height = ? WHERE switch_id IN (SELECT id FROM switch
 	}); err != nil {
 		return imp, err
 	}
-	return imp, tx.Commit()
+	return imp, nil
 }
 
 func switchModelSnapshot(name string, portType *string, portRows, ports, u int) map[string]any {
