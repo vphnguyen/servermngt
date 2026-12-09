@@ -6,7 +6,7 @@
 
   /**
    * Sơ đồ lỗ cắm của mọi switch cùng cụm với switch `id` (switch chưa có cụm: chỉ nó), theo member:
-   * trống / đã cắm / không dùng. Port xếp thành "hàng port" của model (mặc định 2: chẵn trên, lẻ dưới).
+   * trống / đã cắm / không dùng. Port xếp thành "hàng port" của model (mặc định 2), xếp ngang trái → phải rồi xuống hàng.
    */
   let { id, user } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
@@ -167,7 +167,7 @@
         <div class="card">
           {#if s.memberCount > 1}<h3>Member {m}</h3>{/if}
           <div class="face">
-            <div class="grid" style:grid-template-rows="repeat({rowsN}, auto)">
+            <div class="grid" style:grid-template-columns="repeat({Math.max(1, Math.ceil(mp.length / rowsN))}, 64px)">
               {#each mp as p (p.id)}
                 {@const st = stateOf(p)}
                 <button
@@ -310,15 +310,15 @@
     border-color: var(--accent);
   }
 
-  /* Mặt switch: port xếp theo cột, mỗi cột <hàng port> lỗ (port 0 trên, 1 dưới…). Rộng thì cuộn ngang. */
+  /* Mặt switch: luôn <hàng port> hàng; port xếp ngang trái → phải rồi xuống hàng
+     (48 port, 2 hàng: 0…23 trên, 24…47 dưới). Rộng thì cuộn ngang. */
   .face {
     overflow-x: auto;
   }
 
   .grid {
     display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: 64px;
+    grid-auto-flow: row;
     gap: 4px;
     width: max-content;
   }
