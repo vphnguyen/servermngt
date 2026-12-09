@@ -57,6 +57,7 @@ func TestImportServersCreateUpdateAndRules(t *testing.T) {
 		{Row: 10, Serial: "SN-TOP", Model: "HLS-2P-4U", Room: "L03_01", Rack: "F1", U: "40"},
 	}}
 
+	data.AllowUpdate = true
 	res, err := domain.PreviewImport(ctx, d, importer, data)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +101,16 @@ func TestImportServersCreateUpdateAndRules(t *testing.T) {
 		t.Fatal("đã ghi một phần dù có lỗi")
 	}
 
+	// Không tick "Cho phép cập nhật": dòng 3 (SN-A đã có, đổi nhóm) là lỗi.
 	ok := domain.ImportData{Servers: data.Servers[:3]}
+	res, err = domain.PreviewImport(ctx, d, importer, ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := rowFor(t, res, "Server", 3); !hasErr(r, "Cho phép cập nhật") {
+		t.Errorf("không tick: dòng 3 phải lỗi trùng serial: %+v", r)
+	}
+	ok.AllowUpdate = true
 	res, err = domain.ApplyImport(ctx, d, importer, ok)
 	if err != nil || !res.Saved {
 		t.Fatalf("lưu: %v %+v", err, res)
@@ -124,27 +134,105 @@ func TestImportServersCreateUpdateAndRules(t *testing.T) {
 	}
 }
 
-func TestImportServerMoveRetiredModelBlocked(t *testing.T) {
+func TestImportServerMoveRestoreNeedAllowUpdate(t *testing.T) {
 	ctx := context.Background()
 	d := dbtest.New(t)
 	dbtest.Seed(t, d)
-	res, err := domain.PreviewImport(ctx, d, importer, domain.ImportData{Servers: []domain.ImportServer{
-		{Row: 2, Serial: "SN-A", Room: "L03_01", Rack: "F12", U: "20"},   // chuyển vị trí
-		{Row: 3, Serial: "SN-OLD", Room: "L03_01", Rack: "F12", U: "20"}, // khôi phục
+	data := domain.ImportData{Servers: []domain.ImportServer{
+		{Row: 2, Serial: "SN-A", Room: "L03_01", Rack: "F12", U: "20"},   // chuyển vị trí (U20–23)
+		{Row: 3, Serial: "SN-OLD", Room: "L03_01", Rack: "F12", U: "30"}, // khôi phục (U30–33)
 		{Row: 4, Serial: "SN-A", Model: "NO-POWER-1U"},                   // trùng serial (dòng 2)
 		{Row: 5, Serial: "TMP-L03_01.F1.U3", Model: "HLS-2P-4U"},         // đổi model
+		{Row: 6, Serial: "SN-OLD2", Room: "L03_01", Rack: "F12"},         // thiếu U
+	}}
+	res, err := domain.PreviewImport(ctx, d, importer, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []int{2, 3} {
+		if r := rowFor(t, res, "Server", row); !hasErr(r, "Cho phép cập nhật") {
+			t.Errorf("không tick: dòng %d phải lỗi: %+v", row, r)
+		}
+	}
+	if r := rowFor(t, res, "Server", 4); !hasErr(r, "trùng với dòng 2") {
+		t.Errorf("dòng 4: %+v", r)
+	}
+	if r := rowFor(t, res, "Server", 5); !hasErr(r, "Đổi model") {
+		t.Errorf("dòng 5: %+v", r)
+	}
+	if r := rowFor(t, res, "Server", 6); !hasErr(r, "cần đủ DC/Hall, Rack và U") {
+		t.Errorf("dòng 6: %+v", r)
+	}
+
+	// Tick: chuyển SN-A (quy tắc 6: xóa mọi IP, gỡ mọi dây) và khôi phục SN-OLD.
+	ok := domain.ImportData{Servers: data.Servers[:2], AllowUpdate: true}
+	res, err = domain.ApplyImport(ctx, d, importer, ok)
+	if err != nil || !res.Saved || res.Servers.Updated != 2 {
+		t.Fatalf("lưu: %v %+v", err, res)
+	}
+	if r := rowFor(t, res, "Server", 2); !strings.Contains(strings.Join(r.Changes, " "), "Xóa 2 IP") {
+		t.Errorf("dòng 2 phải báo xóa IP: %+v", r)
+	}
+	if n := count(t, d, `SELECT count(*) FROM servers WHERE serial = 'SN-A' AND rack_id = 2 AND u_start = 20`); n != 1 {
+		t.Error("chưa chuyển SN-A")
+	}
+	if n := count(t, d, `SELECT count(*) FROM ips WHERE server_id = 1`) + count(t, d, `SELECT count(*) FROM connections WHERE server_id = 1`); n != 0 {
+		t.Errorf("chuyển server phải xóa IP và dây, còn %d", n)
+	}
+	if n := count(t, d, `SELECT count(*) FROM servers WHERE serial = 'SN-OLD' AND rack_id = 2 AND u_start = 30 AND manual_status IS NULL`); n != 1 {
+		t.Error("chưa khôi phục SN-OLD")
+	}
+	if n := count(t, d, `SELECT count(*) FROM history WHERE action IN ('Chuyển server', 'Khôi phục server')`); n != 2 {
+		t.Errorf("lịch sử chuyển / khôi phục = %d, muốn 2", n)
+	}
+}
+
+func TestImportRenameAtSameLocation(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	// Serial mới, trùng đúng vị trí server TMP-L03_01.F1.U3 → đổi serial server đó.
+	data := domain.ImportData{Servers: []domain.ImportServer{
+		{Row: 2, Serial: "SN-REAL", Room: "L03_01", Rack: "F1", U: "3", Group: "HLS 5"},
+		{Row: 3, Serial: "SN-X", Model: "HLS-2P-4U", Room: "L03_01", Rack: "F12", U: "4"}, // trùng vị trí SN-A, khác model
+	}}
+	res, err := domain.PreviewImport(ctx, d, importer, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := rowFor(t, res, "Server", 2); !hasErr(r, "Cho phép cập nhật") || !hasErr(r, "TMP-L03_01.F1.U3 → SN-REAL") {
+		t.Errorf("không tick: dòng 2 phải lỗi trùng vị trí: %+v", r)
+	}
+	data.AllowUpdate = true
+	res, err = domain.PreviewImport(ctx, d, importer, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := rowFor(t, res, "Server", 3); r.Action != domain.ImportUpdate {
+		t.Errorf("dòng 3 (cùng model HLS-2P-4U với SN-A) phải đổi serial: %+v", r)
+	}
+
+	ok := domain.ImportData{Servers: data.Servers[:1], AllowUpdate: true}
+	res, err = domain.ApplyImport(ctx, d, importer, ok)
+	if err != nil || res.Servers.Updated != 1 {
+		t.Fatalf("lưu: %v %+v", err, res)
+	}
+	if n := count(t, d, `SELECT count(*) FROM servers WHERE id = 2 AND serial = 'SN-REAL' AND serial_is_temp = 0 AND group_name = 'HLS 5'`); n != 1 {
+		t.Error("chưa đổi serial server ở L03_01.F1.U3")
+	}
+	if n := count(t, d, `SELECT count(*) FROM history WHERE object_id = 2 AND action = 'Đổi serial (import Excel)'`); n != 1 {
+		t.Error("thiếu lịch sử đổi serial")
+	}
+
+	// Trùng vị trí nhưng khác model → lỗi kể cả khi tick.
+	res, err = domain.PreviewImport(ctx, d, importer, domain.ImportData{AllowUpdate: true, Servers: []domain.ImportServer{
+		{Row: 2, Serial: "SN-Y", Model: "NO-POWER-1U", Room: "L03_01", Rack: "F12", U: "4"},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := rowFor(t, res, "Server", 2); !hasErr(r, "Chuyển vị trí") {
-		t.Errorf("dòng 2: %+v", r)
-	}
-	if r := rowFor(t, res, "Server", 3); !hasErr(r, "thu hồi") {
-		t.Errorf("dòng 3: %+v", r)
-	}
-	if r := rowFor(t, res, "Server", 5); !hasErr(r, "Đổi model") {
-		t.Errorf("dòng 5: %+v", r)
+	if r := rowFor(t, res, "Server", 2); !hasErr(r, "khác model") {
+		t.Errorf("khác model phải lỗi: %+v", r)
 	}
 }
 
@@ -220,7 +308,7 @@ func TestHistoryAndOverview(t *testing.T) {
 	ctx := context.Background()
 	d := dbtest.New(t)
 	dbtest.Seed(t, d)
-	if _, err := domain.ApplyImport(ctx, d, importer, domain.ImportData{Servers: []domain.ImportServer{
+	if _, err := domain.ApplyImport(ctx, d, importer, domain.ImportData{AllowUpdate: true, Servers: []domain.ImportServer{
 		{Row: 2, Serial: "SN-A", Group: "G-X"},
 	}}); err != nil {
 		t.Fatal(err)

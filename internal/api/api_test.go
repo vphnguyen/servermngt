@@ -327,3 +327,18 @@ func TestUploadContentTypeGuard(t *testing.T) {
 		t.Fatalf("Vận hành không được restore, được %d", res.StatusCode)
 	}
 }
+
+func TestHistoryDeleteAdminOnlyAndIssueCreate(t *testing.T) {
+	srv := newServer(t)
+	op := login(t, srv.URL, "vh")
+	admin := login(t, srv.URL, "qt")
+	if code, _ := do(t, op, "POST", srv.URL+"/api/history/delete", "application/json", `{"all":true}`); code != http.StatusForbidden {
+		t.Errorf("Vận hành xóa lịch sử: %d, muốn 403", code)
+	}
+	if code, body := do(t, op, "POST", srv.URL+"/api/issues", "application/json", `{"kind":"Server","target":"SN-A","detail":"Sai nhãn"}`); code != http.StatusCreated {
+		t.Fatalf("Vận hành thêm mục cần xử lý: %d %s", code, body)
+	}
+	if code, body := do(t, admin, "POST", srv.URL+"/api/history/delete?type=issue", "application/json", `{"all":true}`); code != http.StatusOK || !strings.Contains(body, `"deleted":1`) {
+		t.Fatalf("Quản trị xóa lịch sử theo bộ lọc: %d %s", code, body)
+	}
+}

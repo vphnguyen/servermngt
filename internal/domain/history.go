@@ -3,6 +3,9 @@ package domain
 import (
 	"context"
 	"strings"
+
+	"github.com/vphnguyen/servermngt/internal/audit"
+	"github.com/vphnguyen/servermngt/internal/db"
 )
 
 // ObjectTypeLabels: tên hiển thị của object_type trong bảng history.
@@ -24,6 +27,7 @@ var ObjectTypeLabels = map[string]string{
 	"import":       "Import Excel",
 	"issue":        "Cần chuẩn hóa",
 	"settings":     "Cài đặt",
+	"history":      "Lịch sử",
 }
 
 // HistoryEntry là một dòng trong màn lịch sử toàn hệ thống.
@@ -74,6 +78,20 @@ func ListHistory(ctx context.Context, q Querier, f HistoryFilter) (HistoryPage, 
 	if f.Limit <= 0 || f.Limit > 500 {
 		f.Limit = 100
 	}
+	where, args := historyWhere(f)
+	sqlText := `SELECT h.id, h.at, h.actor, h.action, h.old_value, h.new_value, h.object_type, h.object_id,
+       coalesce(` + historyLabelSQL + `, '')
+  FROM history h`
+	if len(where) > 0 {
+		sqlText += " WHERE " + strings.Join(where, " AND ")
+	}
+	sqlText += " ORDER BY h.id DESC LIMIT ?"
+	args = append(args, f.Limit+1)
+	return listHistory(ctx, q, f, sqlText, args)
+}
+
+// historyWhere dựng điều kiện lọc (bảng history bí danh h) từ bộ lọc.
+func historyWhere(f HistoryFilter) ([]string, []any) {
 	var where []string
 	var args []any
 	if f.ObjectType != "" {
@@ -102,15 +120,10 @@ func ListHistory(ctx context.Context, q Querier, f HistoryFilter) (HistoryPage, 
 		lw := strings.ToLower(w)
 		args = append(args, lw, lw, lw, lw)
 	}
-	sqlText := `SELECT h.id, h.at, h.actor, h.action, h.old_value, h.new_value, h.object_type, h.object_id,
-       coalesce(` + historyLabelSQL + `, '')
-  FROM history h`
-	if len(where) > 0 {
-		sqlText += " WHERE " + strings.Join(where, " AND ")
-	}
-	sqlText += " ORDER BY h.id DESC LIMIT ?"
-	args = append(args, f.Limit+1)
+	return where, args
+}
 
+func listHistory(ctx context.Context, q Querier, f HistoryFilter, sqlText string, args []any) (HistoryPage, error) {
 	rows, err := q.QueryContext(ctx, sqlText, args...)
 	if err != nil {
 		return HistoryPage{}, err
@@ -146,4 +159,78 @@ func ListHistory(ctx context.Context, q Querier, f HistoryFilter) (HistoryPage, 
 		page.Actors = append(page.Actors, a)
 	}
 	return page, ar.Err()
+}
+
+// HistoryDelete chọn các dòng lịch sử cần xóa: IDs (tick từng dòng) hoặc All = mọi dòng khớp Filter
+// (bộ lọc rỗng = toàn bộ lịch sử).
+type HistoryDelete struct {
+	IDs    []int64
+	All    bool
+	Filter HistoryFilter
+}
+
+// MaxHistoryDeleteIDs giới hạn số dòng tick trong một lần xóa.
+const MaxHistoryDeleteIDs = 5000
+
+// DeleteHistory xóa lịch sử (chỉ Quản trị, kiểm ở API). Sau khi xóa ghi một dòng "Xóa lịch sử"
+// (ai, lúc nào, bao nhiêu dòng, theo bộ lọc nào) trong cùng transaction, nên lịch sử không bao giờ trống hẳn.
+func DeleteHistory(ctx context.Context, d *db.DB, actor audit.Actor, req HistoryDelete) (int64, error) {
+	var where []string
+	var args []any
+	detail := map[string]any{}
+	switch {
+	case req.All:
+		f := req.Filter
+		f.BeforeID, f.Limit = 0, 0
+		where, args = historyWhere(f)
+		if len(where) == 0 {
+			detail["phạm vi"] = "toàn bộ lịch sử"
+		} else {
+			detail["phạm vi"] = "theo bộ lọc"
+			for k, v := range map[string]string{"đối tượng": ObjectTypeLabels[f.ObjectType], "người làm": f.Actor,
+				"từ": f.From, "đến": f.To, "tìm": f.Query} {
+				if v != "" {
+					detail[k] = v
+				}
+			}
+		}
+	case len(req.IDs) == 0:
+		return 0, ruleErr("Chưa chọn dòng lịch sử nào")
+	case len(req.IDs) > MaxHistoryDeleteIDs:
+		return 0, ruleErr("Mỗi lần xóa tối đa %d dòng đã chọn; dùng \"Xóa tất cả\" theo bộ lọc nếu cần xóa nhiều hơn", MaxHistoryDeleteIDs)
+	default:
+		marks := make([]string, len(req.IDs))
+		for i, id := range req.IDs {
+			marks[i] = "?"
+			args = append(args, id)
+		}
+		where = []string{"h.id IN (" + strings.Join(marks, ",") + ")"}
+		detail["phạm vi"] = "các dòng đã chọn"
+	}
+	tx, err := d.W.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	sqlText := `DELETE FROM history WHERE id IN (SELECT h.id FROM history h`
+	if len(where) > 0 {
+		sqlText += " WHERE " + strings.Join(where, " AND ")
+	}
+	sqlText += ")"
+	res, err := tx.ExecContext(ctx, sqlText, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, ruleErr("Không có dòng lịch sử nào để xóa (có thể đã bị xóa, hãy tải lại trang)")
+	}
+	detail["số dòng"] = n
+	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "history", Action: "Xóa lịch sử", New: detail}); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
 }

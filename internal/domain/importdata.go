@@ -59,15 +59,15 @@ func LinkText(link string, cluster *string) string {
 
 // ImportServer là một dòng của sheet Server (giá trị thô, đã trim).
 type ImportServer struct {
-	Row    int    `json:"row"`
-	Serial string `json:"serial"`
-	Model  string `json:"model"`
+	Row      int    `json:"row"`
+	Serial   string `json:"serial"`
+	Model    string `json:"model"`
 	Group    string `json:"group"`
 	Function string `json:"function"`
 	Note     string `json:"note"`
 	Room     string `json:"room"` // DC/Hall
-	Rack   string `json:"rack"`
-	U      string `json:"u"` // U bắt đầu
+	Rack     string `json:"rack"`
+	U        string `json:"u"` // U bắt đầu
 }
 
 // ImportRange là một dòng của sheet Range (giá trị thô, đã trim).
@@ -92,7 +92,14 @@ type ImportRange struct {
 type ImportData struct {
 	Servers []ImportServer
 	Ranges  []ImportRange
+	// AllowUpdate: người dùng đã tick "Cho phép cập nhật server đã có". Tắt thì dòng Server trùng serial
+	// (có thay đổi) hoặc trùng vị trí server đang có đều là lỗi. Bật thì trùng serial → cập nhật (kể cả chuyển
+	// vị trí / khôi phục, quy tắc 6, 7); trùng đúng vị trí (DC/Hall + Rack + U bắt đầu) → đổi serial server ở đó.
+	AllowUpdate bool
 }
+
+// AllowUpdateHint nhắc ô tick trên màn nhập Excel, dùng trong lời báo lỗi.
+const AllowUpdateHint = "tick \"Cho phép cập nhật server đã có\" để cập nhật"
 
 // Hành động của một dòng import.
 const (
@@ -200,7 +207,7 @@ func runImport(ctx context.Context, d *db.DB, actor audit.Actor, data ImportData
 	if err != nil {
 		return res, err
 	}
-	imp := &importer{ctx: ctx, tx: tx, actor: actor, res: &res, suffix: src.suffix}
+	imp := &importer{ctx: ctx, tx: tx, actor: actor, res: &res, suffix: src.suffix, allowUpdate: data.AllowUpdate}
 	// Range trước: server không phụ thuộc range, nhưng giữ thứ tự cố định cho dễ đọc.
 	if err := imp.ranges(data.Ranges); err != nil {
 		return res, err
@@ -253,6 +260,8 @@ type importer struct {
 	actor  audit.Actor
 	res    *ImportResult
 	suffix string // " (import Excel)" hoặc "" khi sửa trên web
+	// allowUpdate: xem ImportData.AllowUpdate
+	allowUpdate bool
 }
 
 func (im *importer) add(r ImportRowResult) {
@@ -397,6 +406,13 @@ SELECT s.id, s.serial, m.name, s.group_name, s.function_name, s.note, s.rack_id,
 			Scan(&id, &serial, &model, &group, &fn, &note, &rackID, &uStart, &manual, &roomCode, &rackCode)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
+			done, err := im.renameAt(in, &r, racks, &units)
+			if err != nil {
+				return err
+			}
+			if done {
+				continue
+			}
 			if err := im.createServer(in, &r, models, racks, &units); err != nil {
 				return err
 			}
@@ -405,19 +421,20 @@ SELECT s.id, s.serial, m.name, s.group_name, s.function_name, s.note, s.rack_id,
 		default:
 			r.Key = serial
 			retired := !rackID.Valid || manual.String == StatusRetired
-			// Model và vị trí: chỉ chấp nhận khi trùng giá trị hiện có.
+			// Model: chỉ chấp nhận khi trùng giá trị hiện có (đổi model ảnh hưởng mọi server cùng model, quy tắc 8).
 			if in.Model != "" && !strings.EqualFold(in.Model, model) {
 				r.Errors = append(r.Errors, fmt.Sprintf("Đổi model (%s → %s) không làm qua import: dùng \"Đổi hàng loạt\" ở màn Server để xem tác động", model, in.Model))
 			}
+			// Vị trí khác hiện tại → chuyển server (hoặc khôi phục nếu đã thu hồi), chỉ khi được phép cập nhật.
+			var move *Placement
 			if in.Room != "" || in.Rack != "" || in.U != "" {
 				same := !retired && strings.EqualFold(in.Room, roomCode.String) && strings.EqualFold(in.Rack, rackCode.String) &&
 					in.U == strconv.FormatInt(uStart.Int64, 10)
 				if !same {
-					if retired {
-						r.Errors = append(r.Errors, "Server đã thu hồi: khôi phục (khai báo lại vị trí) không làm qua import, để trống cột vị trí")
-					} else {
-						r.Errors = append(r.Errors, fmt.Sprintf("Chuyển vị trí (%s.%s.U%d) không làm qua import: để trống hoặc giữ đúng vị trí hiện tại",
-							roomCode.String, rackCode.String, uStart.Int64))
+					p, errs := importPlacement(in, racks)
+					r.Errors = append(r.Errors, errs...)
+					if len(errs) == 0 {
+						move = &p
 					}
 				}
 			}
@@ -428,7 +445,7 @@ SELECT s.id, s.serial, m.name, s.group_name, s.function_name, s.note, s.rack_id,
 				im.add(r)
 				continue
 			}
-			if !gc && !fc && !nc {
+			if !gc && !fc && !nc && move == nil {
 				r.Action = ImportUnchanged
 				im.add(r)
 				continue
@@ -446,18 +463,176 @@ SELECT s.id, s.serial, m.name, s.group_name, s.function_name, s.note, s.rack_id,
 				r.Changes = append(r.Changes, change("Ghi chú", note.String, newNote))
 				oldV["ghi chú"], newV["ghi chú"] = note.String, newNote
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE servers SET group_name = ?, function_name = ?, note = ? WHERE id = ?`,
-				nullStr(newGroup), nullStr(newFn), nullStr(newNote), id); err != nil {
-				return err
+			if !im.allowUpdate {
+				what := r.Changes
+				if move != nil {
+					what = append([]string{"đổi vị trí"}, what...)
+				}
+				r.Errors = append(r.Errors, fmt.Sprintf("Serial %s đã có trong hệ thống (%s): %s", serial, strings.Join(what, "; "), AllowUpdateHint))
+				r.Changes = nil
+				im.add(r)
+				continue
 			}
-			if err := im.record("server", id, "Sửa"+im.suffix, oldV, newV); err != nil {
-				return err
+			if move != nil {
+				imp := newPlaceImpact()
+				var err error
+				if retired {
+					err = restoreServer(ctx, tx, im.actor, id, *move, &imp)
+				} else {
+					err = moveServer(ctx, tx, im.actor, id, *move, &imp)
+				}
+				var re *RuleError
+				switch {
+				case errors.As(err, &re):
+					r.Errors = append(r.Errors, re.Msg)
+				case err != nil:
+					return err
+				}
+				r.Errors = append(r.Errors, imp.Blocks...)
+				if len(r.Errors) > 0 {
+					r.Changes = nil
+					im.add(r)
+					continue
+				}
+				moved := []string{change("Vị trí", imp.From, imp.To)}
+				if retired {
+					moved = []string{"Khôi phục server thu hồi tại " + imp.To + " (khai báo lại dây, IP sau)"}
+				}
+				if n := len(imp.IPsDeleted); n > 0 {
+					moved = append(moved, fmt.Sprintf("Xóa %d IP: %s", n, strings.Join(imp.IPsDeleted, ", ")))
+				}
+				if n := len(imp.CablesRemoved); n > 0 {
+					moved = append(moved, fmt.Sprintf("Gỡ %d dây", n))
+				}
+				r.Changes = append(moved, r.Changes...)
+				// Vị trí đã đổi trong transaction → các dòng sau kiểm tra chồng U theo vị trí mới.
+				if units, err = loadUnitItems(ctx, tx); err != nil {
+					return err
+				}
+			}
+			if gc || fc || nc {
+				if _, err := tx.ExecContext(ctx, `UPDATE servers SET group_name = ?, function_name = ?, note = ? WHERE id = ?`,
+					nullStr(newGroup), nullStr(newFn), nullStr(newNote), id); err != nil {
+					return err
+				}
+				if err := im.record("server", id, "Sửa"+im.suffix, oldV, newV); err != nil {
+					return err
+				}
 			}
 			r.Action = ImportUpdate
 			im.add(r)
 		}
 	}
 	return nil
+}
+
+// importPlacement đọc DC/Hall + Rack + U bắt đầu của một dòng thành vị trí đích.
+func importPlacement(in ImportServer, racks map[string]rackRef) (Placement, []string) {
+	if in.Room == "" || in.Rack == "" || in.U == "" {
+		return Placement{}, []string{"Đổi vị trí: cần đủ DC/Hall, Rack và U bắt đầu (hoặc để trống cả ba để giữ nguyên)"}
+	}
+	var errs []string
+	rack, ok := racks[strings.ToLower(in.Room+"."+in.Rack)]
+	if !ok {
+		errs = append(errs, fmt.Sprintf("Rack %s.%s không tồn tại", in.Room, in.Rack))
+	}
+	u, err := strconv.Atoi(in.U)
+	if err != nil || u < 1 {
+		errs = append(errs, fmt.Sprintf("U bắt đầu phải là số nguyên ≥ 1, đang là %q", in.U))
+	}
+	return Placement{RackID: rack.id, UStart: u}, errs
+}
+
+// serverAtRow là server đang hoạt động bắt đầu đúng tại vị trí của một dòng import.
+type serverAtRow struct {
+	id                 int64
+	serial, model, loc string
+	group, fn, note    sql.NullString
+}
+
+// serverAt tìm server đang hoạt động bắt đầu đúng tại DC/Hall + Rack + U của dòng (trùng vị trí).
+func (im *importer) serverAt(in ImportServer, racks map[string]rackRef) (serverAtRow, bool, error) {
+	var s serverAtRow
+	if in.Room == "" || in.Rack == "" || in.U == "" {
+		return s, false, nil
+	}
+	rack, ok := racks[strings.ToLower(in.Room+"."+in.Rack)]
+	u, errU := strconv.Atoi(in.U)
+	if !ok || errU != nil || u < 1 {
+		return s, false, nil
+	}
+	var h int
+	err := im.tx.QueryRowContext(im.ctx, `
+SELECT s.id, s.serial, m.name, m.u_height, s.group_name, s.function_name, s.note
+  FROM servers s JOIN server_models m ON m.id = s.model_id
+ WHERE s.rack_id = ? AND s.u_start = ? AND coalesce(s.manual_status, '') <> ?`, rack.id, u, StatusRetired).
+		Scan(&s.id, &s.serial, &s.model, &h, &s.group, &s.fn, &s.note)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s, false, nil
+	}
+	if err != nil {
+		return s, false, err
+	}
+	parts := strings.SplitN(rack.label, ".", 2)
+	s.loc = FormatLocation(parts[0], parts[1], u, h)
+	return s, true, nil
+}
+
+// renameAt xử lý dòng có serial mới nhưng trùng đúng vị trí server đang có: được phép cập nhật thì đổi serial
+// server đó (ví dụ TMP-... → serial thật) và cập nhật nhóm / function / ghi chú; không thì báo lỗi.
+// done = false: không có server nào ở đúng vị trí, xử lý như server mới.
+func (im *importer) renameAt(in ImportServer, r *ImportRowResult, racks map[string]rackRef, units *[]UnitItem) (bool, error) {
+	cur, found, err := im.serverAt(in, racks)
+	if err != nil || !found {
+		return false, err
+	}
+	if strings.EqualFold(in.Serial, ClearMark) {
+		r.Errors = append(r.Errors, "Serial không hợp lệ")
+	}
+	if in.Model != "" && !strings.EqualFold(in.Model, cur.model) {
+		r.Errors = append(r.Errors, fmt.Sprintf("%s đang có server %s model %s, khác model %s trong file", cur.loc, cur.serial, cur.model, in.Model))
+	}
+	if len(r.Errors) == 0 && !im.allowUpdate {
+		r.Errors = append(r.Errors, fmt.Sprintf("%s đang có server %s: %s (đổi serial %s → %s)", cur.loc, cur.serial, AllowUpdateHint, cur.serial, in.Serial))
+	}
+	if len(r.Errors) > 0 {
+		im.add(*r)
+		return true, nil
+	}
+	newGroup, gc := textField(in.Group, cur.group.String)
+	newFn, fc := textField(in.Function, cur.fn.String)
+	newNote, nc := textField(in.Note, cur.note.String)
+	oldV := map[string]any{"serial": cur.serial}
+	newV := map[string]any{"serial": in.Serial}
+	r.Changes = append(r.Changes, change("Serial", cur.serial, in.Serial)+" tại "+cur.loc)
+	if gc {
+		r.Changes = append(r.Changes, change("Nhóm", cur.group.String, newGroup))
+		oldV["nhóm"], newV["nhóm"] = cur.group.String, newGroup
+	}
+	if fc {
+		r.Changes = append(r.Changes, change("Function", cur.fn.String, newFn))
+		oldV["function"], newV["function"] = cur.fn.String, newFn
+	}
+	if nc {
+		r.Changes = append(r.Changes, change("Ghi chú", cur.note.String, newNote))
+		oldV["ghi chú"], newV["ghi chú"] = cur.note.String, newNote
+	}
+	isTemp := strings.HasPrefix(strings.ToUpper(in.Serial), "TMP-")
+	if _, err := im.tx.ExecContext(im.ctx, `UPDATE servers SET serial = ?, serial_is_temp = ?, group_name = ?, function_name = ?, note = ? WHERE id = ?`,
+		in.Serial, isTemp, nullStr(newGroup), nullStr(newFn), nullStr(newNote), cur.id); err != nil {
+		return false, err
+	}
+	if err := im.record("server", cur.id, "Đổi serial"+im.suffix, oldV, newV); err != nil {
+		return false, err
+	}
+	for i := range *units {
+		if (*units)[i].Kind == "server" && (*units)[i].ID == cur.id {
+			(*units)[i].Label = in.Serial
+		}
+	}
+	r.Action = ImportUpdate
+	im.add(*r)
+	return true, nil
 }
 
 func (im *importer) createServer(in ImportServer, r *ImportRowResult, models map[string]struct {

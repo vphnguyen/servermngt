@@ -1,7 +1,11 @@
 <script>
   import { onMount } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api.js';
   import { formatChange, formatTime } from '../lib/text.js';
+
+  /** `isAdmin`: Quản trị được tick chọn và xóa lịch sử (server kiểm lại quyền). */
+  let { isAdmin = false } = $props();
 
   // Khớp domain.ObjectTypeLabels.
   const TYPES = [
@@ -20,7 +24,9 @@
     ['user', 'Người dùng'],
     ['backup', 'Backup'],
     ['import', 'Import Excel'],
+    ['issue', 'Cần chuẩn hóa'],
     ['settings', 'Cài đặt'],
+    ['history', 'Lịch sử'],
   ];
   const TYPE_LABEL = Object.fromEntries(TYPES);
 
@@ -52,6 +58,7 @@
 
   async function load() {
     loading = true;
+    selected.clear();
     try {
       const page = await api(`/api/history?${params(0)}`);
       items = page.items;
@@ -93,6 +100,53 @@
   }
 
   const filtered = $derived(Boolean(type || actor || from || to || query.trim()));
+
+  // ---------- Xóa lịch sử (Quản trị) ----------
+  const selected = new SvelteSet();
+  let deleting = $state(false);
+  let notice = $state('');
+  const allSelected = $derived(items.length > 0 && items.every((h) => selected.has(h.id)));
+
+  function toggleAll(on) {
+    for (const h of items) {
+      if (on) selected.add(h.id);
+      else selected.delete(h.id);
+    }
+  }
+
+  function toggle(id, on) {
+    if (on) selected.add(id);
+    else selected.delete(id);
+  }
+
+  async function remove(body, question) {
+    if (!confirm(question)) return;
+    deleting = true;
+    notice = '';
+    try {
+      const res = await api(`/api/history/delete?${params(0)}`, { method: 'POST', body });
+      notice = `Đã xóa ${res.deleted} dòng lịch sử (đã ghi lại một dòng "Xóa lịch sử").`;
+      await load();
+    } catch (err) {
+      error = err.message;
+    } finally {
+      deleting = false;
+    }
+  }
+
+  function deleteSelected() {
+    const ids = [...selected];
+    remove({ ids }, `Xóa ${ids.length} dòng lịch sử đã chọn? Không khôi phục được (trừ khi restore backup).`);
+  }
+
+  function clearAll() {
+    remove(
+      { all: true },
+      filtered
+        ? 'Xóa TẤT CẢ dòng lịch sử khớp bộ lọc đang chọn (kể cả các dòng chưa tải)? Không khôi phục được (trừ khi restore backup).'
+        : 'Xóa TOÀN BỘ lịch sử? Không khôi phục được (trừ khi restore backup).',
+    );
+  }
 </script>
 
 <div class="toolbar">
@@ -116,8 +170,19 @@
   <label class="date">đến <input type="date" bind:value={to} onchange={load} /></label>
   {#if filtered}<button onclick={reset}>Bỏ lọc</button>{/if}
   <span class="count">{items.length}{next ? '+' : ''} dòng</span>
+  {#if isAdmin}
+    <span class="admin-actions">
+      <button class="danger" disabled={deleting || selected.size === 0} onclick={deleteSelected}>
+        Xóa đã chọn ({selected.size})
+      </button>
+      <button class="danger" disabled={deleting || items.length === 0} onclick={clearAll}>
+        {filtered ? 'Xóa tất cả (theo bộ lọc)' : 'Xóa tất cả'}
+      </button>
+    </span>
+  {/if}
 </div>
 
+{#if notice}<div class="ok-box" role="status">{notice}</div>{/if}
 {#if error}
   <div class="error-box" role="alert">{error}</div>
 {:else}
@@ -125,6 +190,18 @@
     <table>
       <thead>
         <tr>
+          {#if isAdmin}
+            <th class="pick">
+              <input
+                type="checkbox"
+                aria-label="Chọn tất cả dòng đang hiện"
+                title="Chọn tất cả dòng đang hiện"
+                checked={allSelected}
+                disabled={items.length === 0}
+                onchange={(e) => toggleAll(e.currentTarget.checked)}
+              />
+            </th>
+          {/if}
           <th>Thời gian</th>
           <th>Người làm</th>
           <th>Đối tượng</th>
@@ -135,12 +212,22 @@
       </thead>
       <tbody>
         {#if loading}
-          <tr><td colspan="6" class="empty">Đang tải…</td></tr>
+          <tr><td colspan={isAdmin ? 7 : 6} class="empty">Đang tải…</td></tr>
         {:else if items.length === 0}
-          <tr><td colspan="6" class="empty">Không có thao tác nào khớp bộ lọc</td></tr>
+          <tr><td colspan={isAdmin ? 7 : 6} class="empty">Không có thao tác nào khớp bộ lọc</td></tr>
         {:else}
           {#each items as h (h.id)}
-            <tr>
+            <tr class:picked={selected.has(h.id)}>
+              {#if isAdmin}
+                <td class="pick">
+                  <input
+                    type="checkbox"
+                    aria-label="Chọn dòng"
+                    checked={selected.has(h.id)}
+                    onchange={(e) => toggle(h.id, e.currentTarget.checked)}
+                  />
+                </td>
+              {/if}
               <td class="time">{formatTime(h.at)}</td>
               <td>{h.actor}</td>
               <td>
@@ -179,6 +266,34 @@
 
   .time {
     font-variant-numeric: tabular-nums;
+  }
+
+  .ok-box {
+    background: var(--accent-soft);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    margin-bottom: 12px;
+  }
+
+  button.danger:not(:disabled) {
+    color: var(--danger);
+    border-color: var(--danger);
+  }
+
+  .admin-actions {
+    display: inline-flex;
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  th.pick,
+  td.pick {
+    width: 28px;
+    text-align: center;
+  }
+
+  tr.picked td {
+    background: var(--accent-soft, rgba(0, 120, 255, 0.08));
   }
 
   td.wrap {

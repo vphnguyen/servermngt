@@ -24,6 +24,7 @@ import (
 func (a *API) registerAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/overview", a.require(auth.RoleViewer, a.overview))
 	mux.Handle("GET /api/history", a.require(auth.RoleViewer, a.history))
+	mux.Handle("POST /api/history/delete", a.require(auth.RoleAdmin, a.deleteHistory))
 
 	mux.Handle("GET /api/users", a.require(auth.RoleAdmin, a.users))
 	mux.Handle("POST /api/users", a.require(auth.RoleAdmin, a.createUser))
@@ -58,6 +59,42 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) history(w http.ResponseWriter, r *http.Request) {
+	f, ok := historyFilter(w, r)
+	if !ok {
+		return
+	}
+	page, err := domain.ListHistory(r.Context(), a.DB.R, f)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// deleteHistory xóa lịch sử (Quản trị): body {ids} = các dòng đã tick, hoặc {all: true} = mọi dòng
+// khớp bộ lọc trên query string (cùng tham số với GET /api/history).
+func (a *API) deleteHistory(w http.ResponseWriter, r *http.Request) {
+	f, ok := historyFilter(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		IDs []int64 `json:"ids"`
+		All bool    `json:"all"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	n, err := domain.DeleteHistory(r.Context(), a.DB, actorOf(r), domain.HistoryDelete{IDs: body.IDs, All: body.All, Filter: f})
+	if err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"deleted": n})
+}
+
+// historyFilter đọc bộ lọc lịch sử từ query string.
+func historyFilter(w http.ResponseWriter, r *http.Request) (domain.HistoryFilter, bool) {
 	q := r.URL.Query()
 	f := domain.HistoryFilter{
 		ObjectType: q.Get("type"),
@@ -81,18 +118,13 @@ func (a *API) history(w http.ResponseWriter, r *http.Request) {
 		day, err := time.ParseInLocation("2006-01-02", p.val, loc)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "Ngày phải dạng YYYY-MM-DD")
-			return
+			return f, false
 		}
 		*p.dst = day.Add(p.plus).UTC().Format("2006-01-02 15:04:05")
 	}
 	f.BeforeID, _ = strconv.ParseInt(q.Get("before"), 10, 64)
 	f.Limit, _ = strconv.Atoi(q.Get("limit"))
-	page, err := domain.ListHistory(r.Context(), a.DB.R, f)
-	if err != nil {
-		a.internal(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, page)
+	return f, true
 }
 
 // ---------- Người dùng ----------
@@ -215,8 +247,9 @@ func (a *API) importTemplate(w http.ResponseWriter, r *http.Request) {
 // readImport đọc {fileName, data: base64} (JSON để giữ lớp chống CSRF) và parse file Excel.
 func (a *API) readImport(w http.ResponseWriter, r *http.Request) (domain.ImportData, bool) {
 	var body struct {
-		FileName string `json:"fileName"`
-		Data     string `json:"data"`
+		FileName    string `json:"fileName"`
+		Data        string `json:"data"`
+		AllowUpdate bool   `json:"allowUpdate"` // ô tick "Cho phép cập nhật server đã có"
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, xlsx.MaxUploadBytes*4/3+4096)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -241,6 +274,7 @@ func (a *API) readImport(w http.ResponseWriter, r *http.Request) (domain.ImportD
 		}
 		return domain.ImportData{}, false
 	}
+	data.AllowUpdate = body.AllowUpdate
 	u, _ := UserFrom(r.Context())
 	if len(data.Ranges) > 0 && !u.Role.AtLeast(auth.RoleAdmin) {
 		writeError(w, http.StatusForbidden, "Sheet Range có dữ liệu: cần quyền Quản trị. Xóa các dòng ở sheet Range nếu chỉ nhập server")

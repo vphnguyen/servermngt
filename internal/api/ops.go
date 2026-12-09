@@ -30,7 +30,21 @@ func (a *API) registerOps(mux *http.ServeMux) {
 	mux.Handle("GET /api/ranges/{id}/ips", a.require(auth.RoleViewer, a.rangeIPs))
 
 	mux.Handle("GET /api/issues", a.require(auth.RoleViewer, a.issues))
+	mux.Handle("POST /api/issues", a.require(auth.RoleOperator, a.createIssue))
 	mux.Handle("PUT /api/issues/{id}", a.require(auth.RoleOperator, a.resolveIssue))
+}
+
+func (a *API) createIssue(w http.ResponseWriter, r *http.Request) {
+	var body domain.IssueCreate
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	it, err := domain.CreateIssue(r.Context(), a.DB, actorOf(r), body)
+	if err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, it)
 }
 
 func (a *API) previewCreateServer(w http.ResponseWriter, r *http.Request) {

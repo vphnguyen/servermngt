@@ -15,6 +15,26 @@
   let error = $state('');
   let saved = $state(null);
   let onlyProblems = $state(false);
+  // Tick: server trùng serial → cập nhật (kể cả chuyển vị trí / khôi phục); serial mới trùng đúng vị trí → đổi serial.
+  let allowUpdate = $state(false);
+
+  function payload() {
+    return { fileName: file.name, data: file.data, allowUpdate };
+  }
+
+  async function preview() {
+    busy = true;
+    error = '';
+    saved = null;
+    try {
+      result = await api('/api/import/preview', { method: 'POST', body: payload() });
+      onlyProblems = result.servers.errors + result.ranges.errors > 0;
+    } catch (err) {
+      error = err.message;
+    } finally {
+      busy = false;
+    }
+  }
 
   const ACTION_CLASS = { Thêm: 'accent', 'Cập nhật': 'warn', Lỗi: 'danger' };
   const totalErrors = $derived(result ? result.servers.errors + result.ranges.errors : 0);
@@ -50,7 +70,7 @@
     busy = true;
     try {
       file = { name: f.name, data: await readBase64(f) };
-      result = await api('/api/import/preview', { method: 'POST', body: { fileName: file.name, data: file.data } });
+      result = await api('/api/import/preview', { method: 'POST', body: payload() });
       onlyProblems = result.servers.errors + result.ranges.errors > 0;
     } catch (err) {
       error = err.message;
@@ -64,7 +84,7 @@
     busy = true;
     error = '';
     try {
-      saved = await api('/api/import', { method: 'POST', body: { fileName: file.name, data: file.data } });
+      saved = await api('/api/import', { method: 'POST', body: payload() });
       result = saved;
       onSaved?.(saved);
     } catch (err) {
@@ -103,6 +123,16 @@
     </li>
     <li>Xem trước kết quả bên dưới rồi bấm Lưu. Còn dòng lỗi thì không lưu gì.</li>
   </ol>
+  <label class="check allow">
+    <input type="checkbox" bind:checked={allowUpdate} onchange={() => file && !saved && preview()} disabled={busy} />
+    <span>
+      <b>Cho phép cập nhật server đã có</b>
+      <span class="muted small">
+        — trùng serial: cập nhật nhóm / function / ghi chú, vị trí khác thì chuyển server (xóa mọi IP, gỡ mọi dây) hoặc khôi phục server thu hồi;
+        serial mới nhưng trùng đúng DC/Hall + Rack + U bắt đầu: đổi serial server đang ở đó. Không tick thì các dòng này báo lỗi.
+      </span>
+    </span>
+  </label>
   {#if !isAdmin}
     <p class="muted small">Bạn chỉ nhập được sheet Server. Sheet Range cần quyền Quản trị (để trống sheet Range).</p>
   {/if}
@@ -212,6 +242,16 @@
 
   .small {
     font-size: 12px;
+  }
+
+  .check.allow {
+    display: flex;
+    align-items: flex-start;
+    margin: 0 0 12px;
+  }
+
+  .check.allow input {
+    margin-top: 3px;
   }
 
   .sum {

@@ -100,7 +100,7 @@
     {#if page === 'overview'}
       <Overview {user} />
     {:else if page === 'history'}
-      <History />
+      <History isAdmin={user.role === 'Quản trị'} />
     {:else if page === 'switch'}
       {#if route.id}
         {#key route.id}<SwitchPorts id={route.id} {user} />{/key}

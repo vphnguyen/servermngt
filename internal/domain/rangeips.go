@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/vphnguyen/servermngt/internal/audit"
@@ -135,6 +136,59 @@ SELECT id, kind, target, detail, todo, resolved_at, resolved_by FROM pending_iss
 // CountOpenIssues đếm mục chưa xử lý.
 func CountOpenIssues(ctx context.Context, q Querier) (int, error) {
 	return queryInt(ctx, q, `SELECT count(*) FROM pending_issues WHERE resolved_at IS NULL`)
+}
+
+// IssueCreate là dữ liệu thêm tay một mục cần xử lý.
+type IssueCreate struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+	Detail string `json:"detail"`
+	Todo   string `json:"todo"`
+}
+
+// CreateIssue thêm tay một mục cần xử lý (Vận hành). Ghi lịch sử.
+func CreateIssue(ctx context.Context, d *db.DB, actor audit.Actor, in IssueCreate) (Issue, error) {
+	in.Kind, in.Target = strings.TrimSpace(in.Kind), strings.TrimSpace(in.Target)
+	in.Detail, in.Todo = strings.TrimSpace(in.Detail), strings.TrimSpace(in.Todo)
+	switch {
+	case in.Kind == "":
+		return Issue{}, ruleErr("Nhập loại (ví dụ: Server, Subnet, Dây…)")
+	case in.Target == "":
+		return Issue{}, ruleErr("Nhập đối tượng (serial, CIDR, tên switch…)")
+	case in.Detail == "":
+		return Issue{}, ruleErr("Nhập nội dung cần xử lý")
+	}
+	for _, f := range []string{in.Kind, in.Target, in.Detail, in.Todo} {
+		if len([]rune(f)) > 1000 {
+			return Issue{}, ruleErr("Mỗi ô tối đa 1000 ký tự")
+		}
+	}
+	tx, err := d.W.BeginTx(ctx, nil)
+	if err != nil {
+		return Issue{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `INSERT INTO pending_issues(kind, target, detail, todo) VALUES (?, ?, ?, ?)`,
+		in.Kind, in.Target, in.Detail, nullStr(in.Todo))
+	if err != nil {
+		return Issue{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Issue{}, err
+	}
+	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "issue", ObjectID: &id, Action: "Thêm mục cần chuẩn hóa",
+		New: map[string]any{"loại": in.Kind, "mục": in.Target, "nội dung": in.Detail, "cần làm": in.Todo}}); err != nil {
+		return Issue{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Issue{}, err
+	}
+	it := Issue{ID: id, Kind: in.Kind, Target: in.Target, Detail: in.Detail}
+	if in.Todo != "" {
+		it.Todo = &in.Todo
+	}
+	return it, nil
 }
 
 // ResolveIssue đánh dấu đã xử lý / mở lại một mục (Vận hành). Ghi lịch sử.
