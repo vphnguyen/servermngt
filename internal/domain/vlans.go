@@ -14,7 +14,8 @@ import (
 
 // Danh mục VLAN (migration 0007, quyết định 2026-12-03):
 //   - Số VLAN 1–4094 duy nhất toàn hệ thống.
-//   - VLAN là Public hoặc Local (không zone), hoặc thuộc đúng một zone (quyết định 2026-12-04 thêm Local).
+//   - VLAN là Public, Local hoặc thường (quyết định 2026-12-04 thêm Local). VLAN thường bắt buộc thuộc một zone;
+//     Public / Local được chọn zone (không bắt buộc), Public không được thuộc zone DMZ (quyết định 2026-12-10).
 //   - Subnet thuộc VLAN thì zone của subnet = zone của VLAN (ip_ranges.zone_id luôn đồng bộ).
 //
 // Tên hiển thị (2026-12-04): "vlan-204 | <nhãn>". Nhãn tự suy ra: Public (VLAN Public), DMZ (thuộc zone DMZ);
@@ -145,7 +146,7 @@ SELECT v.id, v.vlan_no, v.is_public, v.is_local, v.zone_id, z.name, coalesce(z.i
 	return out, nil
 }
 
-// VLANSave là dữ liệu thêm / sửa VLAN: Public, hoặc ZoneID.
+// VLANSave là dữ liệu thêm / sửa VLAN: Public / Local (zone tùy chọn), hoặc ZoneID bắt buộc.
 type VLANSave struct {
 	No     int    `json:"no"`
 	Public bool   `json:"public"`
@@ -175,9 +176,7 @@ func (v *VLANSave) normalize() error {
 	if v.No < 1 || v.No > 4094 {
 		return ruleErr("Số VLAN phải từ 1 đến 4094")
 	}
-	if v.Public || v.Local {
-		v.ZoneID = nil
-	} else if v.ZoneID == nil {
+	if !v.Public && !v.Local && v.ZoneID == nil {
 		return ruleErr("VLAN phải là Public, Local hoặc thuộc một zone: chọn loại hoặc chọn zone")
 	}
 	if len([]rune(v.Note)) > 500 {
@@ -186,8 +185,8 @@ func (v *VLANSave) normalize() error {
 	return nil
 }
 
-// vlanAudit trả về giá trị ghi lịch sử và tên zone (rỗng nếu Public).
-// Zone DMZ → nhãn tự suy ra "DMZ", bỏ nhãn tự đặt (v.Label = "").
+// vlanAudit trả về giá trị ghi lịch sử và tên zone (rỗng nếu không thuộc zone).
+// Public + zone DMZ: CHẶN. Zone DMZ → nhãn tự suy ra "DMZ", bỏ nhãn tự đặt (v.Label = "").
 func vlanAudit(ctx context.Context, tx *sql.Tx, v *VLANSave) (map[string]any, string, error) {
 	zone, dmz := "", false
 	if v.ZoneID != nil {
@@ -198,6 +197,9 @@ func vlanAudit(ctx context.Context, tx *sql.Tx, v *VLANSave) (map[string]any, st
 		if err != nil {
 			return nil, "", err
 		}
+	}
+	if dmz && v.Public {
+		return nil, "", ruleErr("VLAN Public không được thuộc zone DMZ (%s): chọn zone khác hoặc bỏ zone", zone)
 	}
 	if dmz {
 		v.Label = ""

@@ -69,7 +69,7 @@ func TestMgmtSubnetNoVLAN(t *testing.T) {
 	}
 }
 
-// VLAN Local: như Public, không thuộc zone; không vừa Public vừa Local.
+// VLAN Local: như Public, zone tùy chọn (được cả zone DMZ); không vừa Public vừa Local.
 func TestVLANLocal(t *testing.T) {
 	ctx := context.Background()
 	d := dbtest.New(t)
@@ -78,7 +78,12 @@ func TestVLANLocal(t *testing.T) {
 	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 310, Public: true, Local: true}); !isRule(err) {
 		t.Errorf("vừa Public vừa Local phải bị chặn: %v", err)
 	}
-	id, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 310, Local: true, ZoneID: &z, Label: "x"})
+	// Local: zone tùy chọn, chọn được cả zone DMZ (Z1); nhãn vẫn là Local.
+	lz, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 311, Local: true, ZoneID: &z})
+	if err != nil {
+		t.Fatalf("Local + zone DMZ phải được: %v", err)
+	}
+	id, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 310, Local: true, Label: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +91,9 @@ func TestVLANLocal(t *testing.T) {
 	for _, v := range vs {
 		if v.ID == id && (v.Name != "vlan-310 | Local" || v.ZoneID != nil || !v.Local || v.Label != nil) {
 			t.Errorf("VLAN Local: %+v", v)
+		}
+		if v.ID == lz && (v.Name != "vlan-311 | Local" || v.ZoneID == nil || *v.ZoneID != z) {
+			t.Errorf("VLAN Local có zone: %+v", v)
 		}
 	}
 	// Subnet thuộc VLAN Local: không zone, tên VLAN có nhãn Local.

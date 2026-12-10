@@ -165,7 +165,7 @@ func TestImportSheetsRulesAndUpdates(t *testing.T) {
 	expect(domain.SheetRack, 3, domain.ImportUpdate, "")
 	expect(domain.SheetSwitchModel, 2, domain.ImportError, "đang có dây")
 	expect(domain.SheetSwitchPort, 2, domain.ImportError, "đang cắm dây")
-	expect(domain.SheetVLAN, 2, domain.ImportError, "không thuộc zone")
+	expect(domain.SheetVLAN, 2, domain.ImportError, "zone DMZ") // Public + Z1 (DMZ)
 	expect(domain.SheetSwitch, 2, domain.ImportError, "chồng lên")
 	expect(domain.SheetCable, 2, domain.ImportUpdate, "")
 	expect(domain.SheetCable, 3, domain.ImportCreate, "")

@@ -29,6 +29,7 @@
 <div class="page">
   <div class="theme"><ThemeToggle /></div>
   <form class="card" onsubmit={submit}>
+    <img class="logo" src="/favicon.svg" alt="" width="44" height="44" />
     <h1>{app.name}</h1>
     <p class="muted">Quản lý server, rack, switch và IP</p>
 
@@ -49,6 +50,7 @@
     <button class="primary" type="submit" disabled={busy}>
       {busy ? 'Đang đăng nhập…' : 'Đăng nhập'}
     </button>
+    {#if app.version}<p class="ver muted">Version {app.version}</p>{/if}
   </form>
 </div>
 
@@ -77,6 +79,16 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .logo {
+    display: block;
+  }
+
+  .ver {
+    margin: 0;
+    font-size: 12px;
+    text-align: center;
   }
 
   h1 {

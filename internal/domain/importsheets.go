@@ -169,10 +169,10 @@ var ExtraSheets = []SheetSpec{
 		{Header: hDMZ, Width: 8, Drop: CatYesNo, Note: "Có / Không. Trống khi thêm mới = Có"},
 		{Header: hNote, Width: 30},
 	}},
-	{Name: SheetVLAN, Admin: false, Guide: "VLAN: khớp theo số VLAN. Loại Zone cần cột Zone (zone đã có hoặc có ở sheet Zone).", Columns: []SheetColumn{
+	{Name: SheetVLAN, Admin: false, Guide: "VLAN: khớp theo số VLAN. Loại Zone cần cột Zone; Public / Local được ghi Zone (Public không dùng zone DMZ).", Columns: []SheetColumn{
 		{Header: hVLAN, Width: 10, Required: true, Text: true, Note: "Số 1–4094, ví dụ 200 hoặc vlan-200"},
 		{Header: hKind, Width: 10, Required: true, Drop: CatVLANKind, Note: "Public / Local / Zone"},
-		{Header: hZone, Width: 16, Drop: CatZone, Note: "Chỉ khi Loại = Zone"},
+		{Header: hZone, Width: 16, Drop: CatZone, Note: "Bắt buộc khi Loại = Zone; tùy chọn khi Public / Local (Public không dùng zone DMZ); - = bỏ zone"},
 		{Header: hLabel, Width: 16, Note: "Nhãn tự đặt (bỏ qua khi Public / Local / zone DMZ)"},
 		{Header: hNote, Width: 30},
 	}},

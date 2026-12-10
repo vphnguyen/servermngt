@@ -6,6 +6,7 @@
 //	servermngt backup [-db ...]                  backup lên S3 ngay (dùng cấu hình trong DB hoặc SERVERMNGT_S3_*)
 //	servermngt backups [-db ...]                 liệt kê bản backup trên S3
 //	servermngt restore -key KEY [-db ...]        restore một bản (DỪNG app trước khi chạy)
+//	servermngt version                           in version đang chạy
 //
 // Biến môi trường: SERVERMNGT_ADDR, SERVERMNGT_DB, SERVERMNGT_SECURE_COOKIE=1,
 // SERVERMNGT_PASSWORD (cho adduser/passwd, khi không nhập tay được),
@@ -36,6 +37,7 @@ import (
 	"github.com/vphnguyen/servermngt/internal/backup"
 	"github.com/vphnguyen/servermngt/internal/db"
 	"github.com/vphnguyen/servermngt/internal/ping"
+	"github.com/vphnguyen/servermngt/internal/version"
 	"github.com/vphnguyen/servermngt/migrations"
 	"github.com/vphnguyen/servermngt/web"
 )
@@ -58,8 +60,10 @@ func main() {
 		err = runPasswd(args)
 	case "backup", "backups", "restore":
 		err = runBackup(cmd, args)
+	case "version":
+		fmt.Println("servermngt", version.Get())
 	default:
-		err = fmt.Errorf("lệnh không hợp lệ %q (dùng: serve | adduser | passwd | backup | backups | restore)", cmd)
+		err = fmt.Errorf("lệnh không hợp lệ %q (dùng: serve | adduser | passwd | backup | backups | restore | version)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Lỗi:", err)
@@ -141,7 +145,7 @@ func runServe(args []string) error {
 	}
 	errCh := make(chan error, 1)
 	go func() {
-		log.Info("servermngt đang chạy", "addr", *addr, "db", *dbPath)
+		log.Info("servermngt đang chạy", "version", version.Get(), "addr", *addr, "db", *dbPath)
 		errCh <- srv.ListenAndServe()
 	}()
 

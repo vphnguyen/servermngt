@@ -208,6 +208,15 @@ func updateZone(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, re
 	if old == req {
 		return nil
 	}
+	if req.DMZ && !old.DMZ {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM vlans WHERE zone_id = ? AND is_public = 1`, id).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return ruleErr("Zone %s có %d VLAN Public: VLAN Public không thuộc zone DMZ được, hãy đổi zone các VLAN đó trước", old.Name, n)
+		}
+	}
 	if err := zoneNameTaken(ctx, tx, req.Name, id); err != nil {
 		return err
 	}

@@ -3,13 +3,22 @@
   import { api } from '../api.js';
   import { matches, naturalCompare } from '../text.js';
   import VlanTag from './VlanTag.svelte';
+  import SubnetLinks from './SubnetLinks.svelte';
 
   /**
-   * Danh mục VLAN: số 1–4094 duy nhất; hoặc Public (tên "vlan-200(public)"), hoặc thuộc một zone (tên theo zone).
+   * Danh mục VLAN: số 1–4094 duy nhất; Public / Local (zone tùy chọn, Public không dùng zone DMZ), hoặc thuộc một zone.
    * Subnet thuộc VLAN lấy zone theo VLAN. Thêm / sửa / xóa: Vận hành trở lên.
    * `onFilter(no)` mở danh sách subnet lọc theo VLAN.
+   * ▸ mở rộng danh sách subnet của VLAN (`ranges`); bấm một subnet → `onOpen(r)` tìm subnet đó ở tab subnet.
    */
-  let { canEdit, onFilter } = $props();
+  let { canEdit, onFilter, ranges = [], onOpen } = $props();
+
+  let openIds = $state(new Set());
+  function toggleOpen(id) {
+    const next = new Set(openIds);
+    if (!next.delete(id)) next.add(id);
+    openIds = next;
+  }
 
   let vlans = $state([]);
   let zones = $state([]);
@@ -55,7 +64,7 @@
       no: Number(editing.no),
       public: editing.type === 'public',
       local: editing.type === 'local',
-      zoneId: editing.type !== 'zone' || !editing.zoneId ? null : Number(editing.zoneId),
+      zoneId: editing.zoneId ? Number(editing.zoneId) : null,
       label: labelFree ? editing.label : '',
       note: editing.note,
     };
@@ -88,7 +97,14 @@
 
   const pct = (n, t) => (t > 0 ? Math.round((n / t) * 100) : 0);
 
-  // Nhãn tự suy ra: Public (tick Public), DMZ (zone DMZ). Chỉ zone không DMZ mới đặt nhãn tay.
+  // Public không thuộc zone DMZ được: ẩn zone DMZ khỏi danh sách, đang chọn zone DMZ thì bỏ chọn.
+  const zoneChoices = $derived(editing?.type === 'public' ? zones.filter((z) => !z.dmz) : zones);
+  function setType(type) {
+    editing.type = type;
+    if (type === 'public' && zones.find((z) => String(z.id) === editing.zoneId)?.dmz) editing.zoneId = '';
+  }
+
+  // Nhãn tự suy ra: Public (tick Public), Local, DMZ (zone DMZ). Chỉ VLAN thường thuộc zone không DMZ mới đặt nhãn tay.
   const editZone = $derived(editing?.type === 'zone' ? zones.find((z) => String(z.id) === editing.zoneId) : null);
   const autoTag = $derived(!editing ? '' : editing.type === 'public' ? 'Public' : editing.type === 'local' ? 'Local' : editZone?.dmz ? 'DMZ' : '');
   const labelFree = $derived(editing?.type === 'zone' && editZone != null && !editZone.dmz);
@@ -108,16 +124,17 @@
       {/if}
     </td>
     <td>
-      <!-- Public hoặc Local: chỉ chọn 1 trong 2; bỏ chọn cả hai để chọn zone (DMZ). -->
-      <label class="tick" title="Public: không thuộc zone">
-        <input type="checkbox" checked={editing.type === 'public'} onchange={(e) => (editing.type = e.currentTarget.checked ? 'public' : 'zone')} /> Public
+      <!-- Public hoặc Local: chỉ chọn 1 trong 2, zone tùy chọn (Public không chọn được zone DMZ).
+           Bỏ chọn cả hai: bắt buộc chọn zone. -->
+      <label class="tick" title="Public: zone tùy chọn, không dùng zone DMZ">
+        <input type="checkbox" checked={editing.type === 'public'} onchange={(e) => setType(e.currentTarget.checked ? 'public' : 'zone')} /> Public
       </label>
-      <label class="tick" title="Local (mạng nội bộ): không thuộc zone">
-        <input type="checkbox" checked={editing.type === 'local'} onchange={(e) => (editing.type = e.currentTarget.checked ? 'local' : 'zone')} /> Local
+      <label class="tick" title="Local (mạng nội bộ): zone tùy chọn">
+        <input type="checkbox" checked={editing.type === 'local'} onchange={(e) => setType(e.currentTarget.checked ? 'local' : 'zone')} /> Local
       </label>
-      <select bind:value={editing.zoneId} disabled={editing.type !== 'zone'} aria-label="Zone">
-        <option value="">{editing.type === 'zone' ? '— chọn zone (DMZ) —' : '(không thuộc zone)'}</option>
-        {#each zones as z (z.id)}<option value={String(z.id)}>{z.name}{z.dmz ? ' · DMZ' : ''}</option>{/each}
+      <select bind:value={editing.zoneId} aria-label="Zone">
+        <option value="">{editing.type === 'zone' ? '— chọn zone —' : '(không thuộc zone)'}</option>
+        {#each zoneChoices as z (z.id)}<option value={String(z.id)}>{z.name}{z.dmz ? ' · DMZ' : ''}</option>{/each}
       </select>
     </td>
     <td colspan="2"><input class="note" bind:value={editing.note} maxlength="500" placeholder="Ghi chú" aria-label="Ghi chú" /></td>
@@ -163,7 +180,10 @@
               {@render form()}
             {:else}
               <tr>
-                <td class="num mono"><b>{v.no}</b></td>
+                <td class="num mono">
+                  <button class="twisty" aria-expanded={openIds.has(v.id)} title="Xem danh sách subnet của VLAN" onclick={() => toggleOpen(v.id)}>{openIds.has(v.id) ? '▾' : '▸'}</button>
+                  <b>{v.no}</b>
+                </td>
                 <td>
                   <VlanTag no={v.no} tag={v.tag} />
                   {#if v.note}<div class="muted small">{v.note}</div>{/if}
@@ -187,6 +207,7 @@
                   {/if}
                 </td>
               </tr>
+              {#if openIds.has(v.id)}<tr class="subs"><td colspan="6"><SubnetLinks subnets={ranges.filter((r) => r.vlanId === v.id)} {onOpen} /></td></tr>{/if}
               {#if confirming === v.id && editError}<tr><td colspan="6" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
             {/if}
           {/each}
@@ -195,12 +216,31 @@
     </table>
   </div>
   <p class="muted small hint">
-    VLAN là Public, Local (không thuộc zone) hoặc thuộc một zone. Subnet chọn VLAN thì zone của subnet lấy theo VLAN; đổi zone của VLAN thì mọi subnet của nó đổi theo.
+    VLAN là Public, Local hoặc thuộc một zone. Public / Local được chọn zone (không bắt buộc); Public không chọn được zone DMZ. Subnet chọn VLAN thì zone của subnet lấy theo VLAN; đổi zone của VLAN thì mọi subnet của nó đổi theo.
     Anycast không có VLAN; Master Subnet không bắt buộc VLAN.
   </p>
 {/if}
 
 <style>
+  .twisty {
+    min-height: 22px;
+    width: 22px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+
+  .twisty:hover {
+    color: var(--accent);
+    background: var(--surface-2);
+  }
+
+  .subs td {
+    background: var(--surface-2);
+  }
+
   .tick {
     display: inline-flex;
     gap: 4px;

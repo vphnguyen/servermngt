@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blocksOfSize, buildRangeTree, childGaps, childPreset, coverBlocks, flattenTree, freeBlocksByPrefix, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
+import { blocksOfSize, buildRangeTree, cidrSpan, childGaps, childPreset, coverBlocks, flattenTree, freeBlocksByPrefix, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -182,5 +182,13 @@ describe('freeBlocksByPrefix', () => {
   it('subnet mẹ đầy hoặc /32: không gợi ý', () => {
     expect(freeBlocksByPrefix('10.0.0.0/30', ['10.0.0.0/30'])).toEqual([]);
     expect(freeBlocksByPrefix('10.0.0.1/32', [])).toEqual([]);
+  });
+});
+
+describe('cidrSpan', () => {
+  it('trả về IP đầu, IP cuối và số địa chỉ', () => {
+    expect(cidrSpan('42.115.22.176/28')).toEqual({ first: '42.115.22.176', last: '42.115.22.191', size: 16 });
+    expect(cidrSpan('10.0.0.0/8')).toEqual({ first: '10.0.0.0', last: '10.255.255.255', size: 16777216 });
+    expect(cidrSpan('192.168.1.5/32')).toEqual({ first: '192.168.1.5', last: '192.168.1.5', size: 1 });
   });
 });

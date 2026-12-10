@@ -2,12 +2,21 @@
   import { onMount } from 'svelte';
   import { api } from '../api.js';
   import { matches } from '../text.js';
+  import SubnetLinks from './SubnetLinks.svelte';
 
   /**
    * Zone: danh sách zone kèm VLAN và số IP; đánh dấu DMZ (zone mới mặc định DMZ — sau firewall).
    * Thêm / sửa / xóa: Vận hành trở lên (API kiểm lại). `onFilter(name)` mở danh sách subnet lọc theo zone.
+   * ▸ mở rộng danh sách subnet của zone (`ranges`); bấm một subnet → `onOpen(r)` tìm subnet đó ở tab subnet.
    */
-  let { canEdit, onFilter } = $props();
+  let { canEdit, onFilter, ranges = [], onOpen } = $props();
+
+  let openIds = $state(new Set());
+  function toggleOpen(id) {
+    const next = new Set(openIds);
+    if (!next.delete(id)) next.add(id);
+    openIds = next;
+  }
 
   let zones = $state([]);
   let loading = $state(true);
@@ -133,6 +142,7 @@
             {:else}
               <tr>
                 <td>
+                  <button class="twisty" aria-expanded={openIds.has(z.id)} title="Xem danh sách subnet của zone" onclick={() => toggleOpen(z.id)}>{openIds.has(z.id) ? '▾' : '▸'}</button>
                   <b>{z.name}</b>
                   {#if z.note}<div class="muted small">{z.note}</div>{/if}
                 </td>
@@ -159,6 +169,7 @@
                   {/if}
                 </td>
               </tr>
+              {#if openIds.has(z.id)}<tr class="subs"><td colspan="6"><SubnetLinks subnets={ranges.filter((r) => r.zone === z.name)} {onOpen} /></td></tr>{/if}
               {#if confirming === z.id && editError}<tr><td colspan="6" class="err-row"><div role="alert">{editError}</div></td></tr>{/if}
             {/if}
           {/each}
@@ -172,6 +183,25 @@
 {/if}
 
 <style>
+  .twisty {
+    min-height: 22px;
+    width: 22px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+
+  .twisty:hover {
+    color: var(--accent);
+    background: var(--surface-2);
+  }
+
+  .subs td {
+    background: var(--surface-2);
+  }
+
   .tick {
     display: inline-flex;
     gap: 4px;

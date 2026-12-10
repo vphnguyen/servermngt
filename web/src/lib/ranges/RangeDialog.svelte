@@ -43,7 +43,7 @@
   const parent = $derived(form.link === LINK_PARENT);
   const vlan = $derived(vlans.find((v) => String(v.no) === form.vlan) ?? null);
   // Zone: theo VLAN; chỉ Master Subnet không có VLAN mới chọn zone tự do.
-  const zoneText = $derived(anycast ? 'Anycast không có zone' : vlan ? (vlan.public || vlan.local ? `(${vlan.public ? 'Public' : 'Local'}: không thuộc zone)` : vlan.zone) : parent ? '' : form.kind === 'Mgmt' ? '(MGMT: không bắt buộc)' : 'Theo VLAN');
+  const zoneText = $derived(anycast ? 'Anycast không có zone' : vlan ? (vlan.zone ?? (vlan.public || vlan.local ? `(${vlan.public ? 'Public' : 'Local'}: không thuộc zone)` : '')) : parent ? '' : form.kind === 'Mgmt' ? '(MGMT: không bắt buộc)' : 'Theo VLAN');
   // Anycast bỏ VLAN đã chọn.
   $effect(() => {
     if (anycast && form.vlan) form.vlan = '';

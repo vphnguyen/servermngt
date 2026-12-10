@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api, UNAUTHORIZED_EVENT } from './lib/api.js';
   import ThemeToggle from './lib/ThemeToggle.svelte';
-  import { app, loadAppName } from './lib/appname.svelte.js';
+  import { app, loadAppName, loadVersion } from './lib/appname.svelte.js';
   import Login from './pages/Login.svelte';
   import Racks from './pages/Racks.svelte';
   import Ranges from './pages/Ranges.svelte';
@@ -30,8 +30,13 @@
   const page = $derived(route.page);
 
   // #/server, #/server/123, #/rack, #/rack/wide, #/rack/wide/5, #/range, #/switch, #/settings, #/settings/sites, #/settings/buildings, #/settings/rooms, #/settings/racks
+  // #/range?tab=Mgmt&q=..., #/switch?q=...: mở tab tương ứng và điền sẵn ô tìm (link từ trang server).
   function parseHash() {
-    const h = location.hash;
+    const [h, qs] = location.hash.split('?');
+    if (qs != null && (h === '#/range' || h === '#/switch')) {
+      const p = new URLSearchParams(qs);
+      return { page: h.slice(2), id: null, q: p.get('q') ?? '', tab: p.get('tab') ?? '', nonce: Date.now() };
+    }
     let m = /^#\/server\/(\d+)$/.exec(h);
     if (m) return { page: 'server', id: Number(m[1]) };
     m = /^#\/switch\/(\d+)$/.exec(h);
@@ -45,6 +50,7 @@
   }
 
   onMount(loadAppName);
+  onMount(loadVersion);
 
   onMount(() => {
     const onHash = () => (route = parseHash());
@@ -78,7 +84,11 @@
   <Login onLogin={(u) => (user = u)} />
 {:else}
   <header>
-    <a class="brand" href="#/" title="Về Tổng quan">{app.name}</a>
+    <a class="brand" href="#/" title="Về Tổng quan">
+      <img src="/favicon.svg" alt="" width="28" height="28" />
+      <span>{app.name}</span>
+      {#if app.version}<span class="ver" title="Version đang chạy">v{app.version}</span>{/if}
+    </a>
     <nav aria-label="Màn hình">
       {#each pages as p (p.id)}
         <a href={p.hash} class:active={page === p.id} aria-current={page === p.id ? 'page' : undefined}>
@@ -105,12 +115,12 @@
       {#if route.id}
         {#key route.id}<SwitchPorts id={route.id} {user} />{/key}
       {:else}
-        <Switches {user} />
+        <Switches {user} q={route.q} nonce={route.nonce} />
       {/if}
     {:else if page === 'settings'}
       <Settings {user} section={route.section} />
     {:else if page === 'range'}
-      <Ranges {user} />
+      <Ranges {user} q={route.q} tab={route.tab} nonce={route.nonce} />
     {:else if page === 'rack'}
       <Racks {user} mode={route.mode} focusId={route.focusId} />
     {:else if route.id}
@@ -144,11 +154,20 @@
   }
 
   .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     font-weight: 700;
     font-size: 16px;
     color: inherit;
     text-decoration: none;
     white-space: nowrap;
+  }
+
+  .ver {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
   }
 
   nav {

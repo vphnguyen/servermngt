@@ -16,7 +16,9 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /src/web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/servermngt ./cmd/servermngt
+# Version hiện trên web: --build-arg VERSION=1.2.0; bỏ trống thì lấy file internal/version/VERSION.
+ARG VERSION=
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/vphnguyen/servermngt/internal/version.Version=$VERSION" -o /out/servermngt ./cmd/servermngt
 
 # 3. Image chạy: chỉ có binary, user không phải root (uid 65532)
 FROM gcr.io/distroless/static-debian12:nonroot

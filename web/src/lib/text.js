@@ -10,15 +10,23 @@ export function normalize(value) {
 
 /**
  * Mọi từ trong query (cách nhau bởi khoảng trắng) phải xuất hiện trong ít nhất một trường.
+ * Cụm trong ngoặc kép ("42.115.20.96/29", "Đang dùng") phải BẰNG đúng giá trị của một trường
+ * (không phân biệt hoa thường / dấu), không tìm chuỗi con.
  * @param {Record<string, unknown>} item
  * @param {string} query
  * @param {string[]} fields
  */
 export function matches(item, query, fields) {
-  const words = normalize(query).trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
-  const hay = fields.map((f) => normalize(item[f])).join('\u0000');
-  return words.every((w) => hay.includes(w));
+  const exact = [];
+  const rest = normalize(query).replace(/"([^"]*)"/g, (_, p) => {
+    if (p.trim()) exact.push(p.trim());
+    return ' ';
+  });
+  const words = rest.replace(/"/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0 && exact.length === 0) return true;
+  const vals = fields.map((f) => normalize(item[f]).trim());
+  const hay = vals.join('\u0000');
+  return words.every((w) => hay.includes(w)) && exact.every((p) => vals.includes(p));
 }
 
 const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });

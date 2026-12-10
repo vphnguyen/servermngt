@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/vphnguyen/servermngt/internal/domain"
+	"github.com/vphnguyen/servermngt/internal/version"
 )
 
 func (a *API) sites(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +117,11 @@ func (a *API) appName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"name": name})
+}
+
+// appVersion trả version của binary đang chạy (không cần đăng nhập: trang đăng nhập cũng hiện).
+func (a *API) appVersion(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"version": version.Get()})
 }
 
 func (a *API) setAppName(w http.ResponseWriter, r *http.Request) {

@@ -159,6 +159,11 @@
     if (!confirm(`Gỡ IP ${ip.address} khỏi server?`)) return;
     run(() => api(`/api/servers/${id}/ips/${ip.id}`, { method: 'DELETE' }), `Đã gỡ IP ${ip.address}`);
   }
+
+  // Link sang tab Subnet / Switch, ô tìm điền "giá trị" trong ngoặc kép = khớp chính xác.
+  const exactQ = (v) => encodeURIComponent(`"${v}"`);
+  const rangeHref = (ip) => `#/range?tab=${ip.kind === 'Mgmt' ? 'Mgmt' : 'Data'}&q=${exactQ(ip.cidr)}`;
+  const switchHref = (p) => `#/switch?q=${exactQ(p.switch)}`;
 </script>
 
 <a class="back" href="#/server">← Danh sách server</a>
@@ -308,7 +313,7 @@
             <tr>
               <td class="mono"><strong>{ip.address}</strong></td>
               <td>{ip.kind === 'Mgmt' ? 'MGMT' : 'Data'}</td>
-              <td class="mono">{ip.cidr}</td>
+              <td class="mono"><a href={rangeHref(ip)} title="Mở range {ip.cidr} ở tab {ip.kind === 'Mgmt' ? 'Subnet MGMT' : 'Subnet Data'}">{ip.cidr}</a></td>
               <td>{#if ip.vlan}<VlanTag r={{ vlan: ip.vlan }} />{/if}</td>
               <td>{ip.cluster}</td>
               <td>{#if ip.warning}<span class="badge warn">⚠ {ip.warning}</span>{/if}</td>
@@ -343,7 +348,7 @@
             <td>{p.kind}</td>
             <td>{p.speed}</td>
             {#if p.switchPort}
-              <td class="mono">{p.switch}</td>
+              <td class="mono"><a href={switchHref(p)} title="Mở switch {p.switch} ở tab Switch">{p.switch}</a></td>
               <td class="mono">{p.switchPort}</td>
               <td>{p.cluster}</td>
             {:else}

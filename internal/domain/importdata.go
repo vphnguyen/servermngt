@@ -860,7 +860,7 @@ func (im *importer) ranges(rows []ImportRange) error {
 		return err
 	}
 
-	// Danh mục VLAN theo số: id, tên hiển thị, zone ("" nếu Public).
+	// Danh mục VLAN theo số: id, tên hiển thị, zone ("" nếu VLAN Public / Local không thuộc zone).
 	type vlanRef struct {
 		id         int64
 		name, zone string

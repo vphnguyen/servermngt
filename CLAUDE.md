@@ -20,6 +20,7 @@ Việc hẹn làm sau: `docs/backlog.md` (ví dụ backup/restore DB lên S3).
 - `make import XLSX=...` — nạp Excel đã chuẩn hóa vào DB (`tools/import_xlsx.py`)
 - Docker chỉ cần khi đóng gói để deploy: `docker build -f deploy/Dockerfile -t servermngt .`
   (các lệnh `make docker-*` vẫn dùng được trên máy không có Go/Node).
+- Version: file `internal/version/VERSION` (mặc định), đặt lúc build bằng `--build-arg VERSION=1.2.0` (Docker) hoặc `-ldflags "-X github.com/vphnguyen/servermngt/internal/version.Version=1.2.0"`. Web hiện ở thanh trên cùng và trang đăng nhập (`GET /api/version`); `servermngt version` in ra.
 - Backup tay: `servermngt backup`, liệt kê `servermngt backups`, restore `servermngt restore -key KEY` (dừng app trước).
 - Tạo tài khoản: `servermngt adduser -username NAME -role "Quản trị"` (mật khẩu nhập tay hoặc `SERVERMNGT_PASSWORD`). Quên mật khẩu: `servermngt passwd -username NAME`.
 - DB thật: `data/servermngt.db` (bị .gitignore). Test dùng `internal/dbtest` (DB tạm + dữ liệu mẫu).

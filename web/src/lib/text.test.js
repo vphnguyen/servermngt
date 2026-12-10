@@ -70,6 +70,19 @@ describe('matches', () => {
   it('không phân biệt dấu', () => {
     expect(matches({ note: 'Đang chạy thử' }, 'dang chay', ['note'])).toBe(true);
   });
+  it('cụm trong ngoặc kép phải bằng đúng giá trị một trường', () => {
+    const f = ['cidr', 'note'];
+    const a = { cidr: '42.115.20.96/29', note: '' };
+    const b = { cidr: '42.116.211.192/28', note: 'chuyển từ 42.115.20.96/29' };
+    const c = { cidr: '10.0.0.0/24', note: '' };
+    expect(matches(a, '"42.115.20.96/29"', f)).toBe(true);
+    expect(matches(b, '"42.115.20.96/29"', f)).toBe(false); // chỉ nhắc trong ghi chú
+    expect(matches(b, '42.115.20.96/29', f)).toBe(true); // không ngoặc kép: tìm chuỗi con như cũ
+    expect(matches(c, '"10.0.0.0/2"', f)).toBe(false);
+    expect(matches(a, '"42.115.20.96/29" 42.115', f)).toBe(true); // kết hợp với từ thường
+    expect(matches({ status: 'Đang dùng' }, '"dang dung"', ['status'])).toBe(true);
+    expect(matches(a, '""', f)).toBe(true);
+  });
 });
 
 describe('naturalCompare', () => {

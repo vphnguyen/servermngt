@@ -12,7 +12,8 @@
   import { selectedRooms } from '../lib/location.svelte.js';
   import { groupByCluster, inRooms } from '../lib/location.js';
 
-  let { user } = $props();
+  // q (từ #/switch?q=...): link từ trang server → điền sẵn ô tìm; nonce đổi mỗi lần bấm link.
+  let { user, q = null, nonce = 0 } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
   // Chế độ chỉnh sửa: chỉ khi bật mới hiện ô chọn từng switch để sửa một / hàng loạt.
   let editing = $state(false);
@@ -35,6 +36,17 @@
   );
   const typeOf = (r) => r.portType?.toLowerCase() ?? '-';
   let tab = $state('switch'); // switch | clusters
+
+  $effect(() => {
+    if (q == null || !nonce) return;
+    const text = q;
+    untrack(() => {
+      tab = 'switch';
+      cluster = '';
+      kindFilter = '';
+      query = text;
+    });
+  });
 
   const selected = new SvelteSet();
   let clusterList = $state([]);

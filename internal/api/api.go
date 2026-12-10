@@ -46,6 +46,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerSubnetOps(mux)
 	a.registerPing(mux)
 	mux.HandleFunc("GET /api/app-name", a.held(a.appName))
+	mux.HandleFunc("GET /api/version", a.appVersion)
 	mux.Handle("PUT /api/app-name", a.require(auth.RoleAdmin, a.setAppName))
 	mux.Handle("GET /api/servers", a.require(auth.RoleViewer, a.servers))
 	mux.Handle("GET /api/switches", a.require(auth.RoleViewer, a.switches))

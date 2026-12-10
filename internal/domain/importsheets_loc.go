@@ -483,13 +483,20 @@ func (im *importer) sheetZones(rows []SheetRow) error {
 // ---------- VLAN ----------
 
 func vlanKindText(public, local bool, zone string) string {
+	kind := vlanKindZone
 	switch {
 	case public:
-		return vlanKindPublic
+		kind = vlanKindPublic
 	case local:
-		return vlanKindLocal
+		kind = vlanKindLocal
 	}
-	return vlanKindZone + " " + zone
+	if zone == "" {
+		return kind
+	}
+	if kind == vlanKindZone {
+		return kind + " " + zone
+	}
+	return kind + " (zone " + zone + ")"
 }
 
 func (im *importer) sheetVLANs(rows []SheetRow) error {
@@ -544,11 +551,20 @@ SELECT v.id, v.vlan_no, v.is_public, v.is_local, v.zone_id, coalesce(z.name, '')
 				r.Errors = append(r.Errors, "VLAN mới: thiếu Loại (Public / Local / Zone)")
 			}
 		case strings.EqualFold(kind, vlanKindPublic), strings.EqualFold(kind, vlanKindLocal):
-			if zoneCell != "" && zoneCell != ClearMark {
-				r.Errors = append(r.Errors, fmt.Sprintf("VLAN %s không thuộc zone: bỏ trống cột Zone", kind))
-			}
+			// Zone tùy chọn: trống = giữ zone cũ, "-" = bỏ zone (Public không dùng zone DMZ — domain chặn).
 			next.public, next.local = strings.EqualFold(kind, vlanKindPublic), strings.EqualFold(kind, vlanKindLocal)
-			next.zoneID, next.zone = nil, ""
+			switch {
+			case zoneCell == ClearMark:
+				next.zoneID, next.zone = nil, ""
+			case zoneCell != "":
+				z, ok := zones[lowerKey(zoneCell)]
+				if !ok {
+					r.Errors = append(r.Errors, fmt.Sprintf("Zone %q chưa có (thêm ở sheet Zone)", zoneCell))
+				} else {
+					id := z.id
+					next.zoneID, next.zone = &id, z.name
+				}
+			}
 		case strings.EqualFold(kind, vlanKindZone):
 			next.public, next.local = false, false
 			switch {

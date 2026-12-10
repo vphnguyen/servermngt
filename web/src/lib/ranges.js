@@ -124,6 +124,18 @@ function intToIp(n) {
   return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
 }
 
+/**
+ * Khoảng địa chỉ của một CIDR: IP đầu, IP cuối, số địa chỉ (kể cả network / broadcast).
+ * @param {string} cidr vd "42.115.22.176/28"
+ * @returns {{ first: string, last: string, size: number }}
+ */
+export function cidrSpan(cidr) {
+  const [addr, b] = cidr.split('/');
+  const size = 2 ** (32 - Number(b));
+  const start = Math.floor(ipToInt(addr) / size) * size;
+  return { first: intToIp(start), last: intToIp(start + size - 1), size };
+}
+
 /** Trạng thái ô của IP không gắn server theo status. */
 const FREE_IP_STATE = { Used: 'used', Reserved: 'held', DHCP: 'dhcp', Offline: 'offline' };
 

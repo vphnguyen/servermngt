@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api.js';
   import { buildRangeTree, childPreset, flattenTree } from '../lib/ranges.js';
@@ -24,7 +24,9 @@
   import { loadLocations, place } from '../lib/location.svelte.js';
   import { loc as locText } from '../lib/settings.svelte.js';
 
-  let { user } = $props();
+  // q / tab (từ #/range?tab=Mgmt&q=...): link từ trang server → mở tab subnet, điền sẵn ô tìm;
+  // nonce đổi mỗi lần bấm link (bấm lại cùng link vẫn áp dụng).
+  let { user, q = null, tab = '', nonce = 0 } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
   const canEdit = $derived(canOperate(user));
   // Chế độ chỉnh sửa: chỉ khi bật mới hiện ô chọn từng subnet để sửa một / hàng loạt.
@@ -100,6 +102,29 @@
     kind = r?.kind ?? 'Data';
     zone = name;
     zoneType = '';
+  }
+
+  $effect(() => {
+    if (q == null || !nonce) return;
+    const text = q;
+    const t = tab === 'Mgmt' ? 'Mgmt' : 'Data';
+    untrack(() => {
+      kind = t;
+      zone = '';
+      zoneType = '';
+      vlanNo = 0;
+      query = text;
+    });
+  });
+
+  // Từ tab Zone / VLAN (danh sách subnet mở rộng): bấm một subnet → tab subnet của nó,
+  // tìm "CIDR" trong ngoặc kép = khớp chính xác (không ra subnet khác có ghi chú nhắc CIDR đó).
+  function openSubnet(r) {
+    kind = r.kind === 'Mgmt' ? 'Mgmt' : 'Data';
+    zone = '';
+    zoneType = '';
+    vlanNo = 0;
+    query = `"${r.cidr}"`;
   }
 
   // Từ tab VLAN: bấm số subnet của một VLAN → mở danh sách subnet lọc theo VLAN đó.
@@ -235,9 +260,9 @@
 </div>
 
 {#if kind === 'Zone'}
-  <Zones {canEdit} onFilter={showZone} />
+  <Zones {canEdit} onFilter={showZone} ranges={rows} onOpen={openSubnet} />
 {:else if kind === 'VLAN'}
-  <Vlans {canEdit} onFilter={showVlan} />
+  <Vlans {canEdit} onFilter={showVlan} ranges={rows} onOpen={openSubnet} />
 {:else}
 <div class="toolbar">
   <input
