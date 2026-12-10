@@ -29,6 +29,7 @@ func (a *API) registerAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/users", a.require(auth.RoleAdmin, a.users))
 	mux.Handle("POST /api/users", a.require(auth.RoleAdmin, a.createUser))
 	mux.Handle("PUT /api/users/{id}", a.require(auth.RoleAdmin, a.updateUser))
+	mux.Handle("DELETE /api/users/{id}", a.require(auth.RoleAdmin, a.deleteUser))
 	mux.Handle("POST /api/users/{id}/password", a.require(auth.RoleAdmin, a.resetPassword))
 
 	// Template tải được với mọi role (chỉ đọc); import cần Vận hành (sheet Range cần Quản trị).
@@ -144,7 +145,7 @@ func (a *API) authError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, auth.ErrUserNotFound):
 		writeError(w, http.StatusNotFound, "Không có người dùng này")
 	case errors.Is(err, auth.ErrUserExists), errors.Is(err, auth.ErrWeakPassword), errors.Is(err, auth.ErrInvalidUser),
-		errors.Is(err, auth.ErrSelfChange), errors.Is(err, auth.ErrLastAdmin):
+		errors.Is(err, auth.ErrSelfChange), errors.Is(err, auth.ErrLastAdmin), errors.Is(err, auth.ErrSelfDelete):
 		msg := err.Error()
 		writeError(w, http.StatusConflict, strings.ToUpper(msg[:1])+msg[1:])
 	default:
@@ -198,6 +199,19 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, u)
+}
+
+// deleteUser xóa tài khoản, lịch sử của người đó vẫn giữ (xem auth.DeleteUser).
+func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := a.Auth.DeleteUser(r.Context(), actorOf(r), id); err != nil {
+		a.authError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) resetPassword(w http.ResponseWriter, r *http.Request) {

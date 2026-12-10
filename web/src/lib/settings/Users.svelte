@@ -3,7 +3,7 @@
   import { api } from '../api.js';
   import { formatTime, matches } from '../text.js';
 
-  /** Quản trị người dùng (chỉ role Quản trị; API kiểm lại). Không xóa tài khoản, chỉ khóa (giữ lịch sử). */
+  /** Quản trị người dùng (chỉ role Quản trị; API kiểm lại). Xóa tài khoản vẫn giữ lịch sử (tên người làm giữ nguyên). */
   let { me } = $props();
 
   const ROLES = ['Xem', 'Vận hành', 'Quản trị'];
@@ -24,6 +24,7 @@
   let addError = $state('');
   let pwFor = $state(null); // { id, username, password }
   let rowError = $state({ id: 0, msg: '' });
+  let delFor = $state(0); // id tài khoản đang hỏi xác nhận xóa
 
   async function load() {
     try {
@@ -66,6 +67,22 @@
     } catch (err) {
       rowError = { id: u.id, msg: err.message };
       await load(); // trả select role về giá trị thật
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function remove(u) {
+    busy = true;
+    rowError = { id: 0, msg: '' };
+    notice = '';
+    try {
+      await api(`/api/users/${u.id}`, { method: 'DELETE' });
+      notice = `Đã xóa tài khoản ${u.username} (lịch sử vẫn giữ)`;
+      delFor = 0;
+      await load();
+    } catch (err) {
+      rowError = { id: u.id, msg: err.message };
     } finally {
       busy = false;
     }
@@ -182,9 +199,21 @@
                   {:else}
                     <button disabled={busy} onclick={() => update(u, { disabled: true }, 'Đã khóa')}>Khóa</button>
                   {/if}
+                  <button disabled={busy} onclick={() => (delFor = u.id)}>Xóa</button>
                 {/if}
               </td>
             </tr>
+            {#if delFor === u.id}
+              <tr class="editing">
+                <td colspan="7">
+                  <span class="confirm">
+                    Xóa hẳn tài khoản <b>{u.username}</b>? Lịch sử thao tác của người này vẫn giữ; tài khoản không khôi phục được.
+                    <button class="danger" disabled={busy} onclick={() => remove(u)}>{busy ? 'Đang xóa…' : 'Xóa tài khoản'}</button>
+                    <button disabled={busy} onclick={() => (delFor = 0)}>Hủy</button>
+                  </span>
+                </td>
+              </tr>
+            {/if}
             {#if pwFor?.id === u.id}
               <tr class="editing">
                 <td colspan="7">
@@ -214,12 +243,25 @@
     </table>
   </div>
   <p class="muted small hint">
-    Tài khoản không xóa được (để giữ lịch sử ai đã làm gì); khóa tài khoản sẽ đăng xuất ngay mọi phiên của người đó.
+    Xóa tài khoản vẫn giữ lịch sử ai đã làm gì (tên người làm giữ nguyên); khóa tài khoản sẽ đăng xuất ngay mọi phiên của người đó.
     Phải luôn còn ít nhất một Quản trị đang hoạt động.
   </p>
 {/if}
 
 <style>
+  button.danger {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #fff;
+  }
+
+  .confirm {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
   .card {
     background: var(--surface);
     border: 1px solid var(--border);

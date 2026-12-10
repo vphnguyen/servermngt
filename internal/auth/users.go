@@ -14,6 +14,8 @@ var (
 	ErrSelfChange = errors.New("không tự đổi role hoặc tự khóa tài khoản của chính mình")
 	// ErrLastAdmin: phải luôn còn ít nhất một tài khoản Quản trị đang hoạt động.
 	ErrLastAdmin = errors.New("phải còn ít nhất một tài khoản Quản trị đang hoạt động")
+	// ErrSelfDelete: không tự xóa tài khoản của chính mình.
+	ErrSelfDelete = errors.New("không tự xóa tài khoản của chính mình")
 )
 
 // UserInfo là một dòng trong màn quản trị người dùng.
@@ -135,6 +137,53 @@ func (s *Service) UpdateUser(ctx context.Context, actor audit.Actor, id int64, u
 		return UserInfo{}, err
 	}
 	return next, nil
+}
+
+// DeleteUser xóa hẳn tài khoản id nhưng giữ lịch sử: các dòng history của người này vẫn còn
+// (cột actor giữ tên đăng nhập), chỉ bỏ liên kết user_id. Phiên đăng nhập bị xóa theo (ON DELETE CASCADE).
+// Không tự xóa mình; không xóa Quản trị đang hoạt động cuối cùng. Ghi history trong cùng transaction.
+func (s *Service) DeleteUser(ctx context.Context, actor audit.Actor, id int64) error {
+	if actor.UserID != nil && *actor.UserID == id {
+		return ErrSelfDelete
+	}
+	tx, err := s.db.W.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var cur UserInfo
+	err = tx.QueryRowContext(ctx, `SELECT id, username, role, disabled FROM users WHERE id = ?`, id).
+		Scan(&cur.ID, &cur.Username, &cur.Role, &cur.Disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if cur.Role == RoleAdmin && !cur.Disabled {
+		var others int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM users WHERE role = ? AND disabled = 0 AND id <> ?`, string(RoleAdmin), id).Scan(&others); err != nil {
+			return err
+		}
+		if others == 0 {
+			return ErrLastAdmin
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE history SET user_id = NULL WHERE user_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Actor: actor, ObjectType: "user", ObjectID: &id, Action: "Xóa người dùng",
+		Old: map[string]any{"username": cur.Username, "role": cur.Role, "trạng thái": statusText(cur.Disabled)},
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func statusText(disabled bool) string {

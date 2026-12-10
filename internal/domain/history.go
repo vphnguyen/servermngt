@@ -70,7 +70,9 @@ CASE h.object_type
   WHEN 'vlan'         THEN (SELECT 'vlan-' || vlan_no FROM vlans WHERE id = h.object_id)
   WHEN 'server_model' THEN (SELECT name FROM server_models WHERE id = h.object_id)
   WHEN 'switch_model' THEN (SELECT name FROM switch_models WHERE id = h.object_id)
-  WHEN 'user'         THEN (SELECT username FROM users WHERE id = h.object_id)
+  WHEN 'user'         THEN coalesce((SELECT username FROM users WHERE id = h.object_id),
+                            CASE WHEN json_valid(h.old_value) THEN json_extract(h.old_value, '$.username') END,
+                            CASE WHEN json_valid(h.new_value) THEN json_extract(h.new_value, '$.username') END)
   WHEN 'issue'        THEN (SELECT target FROM pending_issues WHERE id = h.object_id)
 END`
 
