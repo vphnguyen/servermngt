@@ -12,6 +12,7 @@
   import PalettePicker from '../lib/settings/PalettePicker.svelte';
   import AppName from '../lib/settings/AppName.svelte';
   import PingSettings from '../lib/settings/Ping.svelte';
+  import MultiSelect from '../lib/MultiSelect.svelte';
 
   /** @type {{ user: object, section: 'general' | 'sites' | 'buildings' | 'rooms' | 'racks' | 'server-models' | 'switch-models' | 'users' | 'backup' | 'issues' }} */
   let { user, section = 'general' } = $props();
@@ -35,7 +36,7 @@
   let loading = $state(true);
   let error = $state('');
   let query = $state('');
-  let siteFilter = $state('');
+  let siteFilter = $state([]); // id site đang chọn, rỗng = tất cả
 
   // Dòng đang sửa: { key: "site:1" | "building:3", name, voltageV }
   let editing = $state(null);
@@ -74,7 +75,7 @@
   const buildingRows = $derived(
     sites
       .flatMap((s) => s.buildings.map((b) => ({ ...b, siteId: s.id, site: s.name })))
-      .filter((b) => !siteFilter || b.siteId === Number(siteFilter))
+      .filter((b) => siteFilter.length === 0 || siteFilter.includes(b.siteId))
       .filter((b) => matches(b, query, ['name', 'site', 'address', 'description']))
       .sort((a, b) => naturalCompare(a.site, b.site) || naturalCompare(a.name, b.name)),
   );
@@ -128,7 +129,7 @@
     editing =
       kind === 'site'
         ? { key: 'new-site', name: '', voltageV: 230 }
-        : { key: 'new-building', name: '', siteId: siteFilter || String(firstSite?.id ?? ''), address: '', description: '' };
+        : { key: 'new-building', name: '', siteId: siteFilter.length === 1 ? String(siteFilter[0]) : String(firstSite?.id ?? ''), address: '', description: '' };
     editError = '';
     notice = '';
   }
@@ -258,10 +259,14 @@
           bind:value={query}
         />
         {#if section === 'buildings'}
-          <select bind:value={siteFilter} aria-label="Lọc theo site">
-            <option value="">Tất cả site</option>
-            {#each sites as s (s.id)}<option value={String(s.id)}>{s.name}</option>{/each}
-          </select>
+          <MultiSelect
+            options={sites.map((s) => ({ value: s.id, label: s.name }))}
+            value={siteFilter}
+            allLabel="Tất cả site"
+            noun="site"
+            ariaLabel="Lọc theo site"
+            onchange={(v) => (siteFilter = v)}
+          />
         {/if}
         {#if isAdmin}
           <button class="primary" disabled={editing != null} onclick={() => startNew(section === 'sites' ? 'site' : 'building')}>

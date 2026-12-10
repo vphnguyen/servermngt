@@ -1,11 +1,11 @@
 import { api } from './api.js';
-import { roomCodes } from './location.js';
+import { prunePlace, roomCodes } from './location.js';
 
 /**
  * Bộ lọc vị trí dùng chung các tab Server / Switch / Subnet / Layout: Site → Building → DC/Hall.
- * null = "Tất cả". Mặc định Tất cả mỗi lần mở trang (không lưu); chuyển tab vẫn giữ lựa chọn.
+ * Mỗi cấp chọn được nhiều; mảng rỗng = "Tất cả". Mặc định Tất cả mỗi lần mở trang (không lưu); chuyển tab vẫn giữ lựa chọn.
  */
-export const place = $state({ siteId: null, buildingId: null, roomId: null, rooms: [], loaded: false });
+export const place = $state({ siteIds: [], buildingIds: [], roomIds: [], rooms: [], loaded: false });
 
 let loading = null;
 
@@ -27,26 +27,31 @@ export function selectedRooms() {
   return roomCodes(place.rooms, place);
 }
 
-export function setSite(id) {
-  place.siteId = id;
-  place.buildingId = null;
-  place.roomId = null;
+/** Đổi lựa chọn một cấp; building / DC không còn thuộc cấp trên bị bỏ chọn. */
+function apply(sel) {
+  const p = prunePlace(place.rooms, sel);
+  place.siteIds = p.siteIds;
+  place.buildingIds = p.buildingIds;
+  place.roomIds = p.roomIds;
 }
 
-export function setBuilding(id) {
-  place.buildingId = id;
-  place.roomId = null;
+export function setSites(ids) {
+  apply({ siteIds: ids, buildingIds: place.buildingIds, roomIds: place.roomIds });
 }
 
-export function setRoom(id) {
-  place.roomId = id;
+export function setBuildings(ids) {
+  apply({ siteIds: place.siteIds, buildingIds: ids, roomIds: place.roomIds });
+}
+
+export function setRooms(ids) {
+  place.roomIds = ids;
 }
 
 /** Chọn đúng một DC/Hall (kèm site, building của nó). */
 export function focusRoom(id) {
   const r = place.rooms.find((x) => x.id === id);
   if (!r) return;
-  place.siteId = r.siteId;
-  place.buildingId = r.buildingId;
-  place.roomId = r.id;
+  place.siteIds = [r.siteId];
+  place.buildingIds = [r.buildingId];
+  place.roomIds = [r.id];
 }

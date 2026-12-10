@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -40,12 +41,12 @@ type HistoryEntry struct {
 
 // HistoryFilter lọc lịch sử. Trường rỗng = không lọc.
 type HistoryFilter struct {
-	ObjectType string
-	Actor      string
-	Query      string // tìm trong hành động, giá trị cũ/mới, nhãn đối tượng
-	From, To   string // 'YYYY-MM-DD HH:MM:SS' UTC, tính cả hai đầu
-	BeforeID   int64  // phân trang: lấy các dòng có id < BeforeID
-	Limit      int
+	ObjectTypes []string // khớp một trong các loại
+	Actors      []string // khớp một trong các người làm
+	Query       string   // tìm trong hành động, giá trị cũ/mới, nhãn đối tượng
+	From, To    string   // 'YYYY-MM-DD HH:MM:SS' UTC, tính cả hai đầu
+	BeforeID    int64    // phân trang: lấy các dòng có id < BeforeID
+	Limit       int
 }
 
 // HistoryPage là một trang kết quả; NextBeforeID = 0 khi hết.
@@ -90,18 +91,25 @@ func ListHistory(ctx context.Context, q Querier, f HistoryFilter) (HistoryPage, 
 	return listHistory(ctx, q, f, sqlText, args)
 }
 
+// inList thêm điều kiện "col IN (...)" khi có giá trị (rỗng = không lọc).
+func inList(where []string, args []any, col string, vals []string) ([]string, []any) {
+	if len(vals) == 0 {
+		return where, args
+	}
+	marks := make([]string, len(vals))
+	for i, v := range vals {
+		marks[i] = "?"
+		args = append(args, v)
+	}
+	return append(where, col+" IN ("+strings.Join(marks, ",")+")"), args
+}
+
 // historyWhere dựng điều kiện lọc (bảng history bí danh h) từ bộ lọc.
 func historyWhere(f HistoryFilter) ([]string, []any) {
 	var where []string
 	var args []any
-	if f.ObjectType != "" {
-		where = append(where, "h.object_type = ?")
-		args = append(args, f.ObjectType)
-	}
-	if f.Actor != "" {
-		where = append(where, "h.actor = ?")
-		args = append(args, f.Actor)
-	}
+	where, args = inList(where, args, "h.object_type", f.ObjectTypes)
+	where, args = inList(where, args, "h.actor", f.Actors)
 	if f.From != "" {
 		where = append(where, "h.at >= ?")
 		args = append(args, f.From)
@@ -187,7 +195,11 @@ func DeleteHistory(ctx context.Context, d *db.DB, actor audit.Actor, req History
 			detail["phạm vi"] = "toàn bộ lịch sử"
 		} else {
 			detail["phạm vi"] = "theo bộ lọc"
-			for k, v := range map[string]string{"đối tượng": ObjectTypeLabels[f.ObjectType], "người làm": f.Actor,
+			types := make([]string, len(f.ObjectTypes))
+			for i, t := range f.ObjectTypes {
+				types[i] = cmp.Or(ObjectTypeLabels[t], t)
+			}
+			for k, v := range map[string]string{"đối tượng": strings.Join(types, ", "), "người làm": strings.Join(f.Actors, ", "),
 				"từ": f.From, "đến": f.To, "tìm": f.Query} {
 				if v != "" {
 					detail[k] = v

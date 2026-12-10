@@ -9,6 +9,7 @@
   import SwitchDialog from '../lib/SwitchDialog.svelte';
   import Clusters from '../lib/switches/Clusters.svelte';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
+  import MultiSelect from '../lib/MultiSelect.svelte';
   import { selectedRooms } from '../lib/location.svelte.js';
   import { groupByCluster, inRooms } from '../lib/location.js';
 
@@ -28,9 +29,9 @@
   let error = $state('');
 
   let query = $state('');
-  let cluster = $state('');
+  let cluster = $state([]); // cụm đang chọn, rỗng = tất cả
   // Phân loại = loại của model switch (quang, đồng…, khai báo ở Settings → Model switch). '-' = chưa khai báo.
-  let kindFilter = $state('');
+  let kindFilter = $state([]);
   const portTypes = $derived(
     [...new Map(rows.filter((r) => r.portType).map((r) => [r.portType.toLowerCase(), r.portType])).values()].sort(naturalCompare),
   );
@@ -42,8 +43,8 @@
     const text = q;
     untrack(() => {
       tab = 'switch';
-      cluster = '';
-      kindFilter = '';
+      cluster = [];
+      kindFilter = [];
       query = text;
     });
   });
@@ -103,13 +104,21 @@
   });
 
   const clusters = $derived([...new Set(rows.map((r) => r.cluster).filter(Boolean))].sort(naturalCompare));
+  const clusterOptions = $derived([
+    ...clusters.map((c) => ({ value: c, label: `Cụm ${c}` })),
+    ...(rows.some((r) => !r.cluster) ? [{ value: '', label: 'Chưa có cụm' }] : []),
+  ]);
+  const kindOptions = $derived([
+    ...portTypes.map((t) => ({ value: t.toLowerCase(), label: `${t} (${rows.filter((r) => typeOf(r) === t.toLowerCase()).length})` })),
+    ...(rows.some((r) => !r.portType) ? [{ value: '-', label: `Chưa khai báo loại (${rows.filter((r) => !r.portType).length})` }] : []),
+  ]);
 
   const roomSet = $derived(selectedRooms());
   const visible = $derived(
     rows
       .filter((r) => inRooms(roomSet, r.room))
-      .filter((r) => !cluster || r.cluster === cluster)
-      .filter((r) => !kindFilter || typeOf(r) === kindFilter)
+      .filter((r) => cluster.length === 0 || cluster.includes(r.cluster ?? ''))
+      .filter((r) => kindFilter.length === 0 || kindFilter.includes(typeOf(r)))
       .filter((r) => matches(r, query, SEARCH_FIELDS))
       .sort((a, b) => naturalCompare(a.cluster, b.cluster) || naturalCompare(a.name, b.name)),
   );
@@ -181,24 +190,27 @@
 </div>
 
 {#if tab === 'clusters'}
-  <Clusters canEdit={isAdmin} onShowSwitches={(name) => ((cluster = name), (tab = 'switch'), load())} />
+  <Clusters canEdit={isAdmin} onShowSwitches={(name) => ((cluster = [name]), (tab = 'switch'), load())} />
 {:else}
 <div class="toolbar">
   <input class="search" type="search" placeholder="Tìm tên, cụm, vị trí…" aria-label="Tìm switch" bind:value={query} />
   <PlaceFilter />
-  <select bind:value={cluster} aria-label="Lọc theo cụm">
-    <option value="">Tất cả cụm</option>
-    {#each clusters as c (c)}
-      <option value={c}>Cụm {c}</option>
-    {/each}
-  </select>
-  <select bind:value={kindFilter} aria-label="Lọc theo phân loại">
-    <option value="">Tất cả phân loại</option>
-    {#each portTypes as t (t)}
-      <option value={t.toLowerCase()}>{t} ({rows.filter((r) => typeOf(r) === t.toLowerCase()).length})</option>
-    {/each}
-    {#if rows.some((r) => !r.portType)}<option value="-">Chưa khai báo loại ({rows.filter((r) => !r.portType).length})</option>{/if}
-  </select>
+  <MultiSelect
+    options={clusterOptions}
+    value={cluster}
+    allLabel="Tất cả cụm"
+    noun="cụm"
+    ariaLabel="Lọc theo cụm"
+    onchange={(v) => (cluster = v)}
+  />
+  <MultiSelect
+    options={kindOptions}
+    value={kindFilter}
+    allLabel="Tất cả phân loại"
+    noun="phân loại"
+    ariaLabel="Lọc theo phân loại"
+    onchange={(v) => (kindFilter = v)}
+  />
   {#if isAdmin}
     <button class="primary" onclick={() => (adding = true)}>+ Thêm switch</button>
     <button class:active={editing} aria-pressed={editing} onclick={toggleEditing}>{editing ? 'Xong' : 'Chỉnh sửa'}</button>

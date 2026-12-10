@@ -3,6 +3,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api.js';
   import { formatChange, formatTime } from '../lib/text.js';
+  import MultiSelect from '../lib/MultiSelect.svelte';
 
   /** `isAdmin`: Quản trị được tick chọn và xóa lịch sử (server kiểm lại quyền). */
   let { isAdmin = false } = $props();
@@ -37,16 +38,16 @@
   let more = $state(false);
   let error = $state('');
 
-  let type = $state('');
-  let actor = $state('');
+  let type = $state([]); // loại đối tượng đang chọn, rỗng = mọi đối tượng
+  let actor = $state([]); // người làm đang chọn, rỗng = mọi người
   let from = $state('');
   let to = $state('');
   let query = $state('');
 
   function params(before) {
     const p = new URLSearchParams();
-    if (type) p.set('type', type);
-    if (actor) p.set('actor', actor);
+    for (const t of type) p.append('type', t);
+    for (const a of actor) p.append('actor', a);
     if (from) p.set('from', from);
     if (to) p.set('to', to);
     if (from || to) p.set('tz', String(-new Date().getTimezoneOffset()));
@@ -56,26 +57,33 @@
     return p.toString();
   }
 
+  // Mỗi lần tải mang số thứ tự; phản hồi của lần tải cũ (bộ lọc đã đổi) bị bỏ qua.
+  let loadSeq = 0;
+
   async function load() {
+    const seq = ++loadSeq;
     loading = true;
     selected.clear();
     try {
       const page = await api(`/api/history?${params(0)}`);
+      if (seq !== loadSeq) return;
       items = page.items;
       actors = page.actors;
       next = page.nextBeforeId;
       error = '';
     } catch (err) {
-      error = err.message;
+      if (seq === loadSeq) error = err.message;
     } finally {
-      loading = false;
+      if (seq === loadSeq) loading = false;
     }
   }
 
   async function loadMore() {
+    const seq = loadSeq;
     more = true;
     try {
       const page = await api(`/api/history?${params(next)}`);
+      if (seq !== loadSeq) return;
       items = [...items, ...page.items];
       next = page.nextBeforeId;
     } catch (err) {
@@ -95,11 +103,13 @@
   }
 
   function reset() {
-    type = actor = from = to = query = '';
+    type = [];
+    actor = [];
+    from = to = query = '';
     load();
   }
 
-  const filtered = $derived(Boolean(type || actor || from || to || query.trim()));
+  const filtered = $derived(Boolean(type.length || actor.length || from || to || query.trim()));
 
   // ---------- Xóa lịch sử (Quản trị) ----------
   const selected = new SvelteSet();
@@ -158,14 +168,22 @@
     bind:value={query}
     oninput={onQuery}
   />
-  <select bind:value={type} onchange={load} aria-label="Loại đối tượng">
-    <option value="">Mọi đối tượng</option>
-    {#each TYPES as [v, l] (v)}<option value={v}>{l}</option>{/each}
-  </select>
-  <select bind:value={actor} onchange={load} aria-label="Người thao tác">
-    <option value="">Mọi người</option>
-    {#each actors as a (a)}<option value={a}>{a}</option>{/each}
-  </select>
+  <MultiSelect
+    options={TYPES.map(([v, l]) => ({ value: v, label: l }))}
+    value={type}
+    allLabel="Mọi đối tượng"
+    noun="loại đối tượng"
+    ariaLabel="Loại đối tượng"
+    onchange={(v) => ((type = v), load())}
+  />
+  <MultiSelect
+    options={actors.map((a) => ({ value: a, label: a }))}
+    value={actor}
+    allLabel="Mọi người"
+    noun="người"
+    ariaLabel="Người thao tác"
+    onchange={(v) => ((actor = v), load())}
+  />
   <label class="date">Từ <input type="date" bind:value={from} onchange={load} /></label>
   <label class="date">đến <input type="date" bind:value={to} onchange={load} /></label>
   {#if filtered}<button onclick={reset}>Bỏ lọc</button>{/if}

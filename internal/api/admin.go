@@ -33,6 +33,8 @@ func (a *API) registerAdmin(mux *http.ServeMux) {
 
 	// Template tải được với mọi role (chỉ đọc); import cần Vận hành (sheet Range cần Quản trị).
 	mux.Handle("GET /api/import/template", a.require(auth.RoleViewer, a.importTemplate))
+	// Xuất Excel bảng đang hiện trên web (trình duyệt gửi nội dung ô), mọi role.
+	mux.Handle("POST /api/export/xlsx", a.require(auth.RoleViewer, a.exportTable))
 	mux.Handle("POST /api/import/preview", a.require(auth.RoleOperator, a.importPreview))
 	mux.Handle("POST /api/import", a.require(auth.RoleOperator, a.importApply))
 
@@ -93,13 +95,20 @@ func (a *API) deleteHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int64{"deleted": n})
 }
 
+// maxFilterValues giới hạn số giá trị của một bộ lọc chọn nhiều (?type=a&type=b...).
+const maxFilterValues = 100
+
 // historyFilter đọc bộ lọc lịch sử từ query string.
 func historyFilter(w http.ResponseWriter, r *http.Request) (domain.HistoryFilter, bool) {
 	q := r.URL.Query()
 	f := domain.HistoryFilter{
-		ObjectType: q.Get("type"),
-		Actor:      q.Get("actor"),
-		Query:      q.Get("q"),
+		ObjectTypes: nonEmpty(q["type"]),
+		Actors:      nonEmpty(q["actor"]),
+		Query:       q.Get("q"),
+	}
+	if len(f.ObjectTypes) > maxFilterValues || len(f.Actors) > maxFilterValues {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("Mỗi bộ lọc chọn tối đa %d giá trị", maxFilterValues))
+		return f, false
 	}
 	// from/to là ngày theo giờ của người xem; tz = số phút lệch so với UTC (UTC+7 → 420).
 	tz, _ := strconv.Atoi(q.Get("tz"))
@@ -489,4 +498,39 @@ func (a *API) backupRestoreUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// exportTable dựng file Excel một sheet từ bảng trình duyệt gửi lên (đúng cột, thứ tự, nội dung đang hiện).
+// Chỉ định dạng lại dữ liệu người xem đã thấy, không đọc DB nên không cần ghi lịch sử.
+func (a *API) exportTable(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 5<<20)
+	var t xlsx.Table
+	if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
+		writeError(w, http.StatusBadRequest, "Dữ liệu gửi lên không hợp lệ")
+		return
+	}
+	b, err := xlsx.BuildTable(t)
+	if err != nil {
+		if xlsx.IsFormatError(err) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		a.internal(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", xlsxType)
+	w.Header().Set("Content-Disposition", `attachment; filename="export.xlsx"`)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(b)
+}
+
+// nonEmpty bỏ giá trị rỗng của tham số lặp (?type=a&type=b).
+func nonEmpty(vals []string) []string {
+	var out []string
+	for _, v := range vals {
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }

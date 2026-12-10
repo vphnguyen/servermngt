@@ -41,7 +41,7 @@ func TestDeleteHistory(t *testing.T) {
 		t.Fatalf("không chọn dòng nào phải bị chặn, err = %v", err)
 	}
 	ids := []int64{}
-	page, err := domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectType: "issue"})
+	page, err := domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectTypes: []string{"issue"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestDeleteHistory(t *testing.T) {
 		t.Errorf("còn %d dòng, muốn 2", c)
 	}
 	// Xóa tất cả theo bộ lọc: chỉ dòng issue.
-	n, err = domain.DeleteHistory(ctx, d, importer, domain.HistoryDelete{All: true, Filter: domain.HistoryFilter{ObjectType: "issue"}})
+	n, err = domain.DeleteHistory(ctx, d, importer, domain.HistoryDelete{All: true, Filter: domain.HistoryFilter{ObjectTypes: []string{"issue"}}})
 	if err != nil || n != 1 {
 		t.Fatalf("xóa theo bộ lọc: %d %v", n, err)
 	}

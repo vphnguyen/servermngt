@@ -1,26 +1,33 @@
 // Bộ lọc vị trí (thuần JS, có test): DC/Hall từ /api/locations { id, code, kind, buildingId, building, siteId, site }.
+// Lựa chọn `sel` = { siteIds, buildingIds, roomIds }: mỗi cấp là mảng id, rỗng = Tất cả (chọn nhiều được).
+
+const pick = (ids, id) => !ids?.length || ids.includes(id);
 
 /** Danh sách site / building / DC duy nhất, có lọc theo cấp trên đang chọn. */
 export function placeOptions(rooms, sel) {
   const uniq = (items) => [...new Map(items.map((x) => [x.id, x])).values()];
   const sites = uniq(rooms.map((r) => ({ id: r.siteId, name: r.site })));
-  const inSite = rooms.filter((r) => sel.siteId == null || r.siteId === sel.siteId);
+  const inSite = rooms.filter((r) => pick(sel.siteIds, r.siteId));
   const buildings = uniq(inSite.map((r) => ({ id: r.buildingId, name: r.building })));
-  const inBuilding = inSite.filter((r) => sel.buildingId == null || r.buildingId === sel.buildingId);
+  const inBuilding = inSite.filter((r) => pick(sel.buildingIds, r.buildingId));
   return { sites, buildings, rooms: inBuilding };
+}
+
+/** Bỏ các building / DC đã chọn nhưng không còn thuộc cấp trên đang chọn. */
+export function prunePlace(rooms, sel) {
+  const o = placeOptions(rooms, { siteIds: sel.siteIds, buildingIds: [] });
+  const buildingIds = sel.buildingIds.filter((id) => o.buildings.some((b) => b.id === id));
+  const o2 = placeOptions(rooms, { siteIds: sel.siteIds, buildingIds });
+  const roomIds = sel.roomIds.filter((id) => o2.rooms.some((r) => r.id === id));
+  return { siteIds: sel.siteIds, buildingIds, roomIds };
 }
 
 /** Mã DC/Hall khớp lựa chọn; null khi không lọc (Tất cả ở cả 3 cấp). */
 export function roomCodes(rooms, sel) {
-  if (sel.siteId == null && sel.buildingId == null && sel.roomId == null) return null;
+  if (!sel.siteIds?.length && !sel.buildingIds?.length && !sel.roomIds?.length) return null;
   return new Set(
     rooms
-      .filter(
-        (r) =>
-          (sel.siteId == null || r.siteId === sel.siteId) &&
-          (sel.buildingId == null || r.buildingId === sel.buildingId) &&
-          (sel.roomId == null || r.id === sel.roomId),
-      )
+      .filter((r) => pick(sel.siteIds, r.siteId) && pick(sel.buildingIds, r.buildingId) && pick(sel.roomIds, r.id))
       .map((r) => r.code),
   );
 }

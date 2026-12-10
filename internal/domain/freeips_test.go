@@ -151,7 +151,7 @@ func TestRackPowerLimit(t *testing.T) {
 	if err := d.R.QueryRow(`SELECT power_limit_w FROM racks WHERE id = 1`).Scan(&limit); err != nil || limit != domain.DefaultRackLimitW {
 		t.Errorf("0 phải về mặc định: %v", limit)
 	}
-	h, err := domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectType: "rack"})
+	h, err := domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectTypes: []string{"rack"}})
 	if err != nil || len(h.Items) == 0 || h.Items[0].ObjectLabel == "" {
 		t.Errorf("nhãn rack trong lịch sử: %v %+v", err, h)
 	}

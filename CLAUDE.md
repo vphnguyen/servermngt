@@ -81,7 +81,7 @@ scripts/               dev.ps1, test.ps1, build.ps1 (chạy trên Windows, khôn
 
 ## Không làm (giai đoạn 1)
 AD/LDAP, IPv6, PDU/feed A/B, Redfish, quản lý VM riêng, export .xlsx nhiều sheet ngoài template, mobile, trang cảnh báo tổng.
-Export CSV làm ở trình duyệt (`web/src/lib/csv.js`: BOM, `;` mặc định, theo bộ lọc đang hiện).
+Export CSV làm ở trình duyệt (`web/src/lib/csv.js`: BOM, `;` mặc định, theo bộ lọc đang hiện). Xuất Excel "bảng đang hiện" (tab Server): web dựng ô (`web/src/lib/xlsx.js`), `POST /api/export/xlsx` dựng file (`internal/xlsx/table.go`).
 
 ## graphify
 

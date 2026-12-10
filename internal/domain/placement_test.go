@@ -232,7 +232,7 @@ func TestRangeIPsAndIssues(t *testing.T) {
 	if n, _ := domain.CountOpenIssues(ctx, d.R); n != 1 {
 		t.Error("mở lại chưa được")
 	}
-	page, _ := domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectType: "issue"})
+	page, _ := domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectTypes: []string{"issue"}})
 	if len(page.Items) != 2 || page.Items[0].ObjectLabel != "MGMT-01" {
 		t.Errorf("lịch sử: %+v", page.Items)
 	}

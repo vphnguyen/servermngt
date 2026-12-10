@@ -1,28 +1,40 @@
 <script>
   import { onMount } from 'svelte';
-  import { loadLocations, place, setBuilding, setRoom, setSite } from './location.svelte.js';
+  import { loadLocations, place, setBuildings, setRooms, setSites } from './location.svelte.js';
   import { placeOptions } from './location.js';
+  import MultiSelect from './MultiSelect.svelte';
 
-  /** Ba ô chọn Site → Building → DC/Hall, mặc định "Tất cả"; lựa chọn dùng chung mọi tab. */
+  /** Ba ô lọc Site → Building → DC/Hall, chọn được nhiều, mặc định "Tất cả"; lựa chọn dùng chung mọi tab. */
   onMount(loadLocations);
 
   const opts = $derived(placeOptions(place.rooms, place));
-  const num = (v) => (v === '' ? null : Number(v));
 </script>
 
 <span class="place" role="group" aria-label="Lọc theo vị trí">
-  <select value={place.siteId ?? ''} onchange={(e) => setSite(num(e.currentTarget.value))} aria-label="Site">
-    <option value="">Tất cả site</option>
-    {#each opts.sites as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
-  </select>
-  <select value={place.buildingId ?? ''} onchange={(e) => setBuilding(num(e.currentTarget.value))} aria-label="Building">
-    <option value="">Tất cả building</option>
-    {#each opts.buildings as b (b.id)}<option value={b.id}>{b.name}</option>{/each}
-  </select>
-  <select value={place.roomId ?? ''} onchange={(e) => setRoom(num(e.currentTarget.value))} aria-label="DC / Hall">
-    <option value="">Tất cả DC/Hall</option>
-    {#each opts.rooms as r (r.id)}<option value={r.id}>{r.kind} {r.code}</option>{/each}
-  </select>
+  <MultiSelect
+    options={opts.sites.map((s) => ({ value: s.id, label: s.name }))}
+    value={place.siteIds}
+    allLabel="Tất cả site"
+    noun="site"
+    ariaLabel="Site"
+    onchange={setSites}
+  />
+  <MultiSelect
+    options={opts.buildings.map((b) => ({ value: b.id, label: b.name }))}
+    value={place.buildingIds}
+    allLabel="Tất cả building"
+    noun="building"
+    ariaLabel="Building"
+    onchange={setBuildings}
+  />
+  <MultiSelect
+    options={opts.rooms.map((r) => ({ value: r.id, label: `${r.kind} ${r.code}` }))}
+    value={place.roomIds}
+    allLabel="Tất cả DC/Hall"
+    noun="DC/Hall"
+    ariaLabel="DC / Hall"
+    onchange={setRooms}
+  />
 </span>
 
 <style>

@@ -3,9 +3,9 @@
 
   /**
    * Nút "Xuất / Nhập": CSV theo bộ lọc đang áp dụng, template Excel, nhập Excel.
-   * `onCsv(sep)` xuất CSV; `onImport` null = không có quyền nhập.
+   * `onCsv(sep)` xuất CSV; `onXlsx` (tùy chọn) xuất Excel đúng như bảng đang hiện; `onImport` null = không có quyền nhập.
    */
-  let { count, noun, onCsv, onImport = null } = $props();
+  let { count, noun, onCsv, onXlsx = null, onImport = null } = $props();
   let open = $state(false);
   let sep = $state(loadSeparator());
   let root;
@@ -35,6 +35,12 @@
   <button aria-expanded={open} aria-haspopup="true" onclick={() => (open = !open)}>Xuất / Nhập ▾</button>
   {#if open}
     <div class="panel" role="menu">
+      {#if onXlsx}
+        <button role="menuitem" class="item" disabled={count === 0} onclick={() => run(onXlsx)}>
+          <b>Xuất Excel bảng đang hiện</b>
+          <span class="muted">{count} {noun}, đúng các cột đang tick và thứ tự trên màn hình</span>
+        </button>
+      {/if}
       <button role="menuitem" class="item" disabled={count === 0} onclick={() => run(() => onCsv(sep))}>
         <b>Xuất CSV</b>
         <span class="muted">{count} {noun} đang hiện (theo bộ lọc)</span>

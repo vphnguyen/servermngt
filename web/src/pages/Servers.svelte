@@ -21,6 +21,8 @@
   import ServerEditFields from '../lib/bulk/ServerEditFields.svelte';
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
   import { csvFileName, downloadText, toCSV } from '../lib/csv.js';
+  import { buildTable, downloadXlsx } from '../lib/xlsx.js';
+  import MultiSelect from '../lib/MultiSelect.svelte';
   import DataMenu from '../lib/import/DataMenu.svelte';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
   import { selectedRooms } from '../lib/location.svelte.js';
@@ -62,7 +64,7 @@
   let error = $state('');
 
   let query = $state('');
-  let group = $state('');
+  let groupSel = $state([]); // nhóm đang chọn, rỗng = tất cả
   let status = $state('active'); // active | retired | all
 
   let cols = $state(mergeColumns(COLUMNS, loadPref(PREF_COLS, null)));
@@ -165,6 +167,10 @@
   }
 
   const groups = $derived([...new Set(rows.map((r) => r.group).filter(Boolean))].sort(naturalCompare));
+  const groupOptions = $derived([
+    ...groups.map((g) => ({ value: g, label: g })),
+    ...(rows.some((r) => !r.group) ? [{ value: '', label: '(Chưa có nhóm)' }] : []),
+  ]);
   const functions = $derived([...new Set(rows.map((r) => r.function).filter(Boolean))].sort(naturalCompare));
   const retiredCount = $derived(rows.filter((r) => r.retired).length);
 
@@ -174,7 +180,7 @@
     const list = rows
       .filter((r) => inRooms(roomSet, r.room))
       .filter((r) => status === 'all' || (status === 'retired') === r.retired)
-      .filter((r) => !group || r.group === group)
+      .filter((r) => groupSel.length === 0 || groupSel.includes(r.group ?? ''))
       .filter((r) => matches(r, query, SEARCH_FIELDS));
     const col = sort && COL_BY_ID.get(sort.id);
     let cmp = null;
@@ -250,6 +256,45 @@
   function exportCsv(sep) {
     downloadText(csvFileName('server'), toCSV(CSV_COLUMNS, visible, sep));
   }
+
+  // Xuất Excel đúng như bảng đang hiện: chỉ cột đang tick, đúng thứ tự cột, đúng thứ tự dòng và dòng nhóm rack.
+  const portLines = (ports, showName) =>
+    ports
+      .map((p) => {
+        const target = p.switchPort ? `${switchLoc(p)} ${p.switchPort}` : '—';
+        return showName ? `${p.name} — ${target}` : target;
+      })
+      .join('\n');
+  const ipLines = (list) => list.map((ip) => (ip.warning ? `${ip.address} ⚠` : ip.address)).join('\n');
+  const XLSX_CELL = {
+    stt: (s) => indexOf.get(s.id) + 1,
+    network: (s) => netOf(s).label,
+    group: (s) => s.group,
+    function: (s) => s.function,
+    location: (s) => (s.retired ? 'Thu hồi' : loc(s)),
+    serial: (s) => (s.serialIsTemp ? `${s.serial} (tạm)` : s.serial),
+    model: (s) => s.model,
+    dataPorts: (s) => portLines(s.dataPorts, true),
+    mgmtPorts: (s) => portLines(s.mgmtPorts, false),
+    ip: (s) => ipLines(s.dataIPs),
+    ipMgmt: (s) => ipLines(s.mgmtIPs),
+    power: (s) => (s.powerW != null ? formatPower(s.powerW) : 'chưa có'),
+    note: (s) => s.note,
+  };
+  async function exportXlsx() {
+    const secs = sections.map((sec) => ({
+      key: sec.key === null ? null : sec.key ? `Rack ${sec.key} · ${sec.items.length} server` : `Chưa có vị trí (thu hồi) · ${sec.items.length} server`,
+      items: sec.items,
+    }));
+    const table = buildTable('Server', shown, secs, (s, i) => (XLSX_CELL[shown[i].id] ?? ((x) => x[shown[i].id]))(s));
+    exportError = '';
+    try {
+      await downloadXlsx('server', table);
+    } catch (err) {
+      exportError = `Xuất Excel lỗi: ${err.message}`;
+    }
+  }
+  let exportError = $state('');
 
   let importing = $state(false);
   let placing = $state(null); // { mode: create | restore, server }
@@ -336,12 +381,14 @@
     bind:value={query}
   />
   <PlaceFilter />
-  <select bind:value={group} aria-label="Lọc theo nhóm">
-    <option value="">Tất cả nhóm</option>
-    {#each groups as g (g)}
-      <option value={g}>{g}</option>
-    {/each}
-  </select>
+  <MultiSelect
+    options={groupOptions}
+    value={groupSel}
+    allLabel="Tất cả nhóm"
+    noun="nhóm"
+    ariaLabel="Lọc theo nhóm"
+    onchange={(v) => (groupSel = v)}
+  />
   <select bind:value={status} aria-label="Lọc theo trạng thái">
     <option value="active">Đang lắp đặt</option>
     <option value="retired">Server thu hồi ({retiredCount})</option>
@@ -390,9 +437,10 @@
     <button class="primary" onclick={() => (placing = { mode: 'create', server: null })}>+ Thêm server</button>
     <button aria-pressed={editing} onclick={toggleEditing}>{editing ? 'Xong' : 'Chỉnh sửa'}</button>
   {/if}
-  <DataMenu count={visible.length} noun="server" onCsv={exportCsv} onImport={canEdit ? () => (importing = true) : null} />
+  <DataMenu count={visible.length} noun="server" onCsv={exportCsv} onXlsx={exportXlsx} onImport={canEdit ? () => (importing = true) : null} />
 
   {#if notice}<span class="ok" role="status">{notice}</span>{/if}
+  {#if exportError}<span class="err" role="alert">{exportError}</span>{/if}
   <span class="count">
     {#if selected.size > 0}<b>{selected.size} đã chọn</b> ·{/if}
     {visible.length} / {rows.length} server
@@ -633,6 +681,10 @@
 
   .ok {
     color: var(--ok);
+  }
+
+  .err {
+    color: var(--danger);
   }
 
   a {

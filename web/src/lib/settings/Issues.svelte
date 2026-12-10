@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../api.js';
   import { formatTime, matches } from '../text.js';
+  import MultiSelect from '../MultiSelect.svelte';
 
   /** Danh sách "cần chuẩn hóa" sinh ra khi chuyển từ Excel. Vận hành trở lên đánh dấu đã xử lý / mở lại. */
   let { canEdit } = $props();
@@ -10,7 +11,7 @@
   let loading = $state(true);
   let error = $state('');
   let query = $state('');
-  let kind = $state('');
+  let kind = $state([]); // loại đang chọn, rỗng = mọi loại
   let show = $state('open'); // open | done | all
   let busy = $state(0);
 
@@ -31,7 +32,7 @@
   const shown = $derived(
     items
       .filter((i) => show === 'all' || (show === 'open') === !i.resolvedAt)
-      .filter((i) => !kind || i.kind === kind)
+      .filter((i) => kind.length === 0 || kind.includes(i.kind))
       .filter((i) => matches(i, query, ['kind', 'target', 'detail', 'todo'])),
   );
 
@@ -72,10 +73,14 @@
 
 <div class="toolbar">
   <input class="search" type="search" placeholder="Tìm đối tượng, nội dung…" aria-label="Tìm mục" bind:value={query} />
-  <select bind:value={kind} aria-label="Loại">
-    <option value="">Mọi loại</option>
-    {#each kinds as k (k)}<option value={k}>{k}</option>{/each}
-  </select>
+  <MultiSelect
+    options={kinds.map((k) => ({ value: k, label: k }))}
+    value={kind}
+    allLabel="Mọi loại"
+    noun="loại"
+    ariaLabel="Loại"
+    onchange={(v) => (kind = v)}
+  />
   <select bind:value={show} aria-label="Trạng thái">
     <option value="open">Chưa xử lý ({openCount})</option>
     <option value="done">Đã xử lý ({items.length - openCount})</option>

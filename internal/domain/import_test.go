@@ -314,12 +314,21 @@ func TestHistoryAndOverview(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	page, err := domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectType: "server"})
+	page, err := domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectTypes: []string{"server"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(page.Items) != 1 || page.Items[0].ObjectLabel != "SN-A" {
 		t.Fatalf("lịch sử server: %+v", page.Items)
+	}
+	// Chọn nhiều loại / người làm: khớp một trong các giá trị.
+	page, err = domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectTypes: []string{"server", "vlan"}, Actors: []string{importer.Name, "khác"}})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("lọc nhiều loại: %v %+v", err, page.Items)
+	}
+	page, err = domain.ListHistory(ctx, d.R, domain.HistoryFilter{ObjectTypes: []string{"server"}, Actors: []string{"khác"}})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("lọc người làm khác: %v %+v", err, page.Items)
 	}
 	page, err = domain.ListHistory(ctx, d.R, domain.HistoryFilter{Query: "g-x"})
 	if err != nil || len(page.Items) != 1 {

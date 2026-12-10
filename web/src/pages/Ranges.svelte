@@ -4,6 +4,7 @@
   import { api } from '../lib/api.js';
   import { buildRangeTree, childPreset, flattenTree } from '../lib/ranges.js';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
+  import MultiSelect from '../lib/MultiSelect.svelte';
   import { selectedRooms } from '../lib/location.svelte.js';
   import { clusterRooms, rangeInRooms } from '../lib/location.js';
   import { canOperate, matches, naturalCompare } from '../lib/text.js';
@@ -70,8 +71,8 @@
   let error = $state('');
 
   let query = $state('');
-  let zone = $state('');
-  let zoneType = $state(''); // '' | dmz | public | novlan
+  let zone = $state([]); // zone đang chọn, rỗng = tất cả
+  let zoneType = $state([]); // nhãn đang chọn (khớp một trong các nhãn), rỗng = mọi nhãn
   let vlanNo = $state(0); // lọc theo VLAN (từ tab VLAN), 0 = không lọc
   let kind = $state('Data'); // tab: Data | VLAN | Zone | Mgmt
   const TABS = [
@@ -100,8 +101,8 @@
   function showZone(name) {
     const r = rows.find((x) => x.zone === name);
     kind = r?.kind ?? 'Data';
-    zone = name;
-    zoneType = '';
+    zone = [name];
+    zoneType = [];
   }
 
   $effect(() => {
@@ -110,8 +111,8 @@
     const t = tab === 'Mgmt' ? 'Mgmt' : 'Data';
     untrack(() => {
       kind = t;
-      zone = '';
-      zoneType = '';
+      zone = [];
+      zoneType = [];
       vlanNo = 0;
       query = text;
     });
@@ -121,8 +122,8 @@
   // tìm "CIDR" trong ngoặc kép = khớp chính xác (không ra subnet khác có ghi chú nhắc CIDR đó).
   function openSubnet(r) {
     kind = r.kind === 'Mgmt' ? 'Mgmt' : 'Data';
-    zone = '';
-    zoneType = '';
+    zone = [];
+    zoneType = [];
     vlanNo = 0;
     query = `"${r.cidr}"`;
   }
@@ -131,8 +132,8 @@
   function showVlan(no) {
     const r = rows.find((x) => x.vlanNo === no);
     kind = r?.kind ?? 'Data';
-    zone = '';
-    zoneType = '';
+    zone = [];
+    zoneType = [];
     vlanNo = no;
   }
 
@@ -196,11 +197,11 @@
   const zones = $derived([...new Set(tabRows.map((r) => r.zone).filter(Boolean))].sort(naturalCompare));
   const tree = $derived(buildRangeTree(tabRows));
   const roomSet = $derived(selectedRooms());
-  const filtering = $derived(Boolean(query.trim() || zone || zoneType || vlanNo || roomSet));
+  const filtering = $derived(Boolean(query.trim() || zone.length || zoneType.length || vlanNo || roomSet));
 
   const match = (r) =>
     rangeInRooms(roomSet, r, byCluster) &&
-    (!zone || r.zone === zone) && (!zoneType || zoneTypeTest(zoneType)(r)) && (!vlanNo || r.vlanNo === vlanNo) && matches(r, query, SEARCH_FIELDS);
+    (zone.length === 0 || zone.includes(r.zone)) && (zoneType.length === 0 || zoneType.some((t) => zoneTypeTest(t)(r))) && (!vlanNo || r.vlanNo === vlanNo) && matches(r, query, SEARCH_FIELDS);
 
   // Khi đang lọc: hiện range khớp và mọi range mẹ của nó (tự mở). Không lọc: theo nút mở/đóng.
   const lines = $derived(flattenTree(tree, { match: filtering ? match : null, expanded, gaps: true }));
@@ -219,7 +220,9 @@
     kind = k;
     selected.clear();
     ipOpen = 0;
-    if (zone && !rows.some((r) => r.kind === k && r.zone === zone)) zone = '';
+    zone = zone.filter((z) => rows.some((r) => r.kind === k && r.zone === z));
+    // Lọc nhãn chỉ có ở tab Subnet Data (ô lọc ẩn ở tab khác) nên bỏ khi rời tab đó.
+    if (k !== 'Data') zoneType = [];
   }
 
   function toggle(id) {
@@ -274,16 +277,22 @@
   />
   <PlaceFilter />
   {#if kind === 'Data'}
-    <select bind:value={zone} aria-label="Lọc theo zone">
-      <option value="">Tất cả zone</option>
-      {#each zones as z (z)}
-        <option value={z}>{z}</option>
-      {/each}
-    </select>
-    <select bind:value={zoneType} aria-label="Lọc theo nhãn">
-      <option value="">Mọi nhãn</option>
-      {#each ZONE_TYPES as [v, label] (v)}<option value={v}>{label}</option>{/each}
-    </select>
+    <MultiSelect
+      options={zones.map((z) => ({ value: z, label: z }))}
+      value={zone}
+      allLabel="Tất cả zone"
+      noun="zone"
+      ariaLabel="Lọc theo zone"
+      onchange={(v) => (zone = v)}
+    />
+    <MultiSelect
+      options={ZONE_TYPES.map(([v, label]) => ({ value: v, label }))}
+      value={zoneType}
+      allLabel="Mọi nhãn"
+      noun="nhãn"
+      ariaLabel="Lọc theo nhãn"
+      onchange={(v) => (zoneType = v)}
+    />
   {/if}
   {#if vlanNo}<button class="chip-btn" onclick={() => (vlanNo = 0)} title="Bỏ lọc VLAN">VLAN {vlanNo} ✕</button>{/if}
   {#if kind === 'Data'}

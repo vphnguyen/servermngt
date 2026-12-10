@@ -160,7 +160,7 @@
     <table>
       <thead>
         <tr>
-          <th class="num">VLAN</th>
+          <th>VLAN</th>
           <th>Tên</th>
           <th>Zone</th>
           <th class="num">Subnet</th>
@@ -180,7 +180,7 @@
               {@render form()}
             {:else}
               <tr>
-                <td class="num mono">
+                <td class="mono">
                   <button class="twisty" aria-expanded={openIds.has(v.id)} title="Xem danh sách subnet của VLAN" onclick={() => toggleOpen(v.id)}>{openIds.has(v.id) ? '▾' : '▸'}</button>
                   <b>{v.no}</b>
                 </td>

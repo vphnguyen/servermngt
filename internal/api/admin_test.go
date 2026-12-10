@@ -49,6 +49,17 @@ func TestAdminEndpointsRoles(t *testing.T) {
 	if res, _ := postBody(t, xem, srv.URL+"/api/users", map[string]string{"username": "moi", "password": "mat-khau-dai", "role": "Xem"}); res.StatusCode != http.StatusForbidden {
 		t.Errorf("Xem tạo user: %d", res.StatusCode)
 	}
+	if res, body := postBody(t, xem, srv.URL+"/api/export/xlsx", map[string]any{
+		"sheet": "Server", "columns": []map[string]any{{"label": "Serial"}}, "rows": []map[string]any{{"cells": []string{"SN1"}}},
+	}); res.StatusCode != http.StatusOK || !bytes.HasPrefix(body, []byte("PK")) {
+		t.Errorf("Xem xuất Excel: %d %.200s", res.StatusCode, body)
+	}
+	if res, _ := get(t, xem, srv.URL+"/api/history?"+strings.Repeat("type=a&", 101)); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("quá nhiều giá trị lọc: %d, muốn 400", res.StatusCode)
+	}
+	if res, _ := postBody(t, xem, srv.URL+"/api/export/xlsx", map[string]any{"sheet": "x"}); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("bảng rỗng: %d, muốn 400", res.StatusCode)
+	}
 	res, _ := get(t, xem, srv.URL+"/api/import/template?data=1")
 	if res.Header.Get("Content-Type") != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
 		!strings.Contains(res.Header.Get("Content-Disposition"), ".xlsx") {
