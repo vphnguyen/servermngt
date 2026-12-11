@@ -229,11 +229,8 @@
         <label class="check">
           <input type="checkbox" checked={settings.rackSolid} onchange={(e) => setRackSolid(e.currentTarget.checked)} />
           <span>
-            Rack view: tô thiết bị màu đậm
-            <span class="muted small">
-              — server / switch tô đặc như nút bấm; bỏ tick thì tô nhạt (mờ) như hiện tại. Màu lấy theo model, chưa chọn thì
-              dùng màu chủ đạo.
-            </span>
+            Tô đậm màu thiết bị
+            <span class="muted small"> — Hiển thị màu Server / Switch dạng solid thay vì transparent background.</span>
           </span>
         </label>
       </section>
@@ -570,10 +567,14 @@
     margin: 8px 2px 0;
   }
 
+  .check + .check {
+    margin-top: 14px;
+  }
+
   .check {
     display: flex;
     gap: 10px;
-    align-items: center;
+    align-items: flex-start;
     cursor: pointer;
   }
 
@@ -581,6 +582,10 @@
     min-height: auto;
     width: 16px;
     height: 16px;
+    flex: none;
+    margin: 0;
+    /* căn giữa dòng chữ đầu tiên (line-height 1.45 ở app.css) */
+    margin-top: calc((1.45em - 16px) / 2);
   }
 
   .count {
