@@ -25,6 +25,8 @@
   import { focusRoom, loadLocations, selectedRooms } from '../lib/location.svelte.js';
   import { canOperate, formatPower } from '../lib/text.js';
   import PlaceDialog from '../lib/PlaceDialog.svelte';
+  import { itemColorVars } from '../lib/colors.js';
+  import { linkText, memberKey, wirePaths } from '../lib/wires.js';
 
   /** @type {{ user: object, mode: 'grid' | 'wide', focusId: number | null }} */
   let { user, mode, focusId = null } = $props();
@@ -173,9 +175,51 @@
     if (it.type === 'server') {
       lines.push(`IP: ${it.ip || '—'}`, `IP MGMT: ${it.ipMgmt || '—'}`);
       lines.push(it.powerW != null ? formatPower(it.powerW) : 'Chưa có thông số công suất');
+      if (it.links?.length) lines.push('Dây:', ...it.links.map((l) => `  ${linkText(l)}`));
     }
     return lines.join('\n');
   }
+
+  // Rack view: rê chuột lên server → vẽ dây (gộp theo member switch, loại port, màu port) tới switch tương ứng.
+  let wireWrap = $state();
+  let hover = $state(null); // { id, wires, missing, w, h, targets: Set<memberKey> }
+
+  function showWires(it, el) {
+    if (!wireWrap || !it.links?.length) {
+      hover = null;
+      return;
+    }
+    const base = wireWrap.getBoundingClientRect();
+    const rel = (r) => ({ x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height });
+    const targets = new Map();
+    for (const sw of wireWrap.querySelectorAll('[data-member]')) {
+      targets.set(sw.dataset.member, rel(sw.getBoundingClientRect()));
+    }
+    const { wires, missing } = wirePaths(rel(el.getBoundingClientRect()), it.links, targets);
+    hover = {
+      id: it.id,
+      wires,
+      missing,
+      w: wireWrap.scrollWidth,
+      h: wireWrap.scrollHeight,
+      targets: new Set(it.links.map((l) => memberKey(l.switchId, l.memberNo))),
+    };
+  }
+
+  function hideWires(it) {
+    if (hover?.id === it.id) hover = null;
+  }
+
+  // Cuộn làm lệch tọa độ đã tính → ẩn dây.
+  onMount(() => {
+    const off = () => (hover = null);
+    window.addEventListener('scroll', off, true);
+    window.addEventListener('resize', off);
+    return () => {
+      window.removeEventListener('scroll', off, true);
+      window.removeEventListener('resize', off);
+    };
+  });
 </script>
 
 <div class="toolbar">
@@ -312,6 +356,7 @@
   {/each}
   {/each}
 {:else}
+  <div class="wire-wrap" bind:this={wireWrap}>
   {#each shownRooms as room (room.id)}
   {@render roomTitle(room)}
   <div
@@ -360,10 +405,17 @@
                 class="item server"
                 class:bad={bad.has(itemKey(it))}
                 class:nopower={it.powerW == null}
+                class:colored={!!it.color}
+                class:wired={hover?.id === it.id}
                 href="#/server/{it.id}"
+                style={itemColorVars(it.color)}
                 style:top="{top}px"
                 style:height="{it.uHeight * UNIT_PX - 1}px"
                 title={itemTitle(it)}
+                onmouseenter={(e) => showWires(it, e.currentTarget)}
+                onmouseleave={() => hideWires(it)}
+                onfocus={(e) => showWires(it, e.currentTarget)}
+                onblur={() => hideWires(it)}
               >
                 {#each serverLines(it) as line, n (n)}<span class="label">{line}</span>{/each}
               </a>
@@ -371,6 +423,10 @@
               <div
                 class="item switch"
                 class:bad={bad.has(itemKey(it))}
+                class:colored={!!it.color}
+                class:linked={hover?.targets.has(memberKey(it.id, it.memberNo))}
+                data-member={memberKey(it.id, it.memberNo)}
+                style={itemColorVars(it.color)}
                 style:top="{top}px"
                 style:height="{it.uHeight * UNIT_PX - 1}px"
                 title={itemTitle(it)}
@@ -390,11 +446,29 @@
     {/each}
   </div>
   {/each}
+  {#if hover}
+    <svg class="wires" width={hover.w} height={hover.h} aria-hidden="true">
+      {#each hover.wires as w, i (i)}
+        <path d={w.d} class="halo" />
+        <path d={w.d} stroke={w.color} class="wire" />
+        <circle cx={w.x1} cy={w.y1} r="3.5" fill={w.color} />
+        <circle cx={w.x2} cy={w.y2} r="3.5" fill={w.color} />
+      {/each}
+    </svg>
+    {#if hover.missing.length}
+      <div class="wire-note" role="status">
+        Dây tới switch không hiện trong vị trí đang chọn:
+        {#each hover.missing as l, i (i)}<div>{linkText(l)}</div>{/each}
+      </div>
+    {/if}
+  {/if}
+  </div>
   <div class="legend muted small">
     <span><i class="sw server"></i>Server (bấm để mở)</span>
     <span><i class="sw switch"></i>Switch</span>
     <span><i class="sw bad"></i>Chồng U</span>
     <span><i class="sw glow"></i>Vượt ngưỡng công suất</span>
+    <span>Rê chuột lên server để xem dây tới switch (màu theo port ở Model server)</span>
     {#if canAdd}<span>Nhấp đúp ô U trống để thêm server</span>{/if}
     {#if addNotice}<span class="ok" role="status">{addNotice}</span>{/if}
   </div>
@@ -820,6 +894,75 @@
     background: color-mix(in srgb, var(--text-muted) 22%, var(--surface));
     border-color: color-mix(in srgb, var(--text-muted) 50%, transparent);
     color: var(--text);
+  }
+
+  /* Màu theo model (Settings → Model server / Model switch) */
+  .item.colored {
+    background: color-mix(in srgb, var(--c) 30%, var(--surface));
+    border-color: color-mix(in srgb, var(--c) 75%, transparent);
+    color: var(--text);
+  }
+
+  .item.server.colored:hover,
+  .item.server.colored.wired {
+    background: var(--c);
+    color: var(--c-text);
+  }
+
+  .item.server.wired {
+    z-index: 2;
+    box-shadow: 0 0 0 2px var(--text);
+  }
+
+  .item.switch.linked {
+    z-index: 2;
+    box-shadow:
+      0 0 0 2px var(--text),
+      0 0 10px 2px color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+
+  /* Dây khi rê chuột lên server */
+  .wire-wrap {
+    position: relative;
+  }
+
+  .wires {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 20;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .wires path {
+    fill: none;
+    stroke-linecap: round;
+  }
+
+  .wires .halo {
+    stroke: var(--surface);
+    stroke-width: 6;
+    opacity: 0.85;
+  }
+
+  .wires .wire {
+    stroke-width: 3;
+  }
+
+  .wire-note {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 40;
+    max-width: 420px;
+    padding: 8px 12px;
+    font-size: 12px;
+    background: var(--surface);
+    border: 1px solid var(--warn);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    pointer-events: none;
   }
 
   .item.bad {

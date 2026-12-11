@@ -24,10 +24,18 @@ export function toModelRequest(form) {
   return {
     name: form.name,
     description: form.description?.trim() || null,
+    color: form.color || null,
     uHeight: Number(form.uHeight),
     psuCount: numOrNull(form.psuCount),
     psuWatt: numOrNull(form.psuWatt),
     loadFactor: pct == null ? null : Math.round(pct * 10) / 1000,
-    ports: form.ports.map((p) => ({ id: p.id, name: p.name, kind: p.kind, speed: p.speed, portType: p.portType || null })),
+    ports: form.ports.map((p) => ({
+      id: p.id,
+      name: p.name,
+      kind: p.kind,
+      speed: p.speed,
+      portType: p.portType || null,
+      color: p.color || null,
+    })),
   };
 }

@@ -36,8 +36,8 @@ func createServerModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, req S
 		return 0, err
 	}
 	res, err := tx.ExecContext(ctx, `
-INSERT INTO server_models(name, description, u_height, psu_count, psu_watt, load_factor) VALUES (?, ?, ?, ?, ?, ?)`,
-		req.Name, req.Description, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor)
+INSERT INTO server_models(name, description, color, u_height, psu_count, psu_watt, load_factor) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		req.Name, req.Description, req.Color, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor)
 	if err != nil {
 		return 0, err
 	}
@@ -47,8 +47,8 @@ INSERT INTO server_models(name, description, u_height, psu_count, psu_watt, load
 	}
 	ports := make([]string, 0, len(req.Ports))
 	for _, p := range req.Ports {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO server_model_ports(model_id, name, kind, speed, port_type) VALUES (?, ?, ?, ?, ?)`,
-			id, p.Name, p.Kind, p.Speed, p.PortType); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO server_model_ports(model_id, name, kind, speed, port_type, color) VALUES (?, ?, ?, ?, ?, ?)`,
+			id, p.Name, p.Kind, p.Speed, p.PortType, p.Color); err != nil {
 			return 0, err
 		}
 		ports = append(ports, portLabel(p))
@@ -57,6 +57,9 @@ INSERT INTO server_models(name, description, u_height, psu_count, psu_watt, load
 	snap := modelSnapshot(req.Name, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor, ports)
 	if req.Description != nil {
 		snap["mô tả"] = *req.Description
+	}
+	if req.Color != nil {
+		snap["màu"] = *req.Color
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "server_model", ObjectID: &id, Action: "Thêm model server",
@@ -127,6 +130,7 @@ SELECT m.name, m.u_height, m.psu_count, m.psu_watt, m.load_factor,
 type SwitchModelCreate struct {
 	Name        string  `json:"name"`
 	PortType    *string `json:"portType"`
+	Color       *string `json:"color"`
 	PortRows    int     `json:"portRows"` // 0 = mặc định 2
 	Ports       int     `json:"ports"`
 	MemberCount int     `json:"memberCount"`
@@ -142,7 +146,7 @@ func CreateSwitchModel(ctx context.Context, d *db.DB, actor audit.Actor, req Swi
 }
 
 func createSwitchModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, req SwitchModelCreate) (int64, error) {
-	upd := SwitchModelUpdate{Name: req.Name, PortType: req.PortType, PortRows: req.PortRows, Ports: req.Ports, UHeight: req.UHeight}
+	upd := SwitchModelUpdate{Name: req.Name, PortType: req.PortType, Color: req.Color, PortRows: req.PortRows, Ports: req.Ports, UHeight: req.UHeight}
 	if err := validateSwitchModel(&upd); err != nil {
 		return 0, err
 	}
@@ -160,8 +164,8 @@ func createSwitchModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, req S
 	if upd.PortType, err = samePortType(ctx, tx, upd.PortType, 0); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO switch_models(name, port_type, port_rows, ports, member_count, u_height) VALUES (?, ?, ?, ?, ?, ?)`,
-		upd.Name, upd.PortType, upd.PortRows, upd.Ports, req.MemberCount, upd.UHeight)
+	res, err := tx.ExecContext(ctx, `INSERT INTO switch_models(name, port_type, color, port_rows, ports, member_count, u_height) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		upd.Name, upd.PortType, upd.Color, upd.PortRows, upd.Ports, req.MemberCount, upd.UHeight)
 	if err != nil {
 		return 0, err
 	}
@@ -171,6 +175,9 @@ func createSwitchModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, req S
 	}
 	snap := switchModelSnapshot(upd.Name, upd.PortType, upd.PortRows, upd.Ports, upd.UHeight)
 	snap["member"] = req.MemberCount
+	if upd.Color != nil {
+		snap["màu"] = *upd.Color
+	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "switch_model", ObjectID: &id, Action: "Thêm model switch",
 		New: snap,

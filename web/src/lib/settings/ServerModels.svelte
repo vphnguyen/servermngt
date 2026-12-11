@@ -2,6 +2,8 @@
   import { onMount, tick } from 'svelte';
   import { api } from '../api.js';
   import { formatPower, matches, naturalCompare } from '../text.js';
+  import ColorPicker from '../ColorPicker.svelte';
+  import { LINK_DEFAULTS, colorName } from '../colors.js';
   import ImpactBox from './ImpactBox.svelte';
   import { portSummary, toModelRequest } from './models.js';
 
@@ -47,11 +49,12 @@
       id: m.id,
       name: m.name,
       description: m.description ?? '',
+      color: m.color ?? '',
       uHeight: m.uHeight,
       psuCount: m.psuCount ?? '',
       psuWatt: m.psuWatt ?? '',
       loadPct: m.loadFactor != null ? Math.round(m.loadFactor * 1000) / 10 : '',
-      ports: m.ports.map((p) => ({ ...p, portType: p.portType ?? '' })),
+      ports: m.ports.map((p) => ({ ...p, portType: p.portType ?? '', color: p.color ?? '' })),
       serverCount: m.serverCount,
     };
     impact = null;
@@ -66,14 +69,15 @@
       id: 0,
       name: '',
       description: '',
+      color: '',
       uHeight: 1,
       psuCount: '',
       psuWatt: '',
       loadPct: '',
       ports: [
-        { id: 0, name: 'port0', kind: 'Data', speed: '25G', portType: '', cables: 0 },
-        { id: 0, name: 'port1', kind: 'Data', speed: '25G', portType: '', cables: 0 },
-        { id: 0, name: 'mgmt', kind: 'Mgmt', speed: '1G', portType: '', cables: 0 },
+        { id: 0, name: 'port0', kind: 'Data', speed: '25G', portType: '', color: '', cables: 0 },
+        { id: 0, name: 'port1', kind: 'Data', speed: '25G', portType: '', color: '', cables: 0 },
+        { id: 0, name: 'mgmt', kind: 'Mgmt', speed: '1G', portType: '', color: '', cables: 0 },
       ],
       serverCount: 0,
     };
@@ -129,8 +133,9 @@
     const data = form.ports.filter((p) => p.kind === 'Data');
     const speed = data[data.length - 1]?.speed ?? '25G';
     const portType = data[data.length - 1]?.portType ?? '';
+    const color = data[data.length - 1]?.color ?? '';
     const at = form.ports.findIndex((p) => p.kind === 'Mgmt');
-    const port = { id: 0, name: `port${n}`, kind: 'Data', speed, portType, cables: 0 };
+    const port = { id: 0, name: `port${n}`, kind: 'Data', speed, portType, color, cables: 0 };
     if (at < 0) form.ports.push(port);
     else form.ports.splice(at, 0, port);
     impact = null;
@@ -198,11 +203,15 @@
       <label>W / PSU<input type="number" min="0" step="1" placeholder="chưa có" bind:value={form.psuWatt} oninput={() => (impact = null)} /></label>
       <label>Hệ số tải (%)<input type="number" min="0" max="100" step="0.1" placeholder="chưa có" bind:value={form.loadPct} oninput={() => (impact = null)} /></label>
       <label class="desc">Mô tả<input maxlength="500" placeholder="không bắt buộc" bind:value={form.description} oninput={() => (impact = null)} /></label>
+      <div class="field">
+        <span>Màu ở Rack view</span>
+        <ColorPicker label="Màu server" value={form.color} onchange={(c) => ((form.color = c), (impact = null))} />
+      </div>
     </div>
 
     <table class="ports">
       <thead>
-        <tr><th>Port</th><th>Loại</th><th>Tốc độ</th><th>Loại port</th><th class="num">Dây đang cắm</th><th></th></tr>
+        <tr><th>Port</th><th>Loại</th><th>Tốc độ</th><th>Loại port</th><th title="Màu dây khi rê chuột lên server ở Rack view">Màu dây</th><th class="num">Dây đang cắm</th><th></th></tr>
       </thead>
       <tbody>
         {#each form.ports as p, i (p.id || `new-${i}`)}
@@ -223,6 +232,14 @@
                   <option value={p.portType}>{p.portType} (không còn ở model switch)</option>
                 {/if}
               </select>
+            </td>
+            <td>
+              <ColorPicker
+                label="Màu dây {p.name}"
+                value={p.color}
+                defaultColor={LINK_DEFAULTS[p.kind]}
+                onchange={(c) => ((p.color = c), (impact = null))}
+              />
             </td>
             <td class="num">
               {#if p.id === 0}<span class="badge accent">mới</span>{:else if p.cables > 0}<span class="warn">{p.cables}</span>{:else}<span class="muted">0</span>{/if}
@@ -292,7 +309,11 @@
           {#each rows as m (m.id)}
             {@const ps = portSummary(m.ports)}
             <tr class:selected={form?.id === m.id}>
-              <td>{m.name}</td>
+              <td>
+                <span class="mname">
+                  <i class="msw" class:none={!m.color} style:background={m.color || null} title="Màu: {colorName(m.color)}"></i>{m.name}
+                </span>
+              </td>
               <td class="desc-cell" title={m.description ?? ''}>{m.description ?? ''}</td>
               <td class="num">{m.uHeight}U</td>
               <td class="num">{m.psuCount ?? '—'}</td>
@@ -465,5 +486,31 @@
 
   .grid label.desc input {
     width: 320px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .mname {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .msw {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--text) 25%, transparent);
+  }
+
+  .msw.none {
+    background: var(--accent-soft);
   }
 </style>

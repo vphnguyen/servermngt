@@ -23,6 +23,20 @@ type RackItem struct {
 	LocationShort string `json:"locationShort"` // "L03_01.F12.U4(4)"
 	IP            string `json:"ip"`            // chỉ server: IP Data (gồm public) nhỏ nhất, "" nếu chưa có
 	IPMgmt        string `json:"ipMgmt"`        // chỉ server: IP Mgmt nhỏ nhất
+
+	Color    *string    `json:"color"`              // màu theo model; nil = mặc định
+	MemberNo int        `json:"memberNo,omitempty"` // chỉ switch: số member
+	Links    []RackLink `json:"links,omitempty"`    // chỉ server: dây gộp theo (member switch, loại port, màu port)
+}
+
+// RackLink là một nhóm dây của server tới một member switch, cùng loại port và cùng màu port — vẽ thành 1 dây.
+type RackLink struct {
+	SwitchID int64    `json:"switchId"`
+	MemberNo int      `json:"memberNo"`
+	Switch   string   `json:"switch"` // tên switch
+	Kind     string   `json:"kind"`   // Data | Mgmt
+	Color    *string  `json:"color"`  // màu port trong model server; nil = mặc định theo loại
+	Ports    []string `json:"ports"`  // "port0 → xe-1/0/3"
 }
 
 // RackView là một rack kèm vị trí, U đã dùng, công suất và các thiết bị.
@@ -72,7 +86,7 @@ SELECT r.id, r.code, r.u_count, r.power_limit_w,
 
 // Server thu hồi (không có rack hoặc trạng thái "Thu hồi") không chiếm U, không tính công suất (quy tắc 7).
 const rackServersSQL = `
-SELECT s.id, s.serial, s.group_name, t.name, s.rack_id, s.u_start, t.u_height,
+SELECT s.id, s.serial, s.group_name, t.name, t.color, s.rack_id, s.u_start, t.u_height,
        t.psu_count, t.psu_watt, t.load_factor
   FROM servers s
   JOIN server_models t ON t.id = s.model_id
@@ -80,7 +94,7 @@ SELECT s.id, s.serial, s.group_name, t.name, s.rack_id, s.u_start, t.u_height,
  ORDER BY s.id`
 
 const rackSwitchesSQL = `
-SELECT sw.id, sw.name, sm.name, m.member_no, m.rack_id, m.u_start, m.u_height,
+SELECT sw.id, sw.name, sm.name, sm.color, m.member_no, m.rack_id, m.u_start, m.u_height,
        (SELECT count(*) FROM switch_members x WHERE x.switch_id = sw.id)
   FROM switch_members m
   JOIN switches sw ON sw.id = m.switch_id
@@ -123,7 +137,7 @@ func ListRacks(ctx context.Context, q Querier) ([]RackView, error) {
 			psu          sql.NullInt64
 			watt, factor sql.NullFloat64
 		)
-		if err := rows.Scan(&it.ID, &it.Label, &it.Group, &it.Model, &rackID, &uStart, &it.UHeight,
+		if err := rows.Scan(&it.ID, &it.Label, &it.Group, &it.Model, &it.Color, &rackID, &uStart, &it.UHeight,
 			&psu, &watt, &factor); err != nil {
 			rows.Close()
 			return nil, err
@@ -166,10 +180,11 @@ func ListRacks(ctx context.Context, q Querier) ([]RackView, error) {
 			rackID          int64
 			uStart          sql.NullInt64
 		)
-		if err := rows.Scan(&it.ID, &it.Label, &it.Model, &member, &rackID, &uStart, &it.UHeight, &members); err != nil {
+		if err := rows.Scan(&it.ID, &it.Label, &it.Model, &it.Color, &member, &rackID, &uStart, &it.UHeight, &members); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		it.MemberNo = member
 		if members > 1 {
 			it.Label = it.Label + " #" + strconv.Itoa(member)
 		}
@@ -182,6 +197,9 @@ func ListRacks(ctx context.Context, q Querier) ([]RackView, error) {
 	}
 
 	if err := attachFirstIPs(ctx, q, out); err != nil {
+		return nil, err
+	}
+	if err := attachLinks(ctx, q, out); err != nil {
 		return nil, err
 	}
 
@@ -246,6 +264,78 @@ func attachFirstIPs(ctx context.Context, q Querier, racks []RackView) error {
 		}
 	}
 	return rows.Err()
+}
+
+// attachLinks gắn dây của từng server, gộp theo (member switch, loại port, màu port): mỗi nhóm vẽ 1 dây ở Rack view.
+func attachLinks(ctx context.Context, q Querier, racks []RackView) error {
+	byServer := map[int64][]*RackItem{}
+	for i := range racks {
+		for j := range racks[i].Items {
+			it := &racks[i].Items[j]
+			if it.Type == "server" {
+				byServer[it.ID] = append(byServer[it.ID], it)
+			}
+		}
+	}
+	if len(byServer) == 0 {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx, `
+SELECT c.server_id, sw.id, sw.name, m.member_no, sp.port_no, p.name, p.kind, p.speed, p.color
+  FROM connections c
+  JOIN server_model_ports p ON p.id = c.model_port_id
+  JOIN switch_ports sp ON sp.id = c.switch_port_id
+  JOIN switch_members m ON m.id = sp.member_id
+  JOIN switches sw ON sw.id = m.switch_id
+ ORDER BY c.server_id, sw.id, m.member_no, p.kind = 'Mgmt', length(p.name), p.name`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type key struct {
+		sid, swID   int64
+		member      int
+		kind, color string
+	}
+	idx := map[key]int{}
+	links := map[int64][]RackLink{}
+	for rows.Next() {
+		var (
+			sid, swID      int64
+			swName, pName  string
+			kind, speed    string
+			member, portNo int
+			color          *string
+		)
+		if err := rows.Scan(&sid, &swID, &swName, &member, &portNo, &pName, &kind, &speed, &color); err != nil {
+			return err
+		}
+		if _, ok := byServer[sid]; !ok {
+			continue
+		}
+		k := key{sid, swID, member, kind, ""}
+		if color != nil {
+			k.color = *color
+		}
+		port := pName + " → " + SpeedPrefix(speed) + SwitchPortName(member, portNo)
+		if i, ok := idx[k]; ok {
+			links[sid][i].Ports = append(links[sid][i].Ports, port)
+			continue
+		}
+		idx[k] = len(links[sid])
+		links[sid] = append(links[sid], RackLink{
+			SwitchID: swID, MemberNo: member, Switch: swName, Kind: kind, Color: color, Ports: []string{port},
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for sid, items := range byServer {
+		for _, it := range items {
+			it.Links = links[sid]
+		}
+	}
+	return nil
 }
 
 func addrLess(a, b string) bool {

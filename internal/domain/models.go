@@ -25,7 +25,9 @@ type ModelPort struct {
 	Speed string `json:"speed"` // 25G, 1G...
 	// PortType là loại port (quang, đồng...), chọn trong các loại khai báo ở model switch. nil = chưa chọn.
 	PortType *string `json:"portType"`
-	Cables   int     `json:"cables"`
+	// Color là màu dây của port khi vẽ ở Rack view ("#rrggbb"). nil = màu mặc định theo loại Data/Mgmt.
+	Color  *string `json:"color"`
+	Cables int     `json:"cables"`
 }
 
 // ServerModelRow là một model server trong màn Settings.
@@ -33,6 +35,7 @@ type ServerModelRow struct {
 	ID          int64       `json:"id"`
 	Name        string      `json:"name"`
 	Description *string     `json:"description"`
+	Color       *string     `json:"color"` // màu server ở Rack view; nil = mặc định
 	UHeight     int         `json:"uHeight"`
 	PSUCount    *int        `json:"psuCount"`
 	PSUWatt     *float64    `json:"psuWatt"`
@@ -46,7 +49,7 @@ type ServerModelRow struct {
 // ListServerModels trả về mọi model server kèm port và số server đang dùng.
 func ListServerModels(ctx context.Context, q Querier) ([]ServerModelRow, error) {
 	rows, err := q.QueryContext(ctx, `
-SELECT m.id, m.name, m.description, m.u_height, m.psu_count, m.psu_watt, m.load_factor,
+SELECT m.id, m.name, m.description, m.color, m.u_height, m.psu_count, m.psu_watt, m.load_factor,
        (SELECT count(*) FROM servers s WHERE s.model_id = m.id),
        (SELECT count(*) FROM servers s WHERE s.model_id = m.id AND s.rack_id IS NOT NULL
            AND coalesce(s.manual_status, '') <> 'Thu hồi')
@@ -58,7 +61,7 @@ SELECT m.id, m.name, m.description, m.u_height, m.psu_count, m.psu_watt, m.load_
 	idx := map[int64]int{}
 	for rows.Next() {
 		var m ServerModelRow
-		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.UHeight, &m.PSUCount, &m.PSUWatt, &m.LoadFactor,
+		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.Color, &m.UHeight, &m.PSUCount, &m.PSUWatt, &m.LoadFactor,
 			&m.ServerCount, &m.ActiveCount); err != nil {
 			rows.Close()
 			return nil, err
@@ -75,7 +78,7 @@ SELECT m.id, m.name, m.description, m.u_height, m.psu_count, m.psu_watt, m.load_
 	}
 
 	rows, err = q.QueryContext(ctx, `
-SELECT p.model_id, p.id, p.name, p.kind, p.speed, p.port_type,
+SELECT p.model_id, p.id, p.name, p.kind, p.speed, p.port_type, p.color,
        (SELECT count(*) FROM connections c WHERE c.model_port_id = p.id)
   FROM server_model_ports p
  ORDER BY p.model_id, p.kind = 'Mgmt', length(p.name), p.name`)
@@ -85,7 +88,7 @@ SELECT p.model_id, p.id, p.name, p.kind, p.speed, p.port_type,
 	for rows.Next() {
 		var mid int64
 		var p ModelPort
-		if err := rows.Scan(&mid, &p.ID, &p.Name, &p.Kind, &p.Speed, &p.PortType, &p.Cables); err != nil {
+		if err := rows.Scan(&mid, &p.ID, &p.Name, &p.Kind, &p.Speed, &p.PortType, &p.Color, &p.Cables); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -101,6 +104,7 @@ SELECT p.model_id, p.id, p.name, p.kind, p.speed, p.port_type,
 type ServerModelUpdate struct {
 	Name        string      `json:"name"`
 	Description *string     `json:"description"`
+	Color       *string     `json:"color"`
 	UHeight     int         `json:"uHeight"`
 	PSUCount    *int        `json:"psuCount"`
 	PSUWatt     *float64    `json:"psuWatt"`
@@ -150,6 +154,9 @@ func validateServerModel(req *ServerModelUpdate) error {
 	if req.Description, err = optText(req.Description, "Mô tả", maxDescriptionLen); err != nil {
 		return err
 	}
+	if req.Color, err = optColor(req.Color); err != nil {
+		return err
+	}
 	if req.UHeight < 1 || req.UHeight > maxModelU {
 		return ruleErr("Số U phải từ 1 đến %d", maxModelU)
 	}
@@ -191,6 +198,9 @@ func validateServerModel(req *ServerModelUpdate) error {
 		if p.PortType, err = optText(p.PortType, "Loại port", maxPortTypeLen); err != nil {
 			return err
 		}
+		if p.Color, err = optColor(p.Color); err != nil {
+			return ruleErr("Port %q: %v", p.Name, err)
+		}
 	}
 	if mgmt > 1 {
 		return ruleErr("Model chỉ có tối đa 1 port Mgmt")
@@ -215,6 +225,7 @@ func PreviewServerModel(ctx context.Context, d *db.DB, id int64, req ServerModel
 type serverModelOld struct {
 	name                string
 	description         *string
+	color               *string
 	uHeight             int
 	psuCount            *int
 	psuWatt, loadFactor *float64
@@ -225,8 +236,8 @@ func serverModelImpact(ctx context.Context, tx *sql.Tx, id int64, req ServerMode
 	imp := ModelImpact{RemovedPorts: []string{}, AddedPorts: []string{}, RacksOver: []RackPowerChange{}, Blocks: []string{}}
 	var old serverModelOld
 	err := tx.QueryRowContext(ctx,
-		`SELECT name, description, u_height, psu_count, psu_watt, load_factor FROM server_models WHERE id = ?`, id).
-		Scan(&old.name, &old.description, &old.uHeight, &old.psuCount, &old.psuWatt, &old.loadFactor)
+		`SELECT name, description, color, u_height, psu_count, psu_watt, load_factor FROM server_models WHERE id = ?`, id).
+		Scan(&old.name, &old.description, &old.color, &old.uHeight, &old.psuCount, &old.psuWatt, &old.loadFactor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return imp, old, ErrNotFound
 	}
@@ -245,14 +256,14 @@ func serverModelImpact(ctx context.Context, tx *sql.Tx, id int64, req ServerMode
 	// Port cũ và số dây đang cắm.
 	old.ports = map[int64]ModelPort{}
 	rows, err := tx.QueryContext(ctx, `
-SELECT p.id, p.name, p.kind, p.speed, p.port_type, (SELECT count(*) FROM connections c WHERE c.model_port_id = p.id)
+SELECT p.id, p.name, p.kind, p.speed, p.port_type, p.color, (SELECT count(*) FROM connections c WHERE c.model_port_id = p.id)
   FROM server_model_ports p WHERE p.model_id = ?`, id)
 	if err != nil {
 		return imp, old, err
 	}
 	for rows.Next() {
 		var p ModelPort
-		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.Speed, &p.PortType, &p.Cables); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.Speed, &p.PortType, &p.Color, &p.Cables); err != nil {
 			rows.Close()
 			return imp, old, err
 		}
@@ -276,7 +287,7 @@ SELECT p.id, p.name, p.kind, p.speed, p.port_type, (SELECT count(*) FROM connect
 			return imp, old, ruleErr("Port %q không thuộc model này", p.Name)
 		}
 		kept[p.ID] = true
-		if o.Name != p.Name || o.Kind != p.Kind || o.Speed != p.Speed || !eqStrPtr(o.PortType, p.PortType) {
+		if o.Name != p.Name || o.Kind != p.Kind || o.Speed != p.Speed || !eqStrPtr(o.PortType, p.PortType) || !eqStrPtr(o.Color, p.Color) {
 			imp.Changed = true
 		}
 	}
@@ -306,7 +317,8 @@ SELECT count(*), coalesce(sum(rack_id IS NOT NULL AND coalesce(manual_status, ''
 	if okA {
 		imp.PowerAfterW = &after
 	}
-	if req.Name != old.name || !eqStrPtr(req.Description, old.description) || req.UHeight != old.uHeight || okA != okB || before != after ||
+	if req.Name != old.name || !eqStrPtr(req.Description, old.description) || !eqStrPtr(req.Color, old.color) ||
+		req.UHeight != old.uHeight || okA != okB || before != after ||
 		!eqIntPtr(old.psuCount, req.PSUCount) || !eqFloatPtr(old.psuWatt, req.PSUWatt) || !eqFloatPtr(old.loadFactor, req.LoadFactor) {
 		imp.Changed = true
 	}
@@ -445,11 +457,11 @@ func updateServerModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, id in
 	}
 	for _, p := range req.Ports {
 		if p.ID != 0 {
-			_, err = tx.ExecContext(ctx, `UPDATE server_model_ports SET name = ?, kind = ?, speed = ?, port_type = ? WHERE id = ?`,
-				p.Name, p.Kind, p.Speed, p.PortType, p.ID)
+			_, err = tx.ExecContext(ctx, `UPDATE server_model_ports SET name = ?, kind = ?, speed = ?, port_type = ?, color = ? WHERE id = ?`,
+				p.Name, p.Kind, p.Speed, p.PortType, p.Color, p.ID)
 		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO server_model_ports(model_id, name, kind, speed, port_type) VALUES (?, ?, ?, ?, ?)`,
-				id, p.Name, p.Kind, p.Speed, p.PortType)
+			_, err = tx.ExecContext(ctx, `INSERT INTO server_model_ports(model_id, name, kind, speed, port_type, color) VALUES (?, ?, ?, ?, ?, ?)`,
+				id, p.Name, p.Kind, p.Speed, p.PortType, p.Color)
 		}
 		if err != nil {
 			return imp, err
@@ -458,8 +470,8 @@ func updateServerModel(ctx context.Context, tx *sql.Tx, actor audit.Actor, id in
 
 	// 3. Thông số model.
 	if _, err := tx.ExecContext(ctx, `
-UPDATE server_models SET name = ?, description = ?, u_height = ?, psu_count = ?, psu_watt = ?, load_factor = ? WHERE id = ?`,
-		req.Name, req.Description, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor, id); err != nil {
+UPDATE server_models SET name = ?, description = ?, color = ?, u_height = ?, psu_count = ?, psu_watt = ?, load_factor = ? WHERE id = ?`,
+		req.Name, req.Description, req.Color, req.UHeight, req.PSUCount, req.PSUWatt, req.LoadFactor, id); err != nil {
 		return imp, err
 	}
 
@@ -505,6 +517,12 @@ UPDATE server_models SET name = ?, description = ?, u_height = ?, psu_count = ?,
 	if req.Description != nil {
 		newSnap["mô tả"] = *req.Description
 	}
+	if old.color != nil {
+		oldSnap["màu"] = *old.color
+	}
+	if req.Color != nil {
+		newSnap["màu"] = *req.Color
+	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "server_model", ObjectID: &id, Action: "Sửa model server",
 		Old: oldSnap, New: newSnap,
@@ -534,7 +552,27 @@ func portLabel(p ModelPort) string {
 	if p.PortType != nil {
 		s += " " + *p.PortType
 	}
+	if p.Color != nil {
+		s += " màu " + *p.Color
+	}
 	return s
+}
+
+var colorRe = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+
+// optColor chuẩn hóa màu không bắt buộc: rỗng → nil (màu mặc định), còn lại phải dạng #rrggbb (chữ thường).
+func optColor(s *string) (*string, error) {
+	if s == nil {
+		return nil, nil
+	}
+	v := strings.ToLower(strings.TrimSpace(*s))
+	if v == "" {
+		return nil, nil
+	}
+	if !colorRe.MatchString(v) {
+		return nil, ruleErr("Màu %q không hợp lệ (dạng #rrggbb)", *s)
+	}
+	return &v, nil
 }
 
 const (
@@ -726,6 +764,7 @@ type SwitchModelRow struct {
 	ID          int64   `json:"id"`
 	Name        string  `json:"name"`
 	PortType    *string `json:"portType"` // loại port: quang, đồng... nil = chưa khai báo
+	Color       *string `json:"color"`    // màu switch ở Rack view; nil = mặc định
 	PortRows    int     `json:"portRows"` // số hàng port khi vẽ mặt switch
 	Ports       int     `json:"ports"`
 	MemberCount int     `json:"memberCount"`
@@ -737,7 +776,7 @@ type SwitchModelRow struct {
 // ListSwitchModels trả về mọi model switch kèm số switch đang dùng.
 func ListSwitchModels(ctx context.Context, q Querier) ([]SwitchModelRow, error) {
 	rows, err := q.QueryContext(ctx, `
-SELECT m.id, m.name, m.port_type, m.port_rows, m.ports, m.member_count, m.u_height,
+SELECT m.id, m.name, m.port_type, m.color, m.port_rows, m.ports, m.member_count, m.u_height,
        (SELECT count(*) FROM switches s WHERE s.model_id = m.id),
        (SELECT count(*) FROM connections c
           JOIN switch_ports p ON p.id = c.switch_port_id
@@ -752,7 +791,7 @@ SELECT m.id, m.name, m.port_type, m.port_rows, m.ports, m.member_count, m.u_heig
 	out := []SwitchModelRow{}
 	for rows.Next() {
 		var m SwitchModelRow
-		if err := rows.Scan(&m.ID, &m.Name, &m.PortType, &m.PortRows, &m.Ports, &m.MemberCount, &m.UHeight, &m.SwitchCount, &m.PortsUsed); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.PortType, &m.Color, &m.PortRows, &m.Ports, &m.MemberCount, &m.UHeight, &m.SwitchCount, &m.PortsUsed); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -765,6 +804,7 @@ SELECT m.id, m.name, m.port_type, m.port_rows, m.ports, m.member_count, m.u_heig
 type SwitchModelUpdate struct {
 	Name     string  `json:"name"`
 	PortType *string `json:"portType"` // nhập tay; trùng loại có sẵn (khác hoa thường) thì dùng cách viết có sẵn
+	Color    *string `json:"color"`    // "#rrggbb"; nil/rỗng = mặc định
 	PortRows int     `json:"portRows"` // 1..8; 0 = mặc định 2
 	Ports    int     `json:"ports"`
 	UHeight  int     `json:"uHeight"`
@@ -798,6 +838,9 @@ func validateSwitchModel(req *SwitchModelUpdate) error {
 	if req.PortType, err = optText(req.PortType, "Loại switch", maxPortTypeLen); err != nil {
 		return err
 	}
+	if req.Color, err = optColor(req.Color); err != nil {
+		return err
+	}
 	if req.PortRows == 0 {
 		req.PortRows = 2
 	}
@@ -816,6 +859,7 @@ func validateSwitchModel(req *SwitchModelUpdate) error {
 type switchModelOld struct {
 	name           string
 	portType       *string
+	color          *string
 	portRows       int
 	ports, uHeight int
 }
@@ -823,8 +867,8 @@ type switchModelOld struct {
 func switchModelImpact(ctx context.Context, tx *sql.Tx, id int64, req *SwitchModelUpdate) (ModelImpact, switchModelOld, error) {
 	imp := ModelImpact{RemovedPorts: []string{}, AddedPorts: []string{}, RacksOver: []RackPowerChange{}, Blocks: []string{}}
 	var old switchModelOld
-	err := tx.QueryRowContext(ctx, `SELECT name, port_type, port_rows, ports, u_height FROM switch_models WHERE id = ?`, id).
-		Scan(&old.name, &old.portType, &old.portRows, &old.ports, &old.uHeight)
+	err := tx.QueryRowContext(ctx, `SELECT name, port_type, color, port_rows, ports, u_height FROM switch_models WHERE id = ?`, id).
+		Scan(&old.name, &old.portType, &old.color, &old.portRows, &old.ports, &old.uHeight)
 	if errors.Is(err, sql.ErrNoRows) {
 		return imp, old, ErrNotFound
 	}
@@ -842,7 +886,7 @@ func switchModelImpact(ctx context.Context, tx *sql.Tx, id int64, req *SwitchMod
 		return imp, old, err
 	}
 	imp.Changed = req.Name != old.name || req.Ports != old.ports || req.UHeight != old.uHeight ||
-		!eqStrPtr(req.PortType, old.portType) || req.PortRows != old.portRows
+		!eqStrPtr(req.PortType, old.portType) || req.PortRows != old.portRows || !eqStrPtr(req.Color, old.color)
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM switches WHERE model_id = ?`, id).Scan(&imp.Switches); err != nil {
 		return imp, old, err
 	}
@@ -956,14 +1000,21 @@ UPDATE switch_members SET u_height = ? WHERE switch_id IN (SELECT id FROM switch
 			return imp, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE switch_models SET name = ?, port_type = ?, port_rows = ?, ports = ?, u_height = ? WHERE id = ?`,
-		req.Name, req.PortType, req.PortRows, req.Ports, req.UHeight, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE switch_models SET name = ?, port_type = ?, color = ?, port_rows = ?, ports = ?, u_height = ? WHERE id = ?`,
+		req.Name, req.PortType, req.Color, req.PortRows, req.Ports, req.UHeight, id); err != nil {
 		return imp, err
+	}
+	oldSnap := switchModelSnapshot(old.name, old.portType, old.portRows, old.ports, old.uHeight)
+	newSnap := switchModelSnapshot(req.Name, req.PortType, req.PortRows, req.Ports, req.UHeight)
+	if old.color != nil {
+		oldSnap["màu"] = *old.color
+	}
+	if req.Color != nil {
+		newSnap["màu"] = *req.Color
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "switch_model", ObjectID: &id, Action: "Sửa model switch",
-		Old: switchModelSnapshot(old.name, old.portType, old.portRows, old.ports, old.uHeight),
-		New: switchModelSnapshot(req.Name, req.PortType, req.PortRows, req.Ports, req.UHeight),
+		Old: oldSnap, New: newSnap,
 	}); err != nil {
 		return imp, err
 	}

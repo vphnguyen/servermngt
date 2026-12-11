@@ -67,6 +67,7 @@ erDiagram
     int id PK
     text name
     text description "NULL được"
+    text color "NULL được: #rrggbb, màu ở Rack view"
     int u_height
     int psu_count "NULL được"
     real psu_watt "NULL được"
@@ -79,6 +80,7 @@ erDiagram
     text kind
     text speed
     text port_type "NULL được, chọn từ switch_models"
+    text color "NULL được: màu dây ở Rack view"
   }
   switch_clusters {
     int id PK
@@ -114,6 +116,7 @@ erDiagram
     int id PK
     text name
     text port_type "NULL được: Quang, Đồng..."
+    text color "NULL được: màu ở Rack view"
     int ports
     int port_rows "mặc định 2"
     int member_count

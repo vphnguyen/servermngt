@@ -3,6 +3,8 @@
   import { api } from '../api.js';
   import { matches, naturalCompare } from '../text.js';
   import ImpactBox from './ImpactBox.svelte';
+  import ColorPicker from '../ColorPicker.svelte';
+  import { colorName } from '../colors.js';
 
   let { isAdmin } = $props();
 
@@ -39,7 +41,15 @@
   );
 
   function edit(m) {
-    editing = { id: m.id, name: m.name, portType: m.portType ?? '', portRows: m.portRows ?? 2, ports: m.ports, uHeight: m.uHeight };
+    editing = {
+      id: m.id,
+      name: m.name,
+      portType: m.portType ?? '',
+      color: m.color ?? '',
+      portRows: m.portRows ?? 2,
+      ports: m.ports,
+      uHeight: m.uHeight,
+    };
     impact = null;
     editError = '';
     notice = '';
@@ -54,6 +64,7 @@
   const body = () => ({
     name: editing.name,
     portType: editing.portType.trim() || null,
+    color: editing.color || null,
     ports: Number(editing.ports),
     portRows: Number(editing.portRows),
     uHeight: Number(editing.uHeight),
@@ -92,7 +103,7 @@
   }
 
   function startNew() {
-    editing = { id: 0, name: '', portType: '', portRows: 2, ports: 48, memberCount: 1, uHeight: 1 };
+    editing = { id: 0, name: '', portType: '', color: '', portRows: 2, ports: 48, memberCount: 1, uHeight: 1 };
     impact = null;
     editError = '';
     notice = '';
@@ -152,6 +163,7 @@
         <tr>
           <th>Tên model</th>
           <th>Loại</th>
+          <th title="Màu switch ở Rack view">Màu</th>
           <th class="num">Port / member</th>
           <th class="num" title="Số hàng port khi vẽ mặt switch">Hàng port</th>
           <th class="num">Member</th>
@@ -171,6 +183,7 @@
             <td>
               <input class="w-type" list="switch-port-types" aria-label="Loại switch" placeholder="Quang, Đồng…" maxlength="40" bind:value={editing.portType} onkeydown={onKey} />
             </td>
+            <td><ColorPicker label="Màu switch" value={editing.color} onchange={(c) => (editing.color = c)} /></td>
             <td class="num"><input class="w-num" type="number" min="1" max="256" aria-label="Số port mỗi member" bind:value={editing.ports} onkeydown={onKey} /></td>
             <td class="num"><input class="w-num" type="number" min="1" max="8" aria-label="Số hàng port" bind:value={editing.portRows} onkeydown={onKey} /></td>
             <td class="num"><input class="w-num" type="number" min="1" max="8" aria-label="Số member" bind:value={editing.memberCount} onkeydown={onKey} /></td>
@@ -181,12 +194,12 @@
               <button disabled={busy} onclick={cancel}>Hủy</button>
             </td>
           </tr>
-          {#if editError}<tr class="editing-info"><td colspan="9"><div class="error-box" role="alert">{editError}</div></td></tr>{/if}
+          {#if editError}<tr class="editing-info"><td colspan="10"><div class="error-box" role="alert">{editError}</div></td></tr>{/if}
         {/if}
         {#if loading}
-          <tr><td colspan="9" class="empty">Đang tải…</td></tr>
+          <tr><td colspan="10" class="empty">Đang tải…</td></tr>
         {:else if rows.length === 0}
-          <tr><td colspan="9" class="empty">Không có model nào khớp</td></tr>
+          <tr><td colspan="10" class="empty">Không có model nào khớp</td></tr>
         {:else}
           {#each rows as m (m.id)}
             {#if editing?.id === m.id}
@@ -197,6 +210,7 @@
                 <td>
                   <input class="w-type" list="switch-port-types" aria-label="Loại switch" placeholder="Quang, Đồng…" maxlength="40" bind:value={editing.portType} oninput={() => (impact = null)} onkeydown={onKey} />
                 </td>
+                <td><ColorPicker label="Màu switch" value={editing.color} onchange={(c) => ((editing.color = c), (impact = null))} /></td>
                 <td class="num">
                   <input class="w-num" type="number" min="1" max="256" aria-label="Số port mỗi member" bind:value={editing.ports} oninput={() => (impact = null)} onkeydown={onKey} />
                 </td>
@@ -220,7 +234,7 @@
               </tr>
               {#if editError || impact}
                 <tr class="editing-info">
-                  <td colspan="9">
+                  <td colspan="10">
                     {#if editError}<div class="error-box" role="alert">{editError}</div>{/if}
                     {#if impact}<ImpactBox {impact} kind="switch" />{/if}
                   </td>
@@ -230,6 +244,9 @@
               <tr>
                 <td>{m.name}</td>
                 <td>{#if m.portType}<span class="badge">{m.portType}</span>{:else}<span class="muted">—</span>{/if}</td>
+                <td>
+                  <span class="mcolor"><i class="msw" class:none={!m.color} style:background={m.color || null}></i>{colorName(m.color)}</span>
+                </td>
                 <td class="num">{m.ports}</td>
                 <td class="num">{m.portRows}</td>
                 <td class="num">{m.memberCount}</td>
@@ -255,7 +272,7 @@
               </tr>
               {#if confirming === m.id}
                 <tr class="confirm-row">
-                  <td colspan="9">
+                  <td colspan="10">
                     Xóa model <b>{m.name}</b>? Không có switch nào dùng model này.
                     {#if editError}<div class="err" role="alert">{editError}</div>{/if}
                   </td>
@@ -337,5 +354,24 @@
     background: var(--danger);
     border-color: var(--danger);
     color: #fff;
+  }
+
+  .mcolor {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .msw {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--text) 25%, transparent);
+  }
+
+  .msw.none {
+    background: color-mix(in srgb, var(--text-muted) 22%, var(--surface));
   }
 </style>
