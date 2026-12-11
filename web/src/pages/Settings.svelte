@@ -1,6 +1,6 @@
 <script>
   import { api } from '../lib/api.js';
-  import { setShortLocation, setWithBuilding, settings } from '../lib/settings.svelte.js';
+  import { setRackSolid, setShortLocation, setWithBuilding, settings } from '../lib/settings.svelte.js';
   import { canOperate, matches, naturalCompare } from '../lib/text.js';
   import ServerModels from '../lib/settings/ServerModels.svelte';
   import SwitchModels from '../lib/settings/SwitchModels.svelte';
@@ -223,6 +223,16 @@
             Tọa độ kèm Building
             <span class="muted small">
               — ghép tên building liền trước tọa độ: <code>HN01.DL06.L01.U3(4)</code>
+            </span>
+          </span>
+        </label>
+        <label class="check">
+          <input type="checkbox" checked={settings.rackSolid} onchange={(e) => setRackSolid(e.currentTarget.checked)} />
+          <span>
+            Rack view: tô thiết bị màu đậm
+            <span class="muted small">
+              — server / switch tô đặc như nút bấm; bỏ tick thì tô nhạt (mờ) như hiện tại. Màu lấy theo model, chưa chọn thì
+              dùng màu chủ đạo.
             </span>
           </span>
         </label>

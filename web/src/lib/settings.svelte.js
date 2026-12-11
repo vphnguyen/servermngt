@@ -7,13 +7,23 @@ const KEY = 'servermngt.settings';
 export const settings = $state({
   shortLocation: false, // tọa độ rút gọn: L03_01.F12.U4(4) thay cho L03_01.F12.U4_7
   withBuilding: false, // tọa độ kèm building: HN01.L03_01.F12.U4(4)
+  rackSolid: false, // Rack view: thiết bị tô màu đậm như nút (mặc định: nhạt / mờ)
   ...pick(loadPref(KEY, null)),
 });
 
 function pick(saved) {
   return saved && typeof saved === 'object'
-    ? { shortLocation: saved.shortLocation === true, withBuilding: saved.withBuilding === true }
+    ? {
+        shortLocation: saved.shortLocation === true,
+        withBuilding: saved.withBuilding === true,
+        rackSolid: saved.rackSolid === true,
+      }
     : {};
+}
+
+export function setRackSolid(on) {
+  settings.rackSolid = Boolean(on);
+  save();
 }
 
 function save() {

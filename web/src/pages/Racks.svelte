@@ -20,7 +20,7 @@
     validSize,
     usedUnits,
   } from '../lib/racks.js';
-  import { loc as locText } from '../lib/settings.svelte.js';
+  import { loc as locText, settings } from '../lib/settings.svelte.js';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
   import { focusRoom, loadLocations, selectedRooms } from '../lib/location.svelte.js';
   import { canOperate, formatPower } from '../lib/text.js';
@@ -356,7 +356,7 @@
   {/each}
   {/each}
 {:else}
-  <div class="wire-wrap" bind:this={wireWrap}>
+  <div class="wire-wrap" class:solid={settings.rackSolid} bind:this={wireWrap}>
   {#each shownRooms as room (room.id)}
   {@render roomTitle(room)}
   <div
@@ -463,7 +463,7 @@
     {/if}
   {/if}
   </div>
-  <div class="legend muted small">
+  <div class="legend muted small" class:solid={settings.rackSolid}>
     <span><i class="sw server"></i>Server (bấm để mở)</span>
     <span><i class="sw switch"></i>Switch</span>
     <span><i class="sw bad"></i>Chồng U</span>
@@ -919,6 +919,45 @@
     box-shadow:
       0 0 0 2px var(--text),
       0 0 10px 2px color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+
+  /* Settings → Chung "tô thiết bị màu đậm": tô đặc như nút bấm */
+  .solid .item.server {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-text);
+  }
+
+  .solid .item.switch {
+    background: #475569;
+    border-color: #475569;
+    color: #ffffff;
+  }
+
+  .solid .item.colored {
+    background: var(--c);
+    border-color: color-mix(in srgb, var(--c) 80%, #000);
+    color: var(--c-text);
+  }
+
+  .solid .item.server:hover,
+  .solid .item.server.wired {
+    background: color-mix(in srgb, var(--c, var(--accent)) 80%, #000);
+    color: #ffffff;
+  }
+
+  .wire-wrap.solid .item.bad {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #ffffff;
+  }
+
+  .legend.solid .sw.server {
+    background: var(--accent);
+  }
+
+  .legend.solid .sw.switch {
+    background: #475569;
   }
 
   /* Dây khi rê chuột lên server */
