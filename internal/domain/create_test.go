@@ -162,3 +162,50 @@ func TestVLANs(t *testing.T) {
 		}
 	}
 }
+
+// Model 2 member thêm trên web: tạo 2 switch riêng (mỗi switch 1 member), tên theo chỉ số hoặc theo U.
+func TestCreateSwitchSplit(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	dbtest.Seed(t, d)
+	if _, err := d.W.ExecContext(ctx, `INSERT INTO switch_models(id, name, ports, member_count, u_height) VALUES (9, 'PAIR-4', 4, 2, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	cl := int64(1)
+	req := domain.SwitchCreate{Name: "EPZ-DC10-G7", ClusterID: &cl, ModelID: 9,
+		Members: []domain.Placement{{RackID: 1, UStart: 12}, {RackID: 1, UStart: 12}}}
+	imp, err := domain.PreviewCreateSwitch(ctx, d, op, req)
+	if err != nil || !blocked(imp, "") {
+		t.Fatalf("hai switch chồng U phải bị chặn: %v %+v", err, imp.Blocks)
+	}
+	req.NameBy = "unit"
+	if _, err := domain.PreviewCreateSwitch(ctx, d, op, req); !isRule(err) {
+		t.Fatalf("theo U, cùng U bắt đầu → trùng tên: %v", err)
+	}
+
+	req.NameBy = "index"
+	req.Members[1].UStart = 14
+	if _, err := domain.CreateSwitch(ctx, d, op, req); err != nil {
+		t.Fatalf("thêm theo chỉ số: %v", err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM switches s JOIN switch_members m ON m.switch_id = s.id
+		WHERE s.model_id = 9 AND ((s.name = 'EPZ-DC10-G7-01' AND m.member_no = 0) OR (s.name = 'EPZ-DC10-G7-02' AND m.member_no = 1))`); n != 2 {
+		t.Errorf("-01 phải là member 0 (0/0/n), -02 là member 1 (1/0/n): %d", n)
+	}
+	if n := count(t, d, `SELECT count(*) FROM switch_ports p JOIN switch_members m ON m.id = p.member_id
+		JOIN switches s ON s.id = m.switch_id WHERE s.name = 'EPZ-DC10-G7-02'`); n != 4 {
+		t.Errorf("số lỗ = %d, muốn 4", n)
+	}
+	if n := count(t, d, `SELECT count(*) FROM history WHERE object_type = 'switch' AND action = 'Thêm switch'`); n != 2 {
+		t.Errorf("lịch sử = %d", n)
+	}
+
+	req.Name, req.NameBy = "EPZ-DC10-G8", "unit"
+	req.Members = []domain.Placement{{RackID: 1, UStart: 20}, {RackID: 2, UStart: 22}}
+	if _, err := domain.CreateSwitch(ctx, d, op, req); err != nil {
+		t.Fatalf("thêm theo U: %v", err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM switches WHERE name IN ('EPZ-DC10-G8-U20', 'EPZ-DC10-G8-U22')`); n != 2 {
+		t.Errorf("tên theo U = %d", n)
+	}
+}

@@ -7,7 +7,9 @@
   import { inClusterLocation, rackGroups } from './rackgroups.js';
 
   /**
-   * Thêm một switch: tên, cụm, loại, model + vị trí (rack, U) cho từng member của model.
+   * Thêm switch: tên, cụm, model + vị trí (rack, U) cho từng member của model.
+   * Model ≥ 2 member: mỗi member thành một switch riêng, tên = tên nhập + hậu tố theo chỉ số (-01, -02)
+   * hoặc theo U bắt đầu (-U12).
    * Có `switchId`: sửa tên + vị trí switch đó (cụm, model đổi ở khung sửa khi tick chọn switch), kèm nút xóa.
    * Luôn "Xem tác động" trước (kiểm tra trùng tên, chồng U), rồi mới lưu.
    */
@@ -21,7 +23,7 @@
   let models = $state([]);
   let clusters = $state([]);
   let loadError = $state('');
-  let form = $state({ name: '', clusterId: '', modelId: '', members: [{ rackId: '', uStart: '' }] });
+  let form = $state({ name: '', clusterId: '', modelId: '', nameBy: 'index', members: [{ rackId: '', uStart: '' }] });
   let impact = $state(null);
   let busy = $state(false);
   let error = $state('');
@@ -42,6 +44,7 @@
           name: sw.name,
           clusterId: sw.clusterId != null ? String(sw.clusterId) : '',
           modelId: String(sw.modelId),
+          nameBy: 'index',
           members: sw.members.map((p) => ({ rackId: String(p.rackId), uStart: String(p.uStart) })),
         };
       }
@@ -66,6 +69,13 @@
       form.members = Array.from({ length: n }, (_, i) => form.members[i] ?? { rackId: '', uStart: '' });
     }
   });
+
+  // Thêm model nhiều member: tách thành nhiều switch, tên giống SplitSwitchNames ở backend.
+  const split = $derived(!isEdit && form.members.length > 1);
+  function splitName(m, i) {
+    const base = form.name.trim() || '…';
+    return form.nameBy === 'unit' ? `${base}-U${m.uStart || '?'}` : `${base}-${String(i + 1).padStart(2, '0')}`;
+  }
 
   function startsFor(m) {
     const rack = racks.find((r) => r.id === Number(m.rackId));
@@ -95,6 +105,7 @@
       name: form.name,
       clusterId: form.clusterId ? Number(form.clusterId) : null,
       modelId: Number(form.modelId),
+      nameBy: form.nameBy,
       members: form.members.map((m) => ({ rackId: Number(m.rackId), uStart: Number(m.uStart) })),
     };
   }
@@ -148,7 +159,7 @@
           {#each clusters as c (c.id)}<option value={String(c.id)}>{c.name}</option>{/each}
         </select>
       </label>
-      <label>
+      <label class="wide">
         Model
         <select bind:value={form.modelId} disabled={isEdit} title={isEdit ? 'Đổi model: tick chọn switch ở chế độ Chỉnh sửa' : ''}>
           <option value="">— chọn model —</option>
@@ -158,34 +169,51 @@
         </select>
       </label>
 
-      {#each form.members as m, i (i)}
-        {@const starts = startsFor(m)}
-        <label>
-          Rack{form.members.length > 1 ? ` member ${i}` : ''}
-          <select bind:value={m.rackId}>
-            <option value="">— chọn rack —</option>
-            {#each groups as g (g.key)}
-              <optgroup label={g.label}>
-                {#each g.racks as r (r.id)}<option value={String(r.id)}>{r.code}</option>{/each}
-              </optgroup>
-            {/each}
-          </select>
-        </label>
-        <label>
-          U bắt đầu{form.members.length > 1 ? ` member ${i}` : ''}
-          {#if m.rackId && height}
-            {#if starts.length}
-              <select bind:value={m.uStart}>
-                {#each starts as u (u)}<option value={String(u)}>{unitSpan(u, u + height - 1)}</option>{/each}
-              </select>
-            {:else}
-              <span class="err">Rack không còn {height}U trống liên tiếp</span>
+      {#if split}
+        <div class="wide nameby">
+          <span>Đặt tên {form.members.length} switch:</span>
+          <label class="inline"><input type="radio" bind:group={form.nameBy} value="index" /> Theo chỉ số (-01, -02)</label>
+          <label class="inline"><input type="radio" bind:group={form.nameBy} value="unit" /> Theo Unit (-U{form.members[0].uStart || 'n'})</label>
+        </div>
+      {/if}
+
+      <div class="wide members">
+        {#each form.members as m, i (i)}
+          {@const starts = startsFor(m)}
+          <div class="member">
+            {#if split}
+              <span class="mono who" title="Tên switch sẽ tạo, lỗ cắm {i}/0/n">{splitName(m, i)} <span class="muted">({i}/0/n)</span></span>
+            {:else if form.members.length > 1}
+              <span class="who">Member {i}</span>
             {/if}
-          {:else}
-            <span class="muted">{form.modelId ? 'Chọn rack' : 'Chọn model trước'}</span>
-          {/if}
-        </label>
-      {/each}
+            <label>
+              Rack
+              <select bind:value={m.rackId}>
+                <option value="">— chọn rack —</option>
+                {#each groups as g (g.key)}
+                  <optgroup label={g.label}>
+                    {#each g.racks as r (r.id)}<option value={String(r.id)}>{r.code}</option>{/each}
+                  </optgroup>
+                {/each}
+              </select>
+            </label>
+            <label>
+              U bắt đầu
+              {#if m.rackId && height}
+                {#if starts.length}
+                  <select bind:value={m.uStart}>
+                    {#each starts as u (u)}<option value={String(u)}>{unitSpan(u, u + height - 1)}</option>{/each}
+                  </select>
+                {:else}
+                  <span class="err">Rack không còn {height}U trống liên tiếp</span>
+                {/if}
+              {:else}
+                <span class="muted">{form.modelId ? 'Chọn rack' : 'Chọn model trước'}</span>
+              {/if}
+            </label>
+          </div>
+        {/each}
+      </div>
     </div>
 
     {#if impact}
@@ -244,6 +272,48 @@
   label select,
   label input {
     color: var(--text);
+  }
+
+  .wide {
+    grid-column: 1 / -1;
+  }
+
+  .nameby {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  label.inline {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    color: var(--text);
+  }
+
+  .members {
+    display: grid;
+    gap: 8px;
+  }
+
+  .member {
+    display: grid;
+    grid-template-columns: auto 1fr 1fr;
+    gap: 12px;
+    align-items: end;
+  }
+
+  .member .who {
+    min-width: 9em;
+    padding-bottom: 8px;
+    font-size: 13px;
+  }
+
+  .member:not(:has(.who)) {
+    grid-template-columns: 1fr 1fr;
   }
 
   .impact {

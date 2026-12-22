@@ -371,8 +371,8 @@ func TestSwitchBulk(t *testing.T) {
 		t.Fatalf("TINY bỏ port đang có dây → chặn LEAF-01: %+v", imp)
 	}
 	imp, _ = domain.PreviewSwitchBulk(ctx, d, who, domain.SwitchBulkRequest{IDs: []int64{1}, SetModel: true, ModelID: 4})
-	if len(imp.Blocks) != 1 || !strings.Contains(imp.Blocks[0], "member") {
-		t.Fatalf("khác số member phải chặn: %+v", imp)
+	if len(imp.Blocks) != 0 {
+		t.Fatalf("switch 1 member đổi sang model 2 member (switch tách riêng) phải được: %+v", imp)
 	}
 	imp, err = domain.SwitchBulk(ctx, d, who, domain.SwitchBulkRequest{IDs: []int64{1, 2}, SetModel: true, ModelID: 2})
 	if err != nil {

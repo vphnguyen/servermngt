@@ -688,7 +688,8 @@ SELECT sw.id, sw.name, sw.cluster_id, cl.name, sw.model_id, m.name,
 			if s.modelID == req.ModelID {
 				continue
 			}
-			if s.members != mMembers {
+			// Switch 1 member hợp với mọi model (switch tách từ model nhiều member khi thêm trên web).
+			if s.members != mMembers && s.members != 1 {
 				imp.Blocks = append(imp.Blocks, fmt.Sprintf("%s có %d member, model %s có %d member", s.name, s.members, mName, mMembers))
 				continue
 			}
