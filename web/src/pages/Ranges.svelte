@@ -228,9 +228,10 @@
     return out;
   });
 
-  // Subnet đang hiện trên bảng (để ô chọn ở tiêu đề chọn / bỏ chọn tất cả).
+  // Subnet đang hiện trên bảng (để ô chọn ở tiêu đề chọn / bỏ chọn tất cả). Bỏ dòng mờ (range mẹ không khớp bộ lọc,
+  // chỉ hiện để giữ cây) để "chọn tất cả" khi đang lọc không kéo theo range mẹ vào sửa hàng loạt.
   const visibleIds = $derived(
-    grouped ? [...new Set(groups.flatMap((g) => g.items.map((x) => x.r.id)))] : lines.filter((l) => !l.gap).map((l) => l.r.id),
+    grouped ? [...new Set(groups.flatMap((g) => g.items.map((x) => x.r.id)))] : lines.filter((l) => !l.gap && !l.dim).map((l) => l.r.id),
   );
   const allChecked = $derived(visibleIds.length > 0 && visibleIds.every((id) => selected.has(id)));
 

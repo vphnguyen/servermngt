@@ -32,12 +32,14 @@
   const current = $derived(tabs.some((t) => t[0] === tab) ? tab : 'info');
 
   function onKey(e) {
-    // Esc trong hộp thoại (thêm subnet…) chỉ đóng hộp thoại đó.
-    if (e.key === 'Escape' && !document.querySelector('dialog[open]')) onClose?.();
+    // Esc trong hộp thoại (thêm subnet…) hoặc khi menu thả xuống đang mở (lọc, ⋯) chỉ đóng hộp thoại / menu đó.
+    if (e.key !== 'Escape' || document.querySelector('dialog[open], [aria-haspopup][aria-expanded="true"]')) return;
+    onClose?.();
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<!-- capture: kiểm tra trước khi menu / hộp thoại tự đóng bằng Esc -->
+<svelte:window onkeydowncapture={onKey} />
 
 <aside class="drawer" aria-label="Subnet {r.cidr}">
   <header>
