@@ -279,6 +279,9 @@ func splitRange(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, re
 	if r.children > 0 {
 		return ruleErr("Subnet %s đã có subnet con: chỉ chia subnet chưa có subnet con", r.prefix)
 	}
+	if req.Group && r.parentID.Valid { // cây range chỉ 1 cấp (quyết định 2026-12-29)
+		return ruleErr("Subnet %s đã là subnet con: chỉ giữ làm Master Subnet khi subnet ở cấp gốc (bỏ chọn \"Giữ làm Master Subnet\")", r.prefix)
+	}
 	if req.Bits <= r.prefix.Bits() || req.Bits > 30 {
 		return ruleErr("Mask mới phải lớn hơn /%d và không quá /30", r.prefix.Bits())
 	}

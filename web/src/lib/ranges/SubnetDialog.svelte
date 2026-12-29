@@ -50,7 +50,8 @@
 
   {#if canEdit || isAdmin}
     <h3>Thao tác</h3>
-    {#if canEdit && onAddChild && !r.cidr.endsWith('/32')}
+    <!-- Cây range chỉ 1 cấp: subnet con không có subnet con. -->
+    {#if canEdit && onAddChild && r.parentId == null && !r.cidr.endsWith('/32')}
       <p class="add-child">
         <button onclick={onAddChild}>+ Subnet con</button>
         <span class="muted small">Thêm subnet nằm trong {r.cidr}: điền sẵn Master Subnet, loại, Gắn với và VLAN của subnet này.</span>

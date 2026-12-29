@@ -389,25 +389,17 @@ func TestImportRangeAdoptsChildren(t *testing.T) {
 			t.Errorf("%s: dải mẹ = %q, muốn 172.16.0.0/16", c, p)
 		}
 	}
-	// Dải mẹ hẹp hơn chen giữa: chỉ lấy 172.16.1.0/25, rồi tự nằm dưới /16.
-	apply(domain.ImportRange{Row: 2, CIDR: "172.16.0.0/20", Kind: "Data", Link: "Dải mẹ"})
-	if p := parentOf("172.16.0.0/20"); p != "172.16.0.0/16" {
-		t.Errorf("/20: dải mẹ = %q", p)
+	if n := count(t, d, `SELECT count(*) FROM history WHERE object_type = 'range' AND action LIKE 'Sửa range%'`); n != 2 {
+		t.Errorf("lịch sử sửa dải mẹ = %d, muốn 2", n)
 	}
-	for _, c := range []string{"172.16.1.0/25", "172.16.9.0/24"} {
-		if p := parentOf(c); p != "172.16.0.0/20" {
-			t.Errorf("%s: dải mẹ = %q, muốn 172.16.0.0/20", c, p)
+	// Cây range chỉ 1 cấp (quyết định 2026-12-29): chen dải giữa /16 và con, hay bọc /16 đã có con → chặn.
+	for _, cidr := range []string{"172.16.0.0/20", "172.16.0.0/12"} {
+		res, err := domain.ApplyImport(ctx, d, importer, domain.ImportData{Ranges: []domain.ImportRange{{Row: 2, CIDR: cidr, Kind: "Data", Link: "Dải mẹ"}}})
+		if err == nil || res.Ranges.Errors != 1 || !strings.Contains(strings.Join(rowFor(t, res, "Range", 2).Errors, " "), "chỉ 1 cấp") {
+			t.Errorf("%s phải bị chặn (cây 1 cấp): %v %+v", cidr, err, res.Rows)
 		}
 	}
-	// Dải rộng hơn thêm sau cùng: chỉ nhận /16 (con trực tiếp), không lấy cháu.
-	apply(domain.ImportRange{Row: 2, CIDR: "172.16.0.0/12", Kind: "Data", Link: "Dải mẹ"})
-	if p := parentOf("172.16.0.0/16"); p != "172.16.0.0/12" {
-		t.Errorf("/16: dải mẹ = %q", p)
-	}
-	if p := parentOf("172.16.0.0/20"); p != "172.16.0.0/16" {
-		t.Errorf("/20 không được đổi dải mẹ: %q", p)
-	}
-	if n := count(t, d, `SELECT count(*) FROM history WHERE object_type = 'range' AND action LIKE 'Sửa range%'`); n != 5 {
-		t.Errorf("lịch sử sửa dải mẹ = %d, muốn 5", n)
+	if p := parentOf("172.16.1.0/25"); p != "172.16.0.0/16" {
+		t.Errorf("bị chặn thì không đổi dải mẹ: %q", p)
 	}
 }

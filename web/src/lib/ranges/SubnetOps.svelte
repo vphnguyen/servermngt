@@ -19,11 +19,13 @@
     op = op === kind ? '' : kind;
     result = null;
     error = '';
-    split = { bits: Math.min(30, bits + 1), group: true, prefix: '' };
+    split = { bits: Math.min(30, bits + 1), group: !isChild, prefix: '' };
     resize = { bits: Math.max(8, bits - 1) };
   }
 
   const leafOnly = $derived(r.childCount > 0);
+  // Cây range chỉ 1 cấp: subnet con chia thì thay bằng các subnet mới, không giữ làm Master Subnet.
+  const isChild = $derived(r.parentId != null);
   const splitCount = $derived(split.bits > bits ? 2 ** (split.bits - bits) : 0);
 
   function call(preview) {
@@ -81,7 +83,7 @@
           {/each}
         </select>
       </label>
-      <label class="check"><input type="checkbox" bind:checked={split.group} /> Giữ {r.cidr} làm Master Subnet chứa các subnet mới</label>
+      <label class="check" title={isChild ? `${r.cidr} đã là subnet con: cây range chỉ 1 cấp` : ''}><input type="checkbox" bind:checked={split.group} disabled={isChild} /> Giữ {r.cidr} làm Master Subnet chứa các subnet mới</label>
       <label>Tiền tố mục đích <input bind:value={split.prefix} maxlength="100" placeholder="VD: Web → Web-1, Web-2…" /></label>
       <p class="muted small">
         {splitCount} subnet mới giữ VLAN, zone, cụm switch, trạng thái của {r.cidr}; IP chuyển sang subnet mới chứa nó; gateway thuộc subnet nào thì làm gateway của subnet đó.

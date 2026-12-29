@@ -792,6 +792,90 @@ func (rf rangeRef) linkText() string {
 	return LinkText(rf.link, c)
 }
 
+func rangeByID(all []*rangeRef, id int64) *rangeRef {
+	for _, rf := range all {
+		if rf.id == id {
+			return rf
+		}
+	}
+	return nil
+}
+
+func hasChildRange(all []*rangeRef, id int64) bool {
+	for _, rf := range all {
+		if rf.parentID.Valid && rf.parentID.Int64 == id {
+			return true
+		}
+	}
+	return false
+}
+
+func parentText(all []*rangeRef, rf *rangeRef) string {
+	if p := rangeByID(all, rf.parentID.Int64); p != nil {
+		return p.prefix.String()
+	}
+	return "?"
+}
+
+// adoptees: range đã có nằm trong prefix mà dải mẹ hiện tại rộng hơn prefix (hoặc chưa có dải mẹ)
+// → chuyển sang làm con của range mới (dải mẹ luôn là range nhỏ nhất chứa nó). selfID: bỏ qua chính range mới.
+func adoptees(all []*rangeRef, prefix netip.Prefix, selfID int64) []*rangeRef {
+	var out []*rangeRef
+	for _, rf := range all {
+		if rf.id == selfID || rf.prefix.Bits() <= prefix.Bits() || !prefix.Contains(rf.prefix.Addr()) {
+			continue
+		}
+		if rf.parentID.Valid {
+			if p := rangeByID(all, rf.parentID.Int64); p != nil && p.prefix.Bits() >= prefix.Bits() {
+				continue // đã có dải mẹ nằm trong (hoặc bằng) range mới
+			}
+		}
+		out = append(out, rf)
+	}
+	return out
+}
+
+// oneLevelErrors: cây range chỉ 1 cấp (quyết định 2026-12-29): range gốc → range con, range con không có con,
+// Master Subnet ("Dải mẹ") chỉ ở cấp gốc. Chỉ kiểm phần dòng này đổi (range mới, đổi dải mẹ, đổi Gắn với).
+func oneLevelErrors(all []*rangeRef, cur *rangeRef, next rangeRef, prefix netip.Prefix) []string {
+	var errs []string
+	hasParent := next.parentID.Valid
+	parentChanged := cur == nil || cur.parentID != next.parentID
+	if hasParent && parentChanged {
+		if p := rangeByID(all, next.parentID.Int64); p != nil && p.parentID.Valid {
+			errs = append(errs, fmt.Sprintf("Dải mẹ %s đã là dải con của %s: cây range chỉ 1 cấp", p.prefix, parentText(all, p)))
+		}
+		if cur != nil && hasChildRange(all, cur.id) {
+			errs = append(errs, "Range đang có dải con nên không làm dải con của range khác: cây range chỉ 1 cấp")
+		}
+	}
+	if cur == nil {
+		for _, rf := range all {
+			if rf.parentID.Valid && rf.prefix.Bits() < prefix.Bits() && rf.prefix.Contains(prefix.Addr()) &&
+				!(hasParent && rf.id == next.parentID.Int64) { // dải mẹ đã chọn là dải con: đã báo ở trên
+				errs = append(errs, fmt.Sprintf("%s nằm trong %s, mà %s đã là dải con của %s: cây range chỉ 1 cấp",
+					prefix, rf.prefix, rf.prefix, parentText(all, rf)))
+				break
+			}
+		}
+		kids := adoptees(all, prefix, 0)
+		if len(kids) > 0 && hasParent {
+			errs = append(errs, fmt.Sprintf("%s chứa %s nên sẽ thành dải mẹ, nhưng lại nằm trong %s: cây range chỉ 1 cấp",
+				prefix, kids[0].prefix, parentText(all, &next)))
+		}
+		for _, k := range kids {
+			if hasChildRange(all, k.id) {
+				errs = append(errs, fmt.Sprintf("%s chứa %s (đã có dải con): cây range chỉ 1 cấp", prefix, k.prefix))
+				break
+			}
+		}
+	}
+	if next.link == "Parent" && hasParent && (parentChanged || cur.link != "Parent") {
+		errs = append(errs, fmt.Sprintf("Gắn với %q chỉ dùng cho range cấp gốc: %s nằm trong %s (cây range chỉ 1 cấp)", LinkTextParent, prefix, parentText(all, &next)))
+	}
+	return errs
+}
+
 func (im *importer) loadRanges() ([]*rangeRef, error) {
 	rows, err := im.tx.QueryContext(im.ctx, `
 SELECT r.id, r.cidr, r.parent_id, coalesce(v.vlan_no, 0), r.kind, coalesce(z.name, ''), r.link, coalesce(cl.name, ''),
@@ -1049,6 +1133,7 @@ func (im *importer) ranges(rows []ImportRange) error {
 				next.parentID = sql.NullInt64{Int64: parent.id, Valid: true}
 			}
 		}
+		r.Errors = append(r.Errors, oneLevelErrors(all, cur, next, it.prefix)...)
 
 		next.purpose, _ = textField(in.Purpose, next.purpose)
 		next.ticket, _ = textField(in.Ticket, next.ticket)
@@ -1225,21 +1310,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			// Range đã có nằm trong range mới mà dải mẹ hiện tại rộng hơn range mới (hoặc chưa có dải mẹ)
 			// → chuyển sang làm con của range mới (dải mẹ luôn là range nhỏ nhất chứa nó).
 			var adopted []string
-			for _, rf := range all {
-				if rf.id == n.id || rf.prefix.Bits() <= it.prefix.Bits() || !it.prefix.Contains(rf.prefix.Addr()) {
-					continue
-				}
-				if rf.parentID.Valid {
-					var p *rangeRef
-					for _, x := range all {
-						if x.id == rf.parentID.Int64 {
-							p = x
-						}
-					}
-					if p != nil && p.prefix.Bits() >= it.prefix.Bits() {
-						continue // đã có dải mẹ nằm trong (hoặc bằng) range mới
-					}
-				}
+			for _, rf := range adoptees(all, it.prefix, n.id) {
 				old := parentCIDR(rf.parentID)
 				if _, err := tx.ExecContext(ctx, `UPDATE ip_ranges SET parent_id = ? WHERE id = ?`, n.id, rf.id); err != nil {
 					return err

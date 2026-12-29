@@ -81,7 +81,7 @@ Màn hình mở đầu là **Tổng quan**. Có nút chuyển giao diện sáng/
 3. **Wide view:** mọi rack trong một DC xếp thành một hàng ngang, sắp xếp theo bảng chữ cái; mỗi rack vẽ theo U, server/switch chiếm đúng số U, thanh công suất, glow khi vượt ngưỡng. Bấm server để mở chi tiết.
 4. **Danh sách server:** icon trạng thái, lọc theo zone / rack / trạng thái / tag VM, tìm theo tên, serial hoặc IP, export CSV. Danh sách Server thu hồi riêng, có nút khôi phục về danh sách hiện hữu.
 5. **Chi tiết server:** thông tin chung, vị trí, template, port và đấu nối (tọa độ server → switch), IP, lịch sử, nút Chuyển server.
-6. **Range / VLAN:** cây dải mẹ → dải con (thấy phần còn trống để chia tiếp), lọc theo zone, % đã dùng; range chưa gắn switch hoặc Anycast chỉ xem, không cấp IP; lưới ô IP (trống / đã dùng / cảnh báo), rê chuột xem server.
+6. **Range / VLAN:** cây dải mẹ → dải con, chỉ 1 cấp (thấy phần còn trống để chia tiếp), lọc theo zone, % đã dùng; range chưa gắn switch hoặc Anycast chỉ xem, không cấp IP; lưới ô IP (trống / đã dùng / cảnh báo), rê chuột xem server.
 7. **Switch:** sơ đồ lỗ cắm theo member (trống / đã cắm / không dùng), số lỗ còn trống.
 8. **Quản trị:** template server/switch, site, building, DC/Hall, rack, zone, người dùng, lịch sử toàn hệ thống.
 
