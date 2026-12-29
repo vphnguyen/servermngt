@@ -2,11 +2,11 @@
   import { splitVlan } from './subnetView.js';
 
   /**
-   * Cột VLAN: "vlan-202" + nhãn dạng badge có viền và màu (Public / Local / DMZ / Anycast / nhãn tự đặt).
+   * Cột VLAN: "202(Tên)" + nhãn dạng badge có viền và màu (Public / Local / DMZ / Anycast / nhãn tự đặt).
    * Truyền `r` (subnet: dùng r.vlan, r.link) hoặc `no` + `tag` (tab VLAN).
    */
   let { r = null, no = null, tag = '' } = $props();
-  const v = $derived(r ? splitVlan(r) : { name: no != null ? `vlan-${no}` : '', tag });
+  const v = $derived(r ? splitVlan(r) : { name: no != null ? String(no) : '', tag });
 </script>
 
 <span class="vlan">

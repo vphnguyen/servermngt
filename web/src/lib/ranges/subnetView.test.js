@@ -3,7 +3,7 @@ import { deviceText, groupMgmt, splitVlan, vlanText } from './subnetView.js';
 
 describe('cột VLAN / Device', () => {
   it('VLAN theo tên server; Anycast không VLAN ghi Anycast', () => {
-    expect(vlanText({ vlan: 'vlan-204 | Public', link: 'Cluster' })).toBe('vlan-204 | Public');
+    expect(vlanText({ vlan: '204(App) | Public', link: 'Cluster' })).toBe('204(App) | Public');
     expect(vlanText({ vlan: null, link: 'Anycast' })).toBe('Anycast');
     expect(vlanText({ vlan: null, link: 'Unlinked' })).toBe('');
   });
@@ -44,8 +44,8 @@ describe('groupMgmt', () => {
 
 describe('splitVlan', () => {
   it('tách tên và nhãn', () => {
-    expect(splitVlan({ vlan: 'vlan-202 | Public' })).toEqual({ name: 'vlan-202', tag: 'Public' });
-    expect(splitVlan({ vlan: 'vlan-7' })).toEqual({ name: 'vlan-7', tag: '' });
+    expect(splitVlan({ vlan: '202(App Web) | Public' })).toEqual({ name: '202(App Web)', tag: 'Public' });
+    expect(splitVlan({ vlan: '7(Web)' })).toEqual({ name: '7(Web)', tag: '' });
     expect(splitVlan({ vlan: null, link: 'Anycast' })).toEqual({ name: '', tag: 'Anycast' });
   });
 });

@@ -39,7 +39,7 @@ func TestImportSheetsCreateChain(t *testing.T) {
 			domain.SheetRoom:        {sr(2, "Mã", "L05_01", "Loại", "dc", "Site", "HN", "Building", "B2")},
 			domain.SheetRack:        {sr(2, "DC/Hall", "L05_01", "Rack", "R1"), sr(3, "DC/Hall", "L05_01", "Rack", "R2", "Số U", "48", "Ngưỡng (W)", "6000")},
 			domain.SheetZone:        {sr(2, "Tên", "Z2", "DMZ", "Không")},
-			domain.SheetVLAN:        {sr(2, "VLAN", "vlan-300", "Loại", "Zone", "Zone", "z2", "Nhãn", "app")},
+			domain.SheetVLAN:        {sr(2, "VLAN", "vlan-300", "Tên", "App-300", "Loại", "Zone", "Zone", "z2", "Nhãn", "app")},
 			domain.SheetCluster:     {sr(2, "Tên", "L05", "DC/Hall", "L05_01", "Ghi chú", "cụm mới")},
 			domain.SheetSwitchModel: {sr(2, "Tên", "EX-48", "Số port", "48", "Số member", "1", "Số U", "1", "Loại port", "sfp+")},
 			domain.SheetServerModel: {sr(2, "Tên", "M2", "Số U", "2", "Số PSU", "2", "W mỗi PSU", "800", "Hệ số tải (%)", "50")},
@@ -122,7 +122,7 @@ func TestImportSheetsRulesAndUpdates(t *testing.T) {
 			sr(2, "Tên", "QFX-4", "Số port", "1"),
 		},
 		domain.SheetSwitchPort: {sr(2, "Switch", "LEAF-01", "Lỗ", "0/0/0", "Không dùng", "Có")},
-		domain.SheetVLAN:       {sr(2, "VLAN", "100", "Loại", "Public", "Zone", "Z1")},
+		domain.SheetVLAN:       {sr(2, "VLAN", "100", "Tên", "App-100", "Loại", "Public", "Zone", "Z1")},
 		domain.SheetSwitch:     {sr(2, "Tên", "LEAF-01", "DC/Hall", "L03_01", "Rack", "F12", "U bắt đầu", "4")},
 		domain.SheetCable: {
 			// Chuyển port0 của SN-A từ 0/0/0 sang 0/0/2; dòng sau cắm TMP vào 0/0/0 vừa trống.

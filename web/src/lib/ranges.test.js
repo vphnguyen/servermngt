@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blocksOfSize, buildRangeTree, cidrSpan, childGaps, childPreset, coverBlocks, flattenTree, freeBlocksByPrefix, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
+import { blocksOfSize, buildRangeTree, cidrSpan, childGaps, childPreset, coverBlocks, flattenTree, freeBlocksByPrefix, spaceMap, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -99,6 +99,13 @@ describe('khoảng IP trống giữa subnet con', () => {
     const g = open.filter((l) => l.gap).map((l) => `${l.parent.id}:${l.gap.first}`);
     expect(g).toEqual(['2:10.0.0.128']); // /23 chia hết bởi 2 con /24; /24 còn nửa sau
   });
+  it('flattenTree gaps dạng hàm: chỉ chèn dòng trống dưới range mẹ được chọn', () => {
+    const tree = buildRangeTree(rows());
+    const only1 = flattenTree(tree, { expanded: new Set([1, 2]), gaps: (r) => r.id === 1 });
+    expect(only1.some((l) => l.gap)).toBe(false); // range 1 chia hết, range 2 không được chọn
+    const only2 = flattenTree(tree, { expanded: new Set([1, 2]), gaps: (r) => r.id === 2 });
+    expect(only2.filter((l) => l.gap).map((l) => `${l.parent.id}:${l.gap.first}`)).toEqual(['2:10.0.0.128']);
+  });
 });
 
 function ip(a) {
@@ -190,5 +197,27 @@ describe('cidrSpan', () => {
     expect(cidrSpan('42.115.22.176/28')).toEqual({ first: '42.115.22.176', last: '42.115.22.191', size: 16 });
     expect(cidrSpan('10.0.0.0/8')).toEqual({ first: '10.0.0.0', last: '10.255.255.255', size: 16777216 });
     expect(cidrSpan('192.168.1.5/32')).toEqual({ first: '192.168.1.5', last: '192.168.1.5', size: 1 });
+  });
+});
+
+describe('spaceMap', () => {
+  it('/24 với 2 con: mỗi ô 1 địa chỉ, ô trống gợi ý khối lớn nhất', () => {
+    const m = spaceMap('10.0.0.0/24', [{ cidr: '10.0.0.64/26' }, { cidr: '10.0.0.0/30' }]);
+    expect(m.unit).toBe(1);
+    expect(m.cells).toHaveLength(256);
+    expect(m.kids.map((k) => k.cidr)).toEqual(['10.0.0.0/30', '10.0.0.64/26']);
+    expect(m.cells[0]).toMatchObject({ state: 'child', kid: 0, label: 0 });
+    expect(m.cells[4]).toMatchObject({ state: 'free', block: '10.0.0.4/30' });
+    expect(m.cells[40]).toMatchObject({ state: 'free', block: '10.0.0.32/27' });
+    expect(m.cells[100]).toMatchObject({ state: 'child', kid: 1 });
+    expect(m.cells[200]).toMatchObject({ state: 'free', block: '10.0.0.128/25' });
+  });
+  it('/16: mỗi ô một /24, con nhỏ hơn ô thì ô "partial"', () => {
+    const m = spaceMap('10.1.0.0/16', [{ cidr: '10.1.2.0/23' }, { cidr: '10.1.9.128/25' }]);
+    expect(m).toMatchObject({ unit: 256, unitBits: 24 });
+    expect(m.cells[2]).toMatchObject({ state: 'child', kid: 0, label: 2 });
+    expect(m.cells[3]).toMatchObject({ state: 'child', kid: 0 });
+    expect(m.cells[9]).toMatchObject({ state: 'partial', kid: 1 });
+    expect(m.cells[1]).toMatchObject({ state: 'free', block: '10.1.0.0/23' }); // 10.1.0.0–10.1.1.255 trống cả khối
   });
 });

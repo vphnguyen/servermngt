@@ -159,6 +159,7 @@ erDiagram
   vlans {
     int id PK
     int vlan_no
+    text name "tên VLAN, bắt buộc (0022)"
     int is_public
     int is_local
     int zone_id FK "NULL được"

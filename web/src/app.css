@@ -3,6 +3,7 @@
   --surface: #ffffff;
   --surface-2: #f0f2f5;
   --border: #dfe3e8;
+  --tree-line: #94a3b8; /* đường kẻ cây subnet (đậm hơn --border cho dễ thấy) */
   --text: #1c2230;
   --text-muted: #5f6b7a;
   --accent: #2563eb;
@@ -25,6 +26,7 @@
     --surface: #171c25;
     --surface-2: #1e2430;
     --border: #2b3340;
+    --tree-line: #8592a6;
     --text: #e6e9ef;
     --text-muted: #98a2b3;
     --accent: #5b8def;
@@ -46,6 +48,7 @@
   --surface: #171c25;
   --surface-2: #1e2430;
   --border: #2b3340;
+  --tree-line: #8592a6;
   --text: #e6e9ef;
   --text-muted: #98a2b3;
   --accent: #5b8def;

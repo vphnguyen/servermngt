@@ -950,7 +950,7 @@ func (im *importer) ranges(rows []ImportRange) error {
 		name, zone string
 	}
 	vlans := map[int]vlanRef{}
-	vr, err := tx.QueryContext(ctx, `SELECT v.id, v.vlan_no, v.is_public, v.is_local, coalesce(z.name, ''), coalesce(z.is_dmz, 0), coalesce(v.label, '') FROM vlans v LEFT JOIN zones z ON z.id = v.zone_id`)
+	vr, err := tx.QueryContext(ctx, `SELECT v.id, v.vlan_no, v.name, v.is_public, v.is_local, coalesce(z.name, ''), coalesce(z.is_dmz, 0), coalesce(v.label, '') FROM vlans v LEFT JOIN zones z ON z.id = v.zone_id`)
 	if err != nil {
 		return err
 	}
@@ -958,12 +958,12 @@ func (im *importer) ranges(rows []ImportRange) error {
 		var ref vlanRef
 		var no int
 		var public, local, dmz bool
-		var label string
-		if err := vr.Scan(&ref.id, &no, &public, &local, &ref.zone, &dmz, &label); err != nil {
+		var title, label string
+		if err := vr.Scan(&ref.id, &no, &title, &public, &local, &ref.zone, &dmz, &label); err != nil {
 			vr.Close()
 			return err
 		}
-		ref.name = VLANName(no, VLANTag(public, local, dmz, label))
+		ref.name = VLANName(no, title, VLANTag(public, local, dmz, label))
 		vlans[no] = ref
 	}
 	if err := closeRows(vr); err != nil {
@@ -982,7 +982,7 @@ func (im *importer) ranges(rows []ImportRange) error {
 		if v, ok := vlans[no]; ok {
 			return v.name
 		}
-		return fmt.Sprintf("vlan-%d", no)
+		return fmt.Sprint(no)
 	}
 
 	// Parse CIDR trước; xử lý range lớn trước để dải mẹ mới có trước dải con.
@@ -1166,7 +1166,7 @@ func (im *importer) ranges(rows []ImportRange) error {
 			if n, ok := ParseVLANNo(in.VLAN); ok {
 				next.vlanNo = n
 			} else {
-				r.Errors = append(r.Errors, fmt.Sprintf("VLAN %q không hợp lệ: ghi số 1–4094, ví dụ 200 hoặc vlan-200", in.VLAN))
+				r.Errors = append(r.Errors, fmt.Sprintf("VLAN %q không hợp lệ: ghi số 1–4094, ví dụ 200 hoặc 200(Tên)", in.VLAN))
 			}
 		}
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"sort"
 	"strings"
 
@@ -19,7 +18,7 @@ type ZoneRow struct {
 	DMZ    bool     `json:"dmz"`
 	Note   *string  `json:"note"`
 	Ranges int      `json:"ranges"` // số range thuộc zone
-	VLANs  []string `json:"vlans"`  // các VLAN (vlan-N) của subnet trong zone, xếp tự nhiên
+	VLANs  []string `json:"vlans"`  // các VLAN ("204(tên)") của subnet trong zone, xếp tự nhiên
 	Usable int      `json:"usable"` // IP cấp được trên range đang cấp IP
 	Used   int      `json:"used"`   // IP đã cấp
 }
@@ -68,8 +67,8 @@ func ListZones(ctx context.Context, q Querier) ([]ZoneRow, error) {
 			z.Usable += r.Usable
 		}
 		z.Used += r.Used
-		if r.VLANNo != nil {
-			name := fmt.Sprintf("vlan-%d", *r.VLANNo)
+		if r.VLANNo != nil && r.VLAN != nil {
+			name, _, _ := strings.Cut(*r.VLAN, " | ") // "204(App-Web)", bỏ nhãn
 			if seen[z.ID] == nil {
 				seen[z.ID] = map[string]bool{}
 			}

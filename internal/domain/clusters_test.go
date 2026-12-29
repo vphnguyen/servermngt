@@ -75,24 +75,24 @@ func TestVLANLocal(t *testing.T) {
 	d := dbtest.New(t)
 	dbtest.Seed(t, d)
 	z := int64(1)
-	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 310, Public: true, Local: true}); !isRule(err) {
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 310, Public: true, Local: true}); !isRule(err) {
 		t.Errorf("vừa Public vừa Local phải bị chặn: %v", err)
 	}
 	// Local: zone tùy chọn, chọn được cả zone DMZ (Z1); nhãn vẫn là Local.
-	lz, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 311, Local: true, ZoneID: &z})
+	lz, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 311, Local: true, ZoneID: &z})
 	if err != nil {
 		t.Fatalf("Local + zone DMZ phải được: %v", err)
 	}
-	id, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 310, Local: true, Label: "x"})
+	id, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 310, Local: true, Label: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	vs, _ := domain.ListVLANs(ctx, d.R)
 	for _, v := range vs {
-		if v.ID == id && (v.Name != "vlan-310 | Local" || v.ZoneID != nil || !v.Local || v.Label != nil) {
+		if v.ID == id && (v.Name != "310(t) | Local" || v.ZoneID != nil || !v.Local || v.Label != nil) {
 			t.Errorf("VLAN Local: %+v", v)
 		}
-		if v.ID == lz && (v.Name != "vlan-311 | Local" || v.ZoneID == nil || *v.ZoneID != z) {
+		if v.ID == lz && (v.Name != "311(t) | Local" || v.ZoneID == nil || *v.ZoneID != z) {
 			t.Errorf("VLAN Local có zone: %+v", v)
 		}
 	}
@@ -102,12 +102,12 @@ func TestVLANLocal(t *testing.T) {
 	}
 	rs, _ := domain.ListRanges(ctx, d.R)
 	for _, r := range rs {
-		if r.CIDR == "10.90.0.0/24" && (r.VLAN == nil || *r.VLAN != "vlan-310 | Local" || r.Zone != nil) {
+		if r.CIDR == "10.90.0.0/24" && (r.VLAN == nil || *r.VLAN != "310(t) | Local" || r.Zone != nil) {
 			t.Errorf("subnet VLAN Local: %v %v", r.VLAN, r.Zone)
 		}
 	}
 	// Đổi sang thuộc zone: subnet lấy zone theo VLAN.
-	if err := domain.UpdateVLAN(ctx, d, op, id, domain.VLANSave{No: 310, ZoneID: &z}); err != nil {
+	if err := domain.UpdateVLAN(ctx, d, op, id, domain.VLANSave{Title: "t", No: 310, ZoneID: &z}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, d, `SELECT count(*) FROM ip_ranges WHERE cidr = '10.90.0.0/24' AND zone_id = 1`); n != 1 {

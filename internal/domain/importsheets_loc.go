@@ -506,6 +506,7 @@ func (im *importer) sheetVLANs(rows []SheetRow) error {
 	}
 	type vlan struct {
 		id            int64
+		title         string
 		public, local bool
 		zoneID        *int64
 		zone          string
@@ -513,7 +514,7 @@ func (im *importer) sheetVLANs(rows []SheetRow) error {
 	}
 	vlans := map[int]vlan{}
 	rs, err := im.tx.QueryContext(im.ctx, `
-SELECT v.id, v.vlan_no, v.is_public, v.is_local, v.zone_id, coalesce(z.name, ''), coalesce(v.label, ''), coalesce(v.note, '')
+SELECT v.id, v.vlan_no, v.name, v.is_public, v.is_local, v.zone_id, coalesce(z.name, ''), coalesce(v.label, ''), coalesce(v.note, '')
   FROM vlans v LEFT JOIN zones z ON z.id = v.zone_id`)
 	if err != nil {
 		return err
@@ -521,7 +522,7 @@ SELECT v.id, v.vlan_no, v.is_public, v.is_local, v.zone_id, coalesce(z.name, '')
 	for rs.Next() {
 		var v vlan
 		var no int
-		if err := rs.Scan(&v.id, &no, &v.public, &v.local, &v.zoneID, &v.zone, &v.label, &v.note); err != nil {
+		if err := rs.Scan(&v.id, &no, &v.title, &v.public, &v.local, &v.zoneID, &v.zone, &v.label, &v.note); err != nil {
 			rs.Close()
 			return err
 		}
@@ -534,9 +535,9 @@ SELECT v.id, v.vlan_no, v.is_public, v.is_local, v.zone_id, coalesce(z.name, '')
 		c := in.get(hVLAN)
 		no, ok := ParseVLANNo(c)
 		if !ok {
-			return c, "", fmt.Sprintf("VLAN %q không hợp lệ: ghi số 1–4094, ví dụ 200 hoặc vlan-200", c)
+			return c, "", fmt.Sprintf("VLAN %q không hợp lệ: ghi số 1–4094, ví dụ 200", c)
 		}
-		return fmt.Sprintf("vlan-%d", no), fmt.Sprint(no), ""
+		return fmt.Sprint(no), fmt.Sprint(no), ""
 	}, func(in SheetRow, r *ImportRowResult) error {
 		no, _ := ParseVLANNo(in.get(hVLAN))
 		cur, exists := vlans[no]
@@ -584,12 +585,18 @@ SELECT v.id, v.vlan_no, v.is_public, v.is_local, v.zone_id, coalesce(z.name, '')
 		default:
 			r.Errors = append(r.Errors, fmt.Sprintf("Loại phải là Public, Local hoặc Zone, đang là %q", kind))
 		}
+		if t := in.get(hName); t != "" && t != ClearMark {
+			next.title = strings.Join(strings.Fields(t), " ")
+		}
+		if next.title == "" {
+			r.Errors = append(r.Errors, "VLAN mới: thiếu Tên VLAN")
+		}
 		next.label, _ = textField(in.get(hLabel), cur.label)
 		next.note, _ = textField(in.get(hNote), cur.note)
 		if len(r.Errors) > 0 {
 			return nil
 		}
-		save := VLANSave{No: no, Public: next.public, Local: next.local, ZoneID: next.zoneID, Label: next.label, Note: next.note}
+		save := VLANSave{No: no, Title: next.title, Public: next.public, Local: next.local, ZoneID: next.zoneID, Label: next.label, Note: next.note}
 		if !exists {
 			r.Changes = []string{vlanKindText(next.public, next.local, next.zone)}
 			return im.apply(r, ImportCreate, func() error {
@@ -598,6 +605,7 @@ SELECT v.id, v.vlan_no, v.is_public, v.is_local, v.zone_id, coalesce(z.name, '')
 			})
 		}
 		var d diffList
+		d.add("Tên", cur.title, next.title)
 		d.add("Loại", vlanKindText(cur.public, cur.local, cur.zone), vlanKindText(next.public, next.local, next.zone))
 		d.add("Nhãn", cur.label, next.label)
 		d.add("Ghi chú", cur.note, next.note)

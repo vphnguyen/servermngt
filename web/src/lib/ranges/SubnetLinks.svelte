@@ -25,29 +25,40 @@
 {/if}
 
 <style>
-  /* Thụt vào dưới dòng zone / VLAN, có đường kẻ dọc như cây. */
+  /* Thụt vào dưới dòng zone / VLAN, kẻ như lệnh tree của Linux: ├─ từng dòng, └─ ở dòng cuối. */
   .list {
     margin: 0 0 0 40px;
-    padding: 2px 0 2px 14px;
+    padding: 0;
     list-style: none;
-    border-left: 2px solid var(--border);
   }
 
   li {
     position: relative;
+    padding: 2px 0 2px 18px;
   }
 
+  /* kẻ dọc: hết dòng (├), dòng cuối chỉ tới giữa (└) */
   li::before {
     content: '';
     position: absolute;
-    left: -14px;
-    top: 50%;
-    width: 10px;
-    border-top: 2px solid var(--border);
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-left: 2px solid var(--tree-line);
   }
 
-  li + li {
-    margin-top: 2px;
+  li:last-child::before {
+    bottom: 50%;
+  }
+
+  /* kẻ ngang vào CIDR */
+  li::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 12px;
+    border-top: 2px solid var(--tree-line);
   }
 
   .cidr-link {

@@ -158,7 +158,7 @@ func TestZones(t *testing.T) {
 	if err := domain.UpdateZone(ctx, d, op, id, domain.ZoneSave{Name: "DMZ-Zone-7", DMZ: true, Note: "edge"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.W.Exec(`INSERT INTO vlans(id, vlan_no, zone_id) VALUES (3, 10, ?); UPDATE ip_ranges SET zone_id = ?, vlan_id = 3 WHERE id = 3`, id, id); err != nil {
+	if _, err := d.W.Exec(`INSERT INTO vlans(id, vlan_no, name, zone_id) VALUES (3, 10, 'v10', ?); UPDATE ip_ranges SET zone_id = ?, vlan_id = 3 WHERE id = 3`, id, id); err != nil {
 		t.Fatal(err)
 	}
 	zs, err := domain.ListZones(ctx, d.R)
@@ -171,12 +171,12 @@ func TestZones(t *testing.T) {
 			z = x
 		}
 	}
-	if !z.DMZ || z.Ranges != 1 || len(z.VLANs) != 1 || z.VLANs[0] != "vlan-10" {
+	if !z.DMZ || z.Ranges != 1 || len(z.VLANs) != 1 || z.VLANs[0] != "10(v10)" {
 		t.Errorf("zone: %+v", z)
 	}
 	ranges, _ := domain.ListRanges(ctx, d.R)
 	for _, r := range ranges {
-		if r.ID == 3 && (!r.ZoneDMZ || r.VLAN == nil || *r.VLAN != "vlan-10 | DMZ") {
+		if r.ID == 3 && (!r.ZoneDMZ || r.VLAN == nil || *r.VLAN != "10(v10) | DMZ") {
 			t.Errorf("range chưa mang cờ zone: %+v", r)
 		}
 	}

@@ -1,6 +1,6 @@
 // Cách hiện một subnet trong bảng Subnet / popup (thuần JS, có test).
 
-/** Cột VLAN: "vlan-204 | Public" (tên từ server); subnet Anycast không VLAN → "Anycast". */
+/** Cột VLAN: "204(Tên) | Public" (tên từ server); subnet Anycast không VLAN → "Anycast". */
 export function vlanText(r) {
   if (r.vlan) return r.vlan;
   return r.link === 'Anycast' ? 'Anycast' : '';
@@ -50,7 +50,7 @@ export function groupMgmt(ranges, switches, rooms, compare) {
   return [...groups.values()].sort((a, b) => (a.key === '~' ? 1 : b.key === '~' ? -1 : compare(a.key, b.key)));
 }
 
-/** Tách tên VLAN "vlan-202 | Public" thành { name: 'vlan-202', tag: 'Public' }; Anycast không VLAN → { name: '', tag: 'Anycast' }. */
+/** Tách tên VLAN "202(Tên) | Public" thành { name: '202(Tên)', tag: 'Public' }; Anycast không VLAN → { name: '', tag: 'Anycast' }. */
 export function splitVlan(r) {
   if (!r.vlan) return { name: '', tag: r.link === 'Anycast' ? 'Anycast' : '' };
   const i = r.vlan.indexOf(' | ');

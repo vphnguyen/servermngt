@@ -3,9 +3,10 @@
 
   /**
    * Nút "Xuất / Nhập": CSV theo bộ lọc đang áp dụng, template Excel, nhập Excel.
+   * `label`: chữ trên nút; `extra`: snippet các mục thêm ở đầu menu (nhận hàm `close`); `right`: menu canh phải nút.
    * `onCsv(sep)` xuất CSV; `onXlsx` (tùy chọn) xuất Excel đúng như bảng đang hiện; `onImport` null = không có quyền nhập.
    */
-  let { count, noun, onCsv, onXlsx = null, onImport = null } = $props();
+  let { count, noun, onCsv, onXlsx = null, onImport = null, label = 'Xuất / Nhập ▾', extra = null, right = false } = $props();
   let open = $state(false);
   let sep = $state(loadSeparator());
   let root;
@@ -32,9 +33,13 @@
 <svelte:window onclick={onWindowClick} onkeydown={onKey} />
 
 <div class="menu" bind:this={root}>
-  <button aria-expanded={open} aria-haspopup="true" onclick={() => (open = !open)}>Xuất / Nhập ▾</button>
+  <button aria-expanded={open} aria-haspopup="true" onclick={() => (open = !open)}>{label}</button>
   {#if open}
-    <div class="panel" role="menu">
+    <div class="panel" class:right role="menu">
+      {#if extra}
+        {@render extra(() => (open = false))}
+        <hr />
+      {/if}
       {#if onXlsx}
         <button role="menuitem" class="item" disabled={count === 0} onclick={() => run(onXlsx)}>
           <b>Xuất Excel bảng đang hiện</b>
@@ -87,6 +92,11 @@
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  }
+
+  .panel.right {
+    left: auto;
+    right: 0;
   }
 
   .item {

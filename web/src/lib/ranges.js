@@ -29,6 +29,7 @@ export function buildRangeTree(rows) {
  * - Có lọc: hiện range khớp, mọi range tổ tiên của nó (tổ tiên không khớp thì `dim`)
  *   và toàn bộ range con của range khớp (tìm một Master Subnet → thấy hết subnet bên trong).
  * - `gaps`: giữa các subnet con của range đang mở, chèn dòng khoảng IP trống { gap, depth, parent }.
+ *   true = mọi range mẹ; hàm `(r) => boolean` = chỉ range mẹ được chọn (bấm chip "còn trống").
  * @returns {({ r: object, depth: number, open: boolean, dim: boolean } | { gap: object, depth: number, parent: object })[]}
  */
 export function flattenTree(roots, { match = null, expanded = new Set(), gaps = false } = {}) {
@@ -43,8 +44,10 @@ export function flattenTree(roots, { match = null, expanded = new Set(), gaps = 
     return ok;
   }
 
+  const showGaps = typeof gaps === 'function' ? gaps : () => Boolean(gaps);
+
   function children(node, depth, each) {
-    if (!gaps) {
+    if (!showGaps(node.r)) {
       for (const c of node.children) each(c);
       return;
     }
@@ -269,4 +272,41 @@ export function freeBlocksByPrefix(parentCidr, childCidrs, { maxBits = 30, perPr
     if (total > 0) out.push({ bits, total, blocks });
   }
   return out;
+}
+
+/**
+ * Space map của subnet mẹ (giống phpIPAM): chia không gian địa chỉ thành tối đa 256 ô bằng nhau
+ * (mỗi ô `unit` địa chỉ, khối /`unitBits`), đánh dấu ô thuộc subnet con nào / trống.
+ * `children`: các subnet con ({ cidr, ... }), trả về `kids` đã xếp theo địa chỉ; `cell.kid` là chỉ số trong `kids`.
+ * Ô trống có `block`: khối CIDR lớn nhất còn trống chứa ô đó (để thêm subnet con).
+ * @returns {{ unit: number, unitBits: number, kids: object[], cells: { start: number, ip: string, label: number, state: 'child'|'partial'|'free', kid: number|null, block: string|null }[] }}
+ */
+export function spaceMap(parentCidr, children) {
+  const ps = cidrStart(parentCidr);
+  const size = cidrEnd(parentCidr) - ps + 1;
+  const count = Math.min(size, 256);
+  const unit = size / count;
+  const kids = [...children].sort((a, b) => cidrStart(a.cidr) - cidrStart(b.cidr));
+  const spans = kids.map((k) => [cidrStart(k.cidr), cidrEnd(k.cidr)]);
+  const gaps = childGaps(parentCidr, kids.map((k) => k.cidr));
+  const cells = [];
+  let k = 0;
+  for (let i = 0; i < count; i++) {
+    const a = ps + i * unit;
+    const b = a + unit - 1;
+    while (k < spans.length && spans[k][1] < a) k++;
+    let state = 'free';
+    let kid = null;
+    let block = null;
+    if (k < spans.length && spans[k][0] <= b) {
+      kid = k;
+      state = spans[k][0] <= a && spans[k][1] >= b ? 'child' : 'partial';
+    } else {
+      const g = gaps.find((x) => x.start <= a && a <= x.end);
+      block = g?.blocks.find((c) => cidrStart(c) <= a && a <= cidrEnd(c)) ?? null;
+    }
+    const label = unit < 256 ? a & 255 : unit < 65536 ? (a >>> 8) & 255 : (a >>> 16) & 255;
+    cells.push({ start: a, ip: intToIp(a), label, state, kid, block });
+  }
+  return { unit, unitBits: 32 - Math.log2(unit), kids, cells };
 }

@@ -67,7 +67,7 @@ CASE h.object_type
   WHEN 'rack'         THEN (SELECT ro.code || '.' || ra.code FROM racks ra JOIN rooms ro ON ro.id = ra.room_id WHERE ra.id = h.object_id)
   WHEN 'zone'         THEN (SELECT name FROM zones WHERE id = h.object_id)
   WHEN 'cluster'      THEN (SELECT name FROM switch_clusters WHERE id = h.object_id)
-  WHEN 'vlan'         THEN (SELECT 'vlan-' || vlan_no FROM vlans WHERE id = h.object_id)
+  WHEN 'vlan'         THEN (SELECT vlan_no || '(' || name || ')' FROM vlans WHERE id = h.object_id)
   WHEN 'server_model' THEN (SELECT name FROM server_models WHERE id = h.object_id)
   WHEN 'switch_model' THEN (SELECT name FROM switch_models WHERE id = h.object_id)
   WHEN 'user'         THEN coalesce((SELECT username FROM users WHERE id = h.object_id),

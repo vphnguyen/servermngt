@@ -205,13 +205,13 @@ func TestVLANTag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 300, ZoneID: &zid, Label: "dmz"}); !isRule(err) {
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 300, ZoneID: &zid, Label: "dmz"}); !isRule(err) {
 		t.Errorf("nhãn DMZ đặt tay phải bị chặn: %v", err)
 	}
-	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 300, ZoneID: &zid, Label: " Web  front "}); err != nil {
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 300, ZoneID: &zid, Label: " Web  front "}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 301, Public: true, Label: "x"}); err != nil {
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 301, Public: true, Label: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	vs, err := domain.ListVLANs(ctx, d.R)
@@ -222,12 +222,12 @@ func TestVLANTag(t *testing.T) {
 	for _, v := range vs {
 		names[v.No] = v.Name
 	}
-	if names[300] != "vlan-300 | Web front" || names[301] != "vlan-301 | Public" || names[100] != "vlan-100 | DMZ" {
+	if names[300] != "300(t) | Web front" || names[301] != "301(t) | Public" || names[100] != "100(App-100) | DMZ" {
 		t.Errorf("%v", names)
 	}
 	// Zone DMZ: nhãn tự đặt bị bỏ.
 	z1 := int64(1)
-	if err := domain.UpdateVLAN(ctx, d, op, 1, domain.VLANSave{No: 100, ZoneID: &z1, Label: "abc"}); err != nil {
+	if err := domain.UpdateVLAN(ctx, d, op, 1, domain.VLANSave{Title: "t", No: 100, ZoneID: &z1, Label: "abc"}); err != nil {
 		t.Fatal(err)
 	}
 	var label *string

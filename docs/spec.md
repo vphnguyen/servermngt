@@ -24,8 +24,8 @@ Sáu nhóm đối tượng: vị trí (Site → Building → DC hoặc Hall → 
 | DC / Hall | Mã (ví dụ `L03_01`), loại: DC hoặc Hall | Cùng cấp, thuộc một building |
 | Rack | Mã (ví dụ `F12`), số U, ngưỡng công suất (mặc định 4500W) | Mã duy nhất trong DC/Hall; ngưỡng sửa được từng rack |
 | Unit | Vị trí U trong rack | Thiết bị lưu U bắt đầu + số U chiếm |
-| Zone | Tên (DMZ, …) | Chỉ để nhóm VLAN, không ràng buộc switch |
-| VLAN / Range | CIDR, tên VLAN, dải mẹ, loại (data / mgmt), zone, cụm switch được gắn (có thể chưa gắn hoặc Anycast), mục đích, ticket, ghi chú | Range gắn vào một cụm switch (ví dụ cụm LEAF L03 gồm 6 con) hoặc switch đơn |
+| Zone (Block) | Tên (DMZ, …) | Chỉ để nhóm VLAN, không ràng buộc switch. Tab trên web ghi "Block (Zone)" |
+| VLAN / Range | CIDR, VLAN (số + tên người dùng đặt, luôn hiển thị `<số>(<tên>)`), dải mẹ, loại (data / mgmt), zone, cụm switch được gắn (có thể chưa gắn hoặc Anycast), mục đích, ticket, ghi chú | Range gắn vào một cụm switch (ví dụ cụm LEAF L03 gồm 6 con) hoặc switch đơn |
 | Switch (logic) | Tên (duy nhất), cụm, model, loại (cặp quang / LEAF / management) | Ví dụ `HNI-FSS-AggSW-FNXDCL05-QFX512-05` |
 | Member | Số member (0, 1), rack, U | LEAF: 1 member; cặp quang: 2 member |
 | Lỗ cắm switch | `{member}/0/{số}`, trạng thái: trống / đã cắm / không dùng | Mặc định 48 lỗ, sửa được; lý do "không dùng" không bắt buộc |
@@ -81,7 +81,7 @@ Màn hình mở đầu là **Tổng quan**. Có nút chuyển giao diện sáng/
 3. **Wide view:** mọi rack trong một DC xếp thành một hàng ngang, sắp xếp theo bảng chữ cái; mỗi rack vẽ theo U, server/switch chiếm đúng số U, thanh công suất, glow khi vượt ngưỡng. Bấm server để mở chi tiết.
 4. **Danh sách server:** icon trạng thái, lọc theo zone / rack / trạng thái / tag VM, tìm theo tên, serial hoặc IP, export CSV. Danh sách Server thu hồi riêng, có nút khôi phục về danh sách hiện hữu.
 5. **Chi tiết server:** thông tin chung, vị trí, template, port và đấu nối (tọa độ server → switch), IP, lịch sử, nút Chuyển server.
-6. **Range / VLAN:** cây dải mẹ → dải con, chỉ 1 cấp (thấy phần còn trống để chia tiếp), lọc theo zone, % đã dùng; range chưa gắn switch hoặc Anycast chỉ xem, không cấp IP; lưới ô IP (trống / đã dùng / cảnh báo), rê chuột xem server.
+6. **Range / VLAN:** cây dải mẹ → dải con, chỉ 1 cấp (bấm "còn trống" để thấy phần chia tiếp được), lọc theo zone, % đã dùng, nhóm theo vị trí; bấm subnet mở panel bên phải (Thông tin / IP / Thao tác / Sửa); range chưa gắn switch hoặc Anycast chỉ xem, không cấp IP; lưới ô IP (trống / đã dùng / cảnh báo), rê chuột xem server.
 7. **Switch:** sơ đồ lỗ cắm theo member (trống / đã cắm / không dùng), số lỗ còn trống.
 8. **Quản trị:** template server/switch, site, building, DC/Hall, rack, zone, người dùng, lịch sử toàn hệ thống.
 

@@ -45,12 +45,12 @@
   }
   onMount(load);
 
-  const shown = $derived(vlans.filter((v) => matches({ ...v, noText: String(v.no) }, query, ['name', 'zone', 'tag', 'note', 'noText'])));
+  const shown = $derived(vlans.filter((v) => matches({ ...v, noText: String(v.no) }, query, ['name', 'title', 'zone', 'tag', 'note', 'noText'])));
 
   function start(v) {
     editing = v
-      ? { id: v.id, no: String(v.no), type: v.public ? 'public' : v.local ? 'local' : 'zone', zoneId: v.zoneId ? String(v.zoneId) : '', label: v.label ?? '', note: v.note ?? '' }
-      : { id: null, no: '', type: 'public', zoneId: '', label: '', note: '' };
+      ? { id: v.id, no: String(v.no), title: v.title ?? '', type: v.public ? 'public' : v.local ? 'local' : 'zone', zoneId: v.zoneId ? String(v.zoneId) : '', label: v.label ?? '', note: v.note ?? '' }
+      : { id: null, no: '', title: '', type: 'public', zoneId: '', label: '', note: '' };
     editError = '';
     notice = '';
     confirming = 0;
@@ -62,6 +62,7 @@
     const { id } = editing;
     const body = {
       no: Number(editing.no),
+      title: editing.title,
       public: editing.type === 'public',
       local: editing.type === 'local',
       zoneId: editing.zoneId ? Number(editing.zoneId) : null,
@@ -70,7 +71,7 @@
     };
     try {
       await api(id ? `/api/vlans/${id}` : '/api/vlans', { method: id ? 'PUT' : 'POST', body });
-      notice = `Đã ${id ? 'lưu' : 'thêm'} VLAN ${body.no}`;
+      notice = `Đã ${id ? 'lưu' : 'thêm'} VLAN ${body.no}(${body.title.trim()})`;
       editing = null;
       await load();
     } catch (err) {
@@ -85,7 +86,7 @@
     editError = '';
     try {
       await api(`/api/vlans/${v.id}`, { method: 'DELETE' });
-      notice = `Đã xóa VLAN ${v.no}`;
+      notice = `Đã xóa VLAN ${v.no}(${v.title})`;
       confirming = 0;
       await load();
     } catch (err) {
@@ -115,6 +116,7 @@
     <td>
       <!-- svelte-ignore a11y_autofocus -->
       <input class="no mono" type="number" min="1" max="4094" bind:value={editing.no} placeholder="1–4094" aria-label="Số VLAN" autofocus />
+      <input class="title-in" bind:value={editing.title} maxlength="60" placeholder="Tên VLAN (bắt buộc)" aria-label="Tên VLAN" />
     </td>
     <td>
       {#if labelFree}
@@ -147,7 +149,7 @@
 {/snippet}
 
 <div class="toolbar">
-  <input class="search" type="search" placeholder="Tìm số VLAN, zone, ghi chú…" aria-label="Tìm VLAN" bind:value={query} />
+  <input class="search" type="search" placeholder="Tìm số / tên VLAN, zone, ghi chú…" aria-label="Tìm VLAN" bind:value={query} />
   {#if canEdit}<button class="primary" disabled={editing != null} onclick={() => start(null)}>+ Thêm VLAN</button>{/if}
   {#if notice}<span class="ok" role="status">{notice}</span>{/if}
   <span class="count">{shown.length} / {vlans.length} VLAN</span>
@@ -161,7 +163,7 @@
       <thead>
         <tr>
           <th>VLAN</th>
-          <th>Tên</th>
+          <th>Nhãn</th>
           <th>Zone</th>
           <th class="num">Subnet</th>
           <th>IP đã cấp</th>
@@ -182,10 +184,11 @@
               <tr>
                 <td class="mono">
                   <button class="twisty" aria-expanded={openIds.has(v.id)} title="Xem danh sách subnet của VLAN" onclick={() => toggleOpen(v.id)}>{openIds.has(v.id) ? '▾' : '▸'}</button>
-                  <b>{v.no}</b>
+                  <!-- VLAN luôn hiện dạng <số>(<tên>) (quyết định 2026-12-29). -->
+                  <b>{v.no}({v.title})</b>
                 </td>
                 <td>
-                  <VlanTag no={v.no} tag={v.tag} />
+                  {#if v.tag}<VlanTag tag={v.tag} />{:else}<span class="muted">—</span>{/if}
                   {#if v.note}<div class="muted small">{v.note}</div>{/if}
                 </td>
                 <td>{#if v.zone}{v.zone}{:else}<span class="muted">—</span>{/if}</td>
@@ -255,6 +258,11 @@
 
   .no {
     width: 90px;
+  }
+
+  .title-in {
+    width: 180px;
+    margin-left: 6px;
   }
 
   .label-in {

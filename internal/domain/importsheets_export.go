@@ -24,7 +24,7 @@ func ExportSheets(ctx context.Context, q Querier) (map[string][][]string, error)
 		{SheetRack, `SELECT rm.code, k.code, k.u_count, k.power_limit_w FROM racks k JOIN rooms rm ON rm.id = k.room_id
   ORDER BY rm.code, length(k.code), k.code`},
 		{SheetZone, `SELECT name, CASE WHEN is_dmz = 1 THEN '` + cellYes + `' ELSE '` + cellNo + `' END, coalesce(note, '') FROM zones ORDER BY name`},
-		{SheetVLAN, `SELECT v.vlan_no, CASE WHEN v.is_public = 1 THEN '` + vlanKindPublic + `' WHEN v.is_local = 1 THEN '` + vlanKindLocal + `' ELSE '` + vlanKindZone + `' END,
+		{SheetVLAN, `SELECT v.vlan_no, v.name, CASE WHEN v.is_public = 1 THEN '` + vlanKindPublic + `' WHEN v.is_local = 1 THEN '` + vlanKindLocal + `' ELSE '` + vlanKindZone + `' END,
        coalesce(z.name, ''), coalesce(v.label, ''), coalesce(v.note, '')
   FROM vlans v LEFT JOIN zones z ON z.id = v.zone_id ORDER BY v.vlan_no`},
 		{SheetCluster, `SELECT c.name, coalesce(cs.name, ''), coalesce(cb.name, ''), coalesce(crm.code, ''), coalesce(c.note, '')

@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { api } from '../lib/api.js';
-  import { buildRangeTree, childPreset, flattenTree } from '../lib/ranges.js';
+  import { buildRangeTree, childGaps, childPreset, flattenTree } from '../lib/ranges.js';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
   import MultiSelect from '../lib/MultiSelect.svelte';
   import { selectedRooms } from '../lib/location.svelte.js';
@@ -12,16 +12,15 @@
   import DataMenu from '../lib/import/DataMenu.svelte';
   import ImportDialog from '../lib/import/ImportDialog.svelte';
   import { importNotice } from '../lib/import/notice.js';
-  import IPGrid from '../lib/ranges/IPGrid.svelte';
   import Zones from '../lib/ranges/Zones.svelte';
   import Vlans from '../lib/ranges/Vlans.svelte';
   import RangeDialog from '../lib/ranges/RangeDialog.svelte';
   import RangeEditPanel from '../lib/ranges/RangeEditPanel.svelte';
-  import SubnetDialog from '../lib/ranges/SubnetDialog.svelte';
+  import SubnetPanel from '../lib/ranges/SubnetPanel.svelte';
   import VlanTag from '../lib/ranges/VlanTag.svelte';
   import GapBlocks from '../lib/ranges/GapBlocks.svelte';
   import FindSubnetDialog from '../lib/ranges/FindSubnetDialog.svelte';
-  import { deviceText, groupMgmt, vlanText } from '../lib/ranges/subnetView.js';
+  import { deviceText, groupMgmt, splitVlan, vlanText } from '../lib/ranges/subnetView.js';
   import { loadLocations, place } from '../lib/location.svelte.js';
   import { loc as locText } from '../lib/settings.svelte.js';
 
@@ -30,30 +29,23 @@
   let { user, q = null, tab = '', nonce = 0 } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
   const canEdit = $derived(canOperate(user));
-  // Chế độ chỉnh sửa: chỉ khi bật mới hiện ô chọn từng subnet để sửa một / hàng loạt.
-  let editing = $state(false);
   let adding = $state(null); // {} hoặc { cidr, parent } điền sẵn
-  let viewing = $state(null); // subnet đang xem trong popup
+  let viewingId = $state(0); // subnet đang mở ở panel bên phải
   let finding = $state(false); // hộp Tìm subnet trống
+  // Vận hành luôn thấy ô chọn; chọn ≥ 1 subnet thì hiện khung sửa hàng loạt.
   const selected = new SvelteSet();
-  const canBulk = $derived(canEdit && editing);
+  const canBulk = $derived(canEdit);
   const selectedRanges = $derived(rows.filter((r) => selected.has(r.id)));
-  const colspan = $derived((kind === 'Mgmt' ? 7 : 8) + (canBulk ? 1 : 0));
-
-  function toggleEditing() {
-    editing = !editing;
-    if (!editing) selected.clear();
-  }
+  const colspan = $derived(6 + (canBulk ? 1 : 0));
 
   function toggleOne(id) {
     if (selected.has(id)) selected.delete(id);
     else selected.add(id);
   }
 
-  // Sau Chia / Đổi mask / Xóa trong popup.
+  // Sau Chia / Đổi mask / Xóa trong panel: subnet cũ có thể không còn → đóng panel.
   async function changed(msg) {
-    viewing = null;
-    ipOpen = 0;
+    viewingId = 0;
     notice = msg;
     await load();
   }
@@ -74,15 +66,18 @@
   let zone = $state([]); // zone đang chọn, rỗng = tất cả
   let zoneType = $state([]); // nhãn đang chọn (khớp một trong các nhãn), rỗng = mọi nhãn
   let vlanNo = $state(0); // lọc theo VLAN (từ tab VLAN), 0 = không lọc
-  let kind = $state('Data'); // tab: Data | VLAN | Zone | Mgmt
+  let kind = $state('Data'); // tab: Data | Mgmt | VLAN | Zone
   const TABS = [
     ['Data', 'Subnet Data'],
-    ['VLAN', 'VLAN'],
-    ['Zone', 'Zone'],
     ['Mgmt', 'Subnet MGMT'],
+    ['VLAN', 'VLAN'],
+    ['Zone', 'Block (Zone)'],
   ];
   let expanded = $state(new Set());
-  let ipOpen = $state(0); // range đang mở lưới IP
+  let gapOpen = $state(new Set()); // range mẹ đang hiện các dòng khoảng trống (bấm chip "còn trống")
+  // Nhóm theo Site / Building / DC-Hall của switch trong cụm; mặc định bật ở MGMT, tắt ở Data.
+  let groupBy = $state({ Data: false, Mgmt: true });
+  const grouped = $derived(Boolean(groupBy[kind]));
 
   // Lọc theo loại: [giá trị, nhãn, điều kiện].
   const ZONE_TYPES = [
@@ -93,9 +88,6 @@
     ['novlan', 'Thiếu VLAN', (r) => !r.vlanId && r.kind === 'Data' && (r.link === 'Cluster' || r.link === 'Unlinked')],
   ];
   const zoneTypeTest = (t) => ZONE_TYPES.find((x) => x[0] === t)?.[2] ?? (() => true);
-
-  /** Range lá (không có con, không phải dải mẹ) mới có lưới IP. */
-  const isLeaf = (r) => r.childCount === 0 && r.link !== 'Parent';
 
   // Từ tab Zone: bấm số range của một zone → mở danh sách range lọc theo zone đó.
   function showZone(name) {
@@ -204,22 +196,53 @@
     (zone.length === 0 || zone.includes(r.zone)) && (zoneType.length === 0 || zoneType.some((t) => zoneTypeTest(t)(r))) && (!vlanNo || r.vlanNo === vlanNo) && matches(r, query, SEARCH_FIELDS);
 
   // Khi đang lọc: hiện range khớp và mọi range mẹ của nó (tự mở). Không lọc: theo nút mở/đóng.
-  const lines = $derived(flattenTree(tree, { match: filtering ? match : null, expanded, gaps: true }));
+  // Dòng khoảng trống chỉ hiện dưới range mẹ đã bấm chip "còn trống".
+  const lines = $derived(flattenTree(tree, { match: filtering ? match : null, expanded, gaps: (r) => gapOpen.has(r.id) }));
+  // Dòng con (depth 1, kể cả dòng khoảng trống): "last" nếu dòng sau không còn là con của cùng range mẹ.
+  const branches = $derived(lines.map((l, i) => (l.depth > 0 ? (lines[i + 1]?.depth > 0 ? 'mid' : 'last') : null)));
 
-  // Subnet MGMT: luôn hiện hết (không thu gọn), nhóm theo Site / Building / DC-Hall của switch trong cụm.
-  const mgmtGroups = $derived(
-    kind === 'Mgmt' ? groupMgmt(tabRows.filter((r) => !filtering || match(r)), switches, place.rooms, naturalCompare) : [],
+  // Chế độ nhóm theo vị trí: danh sách phẳng, mỗi nhóm là một DC/Hall có switch của cụm.
+  const groups = $derived(
+    grouped ? groupMgmt(tabRows.filter((r) => !filtering || match(r)), switches, place.rooms, naturalCompare) : [],
   );
 
   const byId = $derived(new Map(rows.map((r) => [r.id, r])));
+  const viewing = $derived(viewingId ? byId.get(viewingId) ?? null : null);
   const masterOf = (r) => byId.get(r.parentId)?.cidr ?? '';
   const switchesOf = (r) => (r.link === 'Cluster' && r.cluster ? switches.filter((s) => s.cluster === r.cluster) : []);
   const matchCount = $derived(filtering ? tabRows.filter(match).length : tabRows.length);
 
+  // Số khoảng IP trống giữa các subnet con của mỗi range mẹ (chip "còn trống N khối").
+  const holes = $derived.by(() => {
+    const kids = new Map();
+    for (const r of tabRows) {
+      if (r.parentId == null) continue;
+      if (!kids.has(r.parentId)) kids.set(r.parentId, []);
+      kids.get(r.parentId).push(r.cidr);
+    }
+    const out = new Map();
+    for (const [id, cidrs] of kids) {
+      const p = byId.get(id);
+      if (p) out.set(id, childGaps(p.cidr, cidrs).length);
+    }
+    return out;
+  });
+
+  // Subnet đang hiện trên bảng (để ô chọn ở tiêu đề chọn / bỏ chọn tất cả).
+  const visibleIds = $derived(
+    grouped ? [...new Set(groups.flatMap((g) => g.items.map((x) => x.r.id)))] : lines.filter((l) => !l.gap).map((l) => l.r.id),
+  );
+  const allChecked = $derived(visibleIds.length > 0 && visibleIds.every((id) => selected.has(id)));
+
+  function toggleAllSelected() {
+    if (allChecked) for (const id of visibleIds) selected.delete(id);
+    else for (const id of visibleIds) selected.add(id);
+  }
+
   function selectTab(k) {
     kind = k;
     selected.clear();
-    ipOpen = 0;
+    viewingId = 0;
     zone = zone.filter((z) => rows.some((r) => r.kind === k && r.zone === z));
     // Lọc nhãn chỉ có ở tab Subnet Data (ô lọc ẩn ở tab khác) nên bỏ khi rời tab đó.
     if (k !== 'Data') zoneType = [];
@@ -232,12 +255,19 @@
     expanded = next;
   }
 
-  function expandAll() {
-    expanded = new Set(tabRows.filter((r) => r.childCount > 0).map((r) => r.id));
+  const anyOpen = $derived(tabRows.some((r) => expanded.has(r.id)));
+  function toggleAllOpen() {
+    expanded = anyOpen ? new Set() : new Set(tabRows.filter((r) => r.childCount > 0).map((r) => r.id));
   }
 
-  function collapseAll() {
-    expanded = new Set();
+  function toggleGaps(r) {
+    const next = new Set(gapOpen);
+    if (next.has(r.id)) next.delete(r.id);
+    else {
+      next.add(r.id);
+      if (!expanded.has(r.id)) expanded = new Set([...expanded, r.id]);
+    }
+    gapOpen = next;
   }
 
   function pct(n, total) {
@@ -247,11 +277,12 @@
   /** Range có range con: % đã chia; range lá: % IP đã cấp. */
   function usage(r) {
     if (r.childCount > 0 || r.link === 'Parent') {
-      return { n: r.allocated, total: r.size, label: 'đã chia' };
+      return { n: r.allocated, total: r.size, label: 'đã chia', short: 'chia' };
     }
-    return { n: r.used, total: r.usable, label: 'IP đã cấp' };
+    return { n: r.used, total: r.usable, label: 'IP đã cấp', short: 'IP' };
   }
 
+  const noteText = (r) => [r.purpose, r.note, r.ticket && `Mã ticket ${r.ticket}`].filter(Boolean).join(' · ');
 </script>
 
 <div class="tabs" role="tablist" aria-label="Loại subnet">
@@ -295,20 +326,27 @@
     />
   {/if}
   {#if vlanNo}<button class="chip-btn" onclick={() => (vlanNo = 0)} title="Bỏ lọc VLAN">VLAN {vlanNo} ✕</button>{/if}
-  {#if kind === 'Data'}
-    <button onclick={expandAll} disabled={filtering}>Mở hết</button>
-    <button onclick={collapseAll} disabled={filtering}>Thu gọn</button>
-  {/if}
-  <button onclick={() => (finding = true)} title="Tìm khối subnet còn trống theo mask">Tìm subnet trống</button>
-  <DataMenu count={matchCount} noun="subnet" onCsv={exportCsv} onImport={isAdmin ? () => (importing = true) : null} />
-  {#if canEdit}
-    <button class="primary" onclick={() => (adding = {})}>+ Thêm subnet</button>
-    <button aria-pressed={editing} onclick={toggleEditing}>{editing ? 'Xong' : 'Chỉnh sửa'}</button>
-  {/if}
-  {#if notice}<span class="ok" role="status">{notice}</span>{/if}
-  <span class="count">
+  <div class="actions">
+    {#if canEdit}<button class="primary" onclick={() => (adding = {})}>+ Thêm subnet</button>{/if}
+    <DataMenu label="⋯" right count={matchCount} noun="subnet" onCsv={exportCsv} onImport={isAdmin ? () => (importing = true) : null}>
+      {#snippet extra(close)}
+        <button role="menuitem" class="menu-item" onclick={() => { close(); finding = true; }}>
+          <b>Tìm subnet trống…</b>
+          <span class="muted">khối còn trống theo mask trong Master Subnet</span>
+        </button>
+      {/snippet}
+    </DataMenu>
+  </div>
+</div>
+
+<div class="meta">
+  <span class="muted">
     {#if filtering}{matchCount} / {tabRows.length} subnet khớp{:else}{tree.length} subnet gốc · {tabRows.length} subnet{/if}
   </span>
+  <label class="tick" title="Nhóm subnet theo Site / Building / DC-Hall của switch trong cụm">
+    <input type="checkbox" checked={grouped} onchange={(e) => (groupBy = { ...groupBy, [kind]: e.currentTarget.checked })} /> Nhóm theo vị trí
+  </label>
+  {#if notice}<span class="ok" role="status">{notice}</span>{/if}
 </div>
 
 {#if adding}
@@ -325,16 +363,19 @@
 {/if}
 
 {#if viewing}
-  <SubnetDialog
+  <SubnetPanel
     r={viewing}
     master={masterOf(viewing)}
     switches={switchesOf(viewing)}
+    children={rows.filter((c) => c.parentId === viewing.id)}
     {canEdit}
     {isAdmin}
-    onClose={() => (viewing = null)}
-    onSaved={(res) => { viewing = null; saved(res, 'lưu'); }}
+    onClose={() => (viewingId = 0)}
+    onSaved={(res) => saved(res, 'lưu')}
     onChanged={changed}
-    onAddChild={() => { adding = childPreset(viewing, rows); viewing = null; }}
+    onAddChild={() => (adding = childPreset(viewing, rows))}
+    onOpen={(c) => (viewingId = c.id)}
+    onAddBlock={(cidr) => (adding = { ...childPreset(viewing, rows), cidr })}
   />
 {/if}
 
@@ -355,11 +396,11 @@
   {@const u = usage(r)}
   <div class="usage" title={u.total > 0 ? `${u.n} / ${u.total} ${u.label}` : undefined}>
     {#if u.total > 0}
+      <span class="ukind muted small">{u.short}</span>
       <div class="bar" aria-hidden="true">
         <div class="fill" class:full={pct(u.n, u.total) >= 90} style:width="{pct(u.n, u.total)}%"></div>
       </div>
       <span class="num pct">{pct(u.n, u.total)}%</span>
-      <span class="muted small num ratio">{u.n}/{u.total}</span>
     {/if}
     {#if r.warnings > 0}<span class="badge warn" title="IP bị gắn cờ cảnh báo">⚠ {r.warnings}</span>{/if}
   </div>
@@ -371,55 +412,88 @@
   {:else}{r.status ?? ''}{/if}
 {/snippet}
 
-{#snippet cidrCell(r)}
-  <button class="cidr-link mono" title="Xem / sửa subnet {r.cidr}" onclick={() => (viewing = r)}>{r.cidr}</button>
-  {#if r.childCount > 0}<span class="badge" title="Số subnet con">{r.childCount} con</span>{/if}
-  {#if isLeaf(r)}
-    <button
-      class="ipbtn"
-      class:on={ipOpen === r.id}
-      aria-expanded={ipOpen === r.id}
-      title="Xem lưới ô IP"
-      onclick={() => (ipOpen = ipOpen === r.id ? 0 : r.id)}>IP {ipOpen === r.id ? '▴' : '▾'}</button
-    >
-  {/if}
+{#snippet deviceCell(r, sws)}
+  {#if r.kind === 'Mgmt' && sws.length}
+    {#each sws as s (s.id)}
+      <div class="sw"><a class="mono" href="#/switch/{s.id}">{s.name}</a> <span class="muted mono small">{locText(s)}</span></div>
+    {/each}
+  {:else}{deviceText(r)}{/if}
 {/snippet}
 
-{#snippet selCell(r)}
-  {#if canBulk}
-    <td class="sel">
-      <input type="checkbox" aria-label="Chọn subnet {r.cidr}" checked={selected.has(r.id)} onchange={() => toggleOne(r.id)} />
-    </td>
-  {/if}
-{/snippet}
-
-{#snippet noteCell(r)}
-  <td class="wrap">{[r.purpose, r.note, r.ticket && `Mã ticket ${r.ticket}`].filter(Boolean).join(' · ')}</td>
-{/snippet}
-
-{#snippet gridRow(r, pad)}
-  {#if ipOpen === r.id}
-    <tr class="grid-row">
-      <td {colspan} style:padding-left="{pad}px">
-        {#key r.id}<IPGrid rangeId={r.id} {canEdit} />{/key}
+<!-- Một dòng subnet (cây hoặc nhóm theo vị trí). depth: độ thụt; open: đang mở con; sws: switch hiện ở cột Device (MGMT);
+     branch: "mid" / "last" = dòng con trong cây, vẽ ├─ / └─ như lệnh tree của Linux. -->
+{#snippet rangeRow(r, depth, open, dim, sws, branch)}
+  <tr class:root={!grouped && depth === 0} class:dim class:picked={selected.has(r.id)} class:viewing={viewingId === r.id}>
+    {#if canBulk}
+      <td class="sel">
+        <input type="checkbox" aria-label="Chọn subnet {r.cidr}" checked={selected.has(r.id)} onchange={() => toggleOne(r.id)} />
       </td>
-    </tr>
-  {/if}
+    {/if}
+    <td class="subnet" style:padding-left="{12 + depth * 22}px">
+      {#if branch}<span class="tree {branch}" aria-hidden="true"></span>{/if}
+      <div class="cidr">
+        {#if !grouped && r.childCount > 0}
+          <button
+            class="twisty"
+            aria-expanded={open}
+            aria-label="{open ? 'Thu gọn' : 'Mở'} {r.cidr}"
+            disabled={filtering}
+            onclick={() => toggle(r.id)}>{open ? '▾' : '▸'}</button
+          >
+        {:else if !grouped}
+          <span class="twisty-space"></span>
+        {/if}
+        <button class="cidr-link mono" title="Xem / sửa subnet {r.cidr}" onclick={() => (viewingId = r.id)}>{r.cidr}</button>
+        {#if r.childCount > 0}<span class="badge" title="Số subnet con">{r.childCount} con</span>{/if}
+        {#if !grouped && holes.get(r.id) > 0}
+          <button
+            class="gapchip"
+            class:on={gapOpen.has(r.id)}
+            aria-pressed={gapOpen.has(r.id)}
+            title="Hiện / ẩn các khoảng IP còn trống giữa các subnet con"
+            onclick={() => toggleGaps(r)}>còn trống {holes.get(r.id)} khối</button
+          >
+        {/if}
+        {#if grouped && r.parentId != null}<span class="muted small mono" title="Master Subnet">⊂ {masterOf(r)}</span>{/if}
+      </div>
+    </td>
+    <td>
+      <!-- Zone · VLAN: nhãn (Public / DMZ / Anycast…) trước, rồi zone, rồi số VLAN. -->
+      <div class="vz">
+        {#if splitVlan(r).tag}<VlanTag tag={splitVlan(r).tag} />{/if}
+        {#if r.zone}<span>{r.zone}</span>{/if}
+        {#if splitVlan(r).name}<span class="mono">{splitVlan(r).name}</span>{/if}
+      </div>
+    </td>
+    <td>{@render deviceCell(r, sws)}</td>
+    <td>{@render statusCell(r)}</td>
+    <td>{@render usageCell(r)}</td>
+    <td class="note" title={noteText(r) || undefined}>{noteText(r)}</td>
+  </tr>
 {/snippet}
 
 {#if error}
   <div class="error-box" role="alert">{error}</div>
-{:else if kind === 'Mgmt'}
-  <!-- Subnet MGMT: không zone, không cột Gắn với; luôn mở hết; nhóm theo vị trí switch của cụm. -->
+{:else}
   <div class="table-wrap">
     <table>
       <thead>
         <tr>
-          {#if canBulk}<th class="sel" aria-label="Chọn"></th>{/if}
-          <th>Subnet</th>
-          <th>VLAN</th>
-          <th>Master Subnet</th>
-          <th>Switch MGMT</th>
+          {#if canBulk}
+            <th class="sel">
+              <input type="checkbox" aria-label="Chọn tất cả subnet đang hiện" title="Chọn / bỏ chọn tất cả subnet đang hiện" checked={allChecked} onchange={toggleAllSelected} />
+            </th>
+          {/if}
+          <th>
+            <div class="cidr">
+              {#if !grouped}
+                <button class="twisty" disabled={filtering} title={anyOpen ? 'Thu gọn hết' : 'Mở hết'} aria-label={anyOpen ? 'Thu gọn hết' : 'Mở hết'} onclick={toggleAllOpen}>{anyOpen ? '▾' : '▸'}</button>
+              {/if}
+              Subnet
+            </div>
+          </th>
+          <th>Zone · VLAN</th>
+          <th>{kind === 'Mgmt' ? 'Switch MGMT' : 'Device'}</th>
           <th>Trạng thái</th>
           <th>Đã dùng</th>
           <th>Mục đích / ghi chú</th>
@@ -428,10 +502,8 @@
       <tbody>
         {#if loading}
           <tr><td {colspan} class="empty">Đang tải…</td></tr>
-        {:else if mgmtGroups.length === 0}
-          <tr><td {colspan} class="empty">Không có subnet nào khớp bộ lọc</td></tr>
-        {:else}
-          {#each mgmtGroups as g (g.key)}
+        {:else if grouped}
+          {#each groups as g (g.key)}
             <tr class="group-row">
               <td {colspan}>
                 {#if g.key === '~'}<b>Không gắn switch</b>
@@ -440,55 +512,19 @@
               </td>
             </tr>
             {#each g.items as { r, switches: sws } (r.id)}
-              <tr class:picked={selected.has(r.id)}>
-                {@render selCell(r)}
-                <td><div class="cidr">{@render cidrCell(r)}</div></td>
-                <td><VlanTag {r} /></td>
-                <td class="mono">{masterOf(r)}</td>
-                <td>
-                  {#each sws as s (s.id)}
-                    <div class="sw"><a class="mono" href="#/switch/{s.id}">{s.name}</a> <span class="muted mono small">{locText(s)}</span></div>
-                  {:else}<span class="muted">{deviceText(r)}</span>{/each}
-                </td>
-                <td>{@render statusCell(r)}</td>
-                <td>{@render usageCell(r)}</td>
-                {@render noteCell(r)}
-              </tr>
-              {@render gridRow(r, 34)}
+              {@render rangeRow(r, 0, false, false, sws, null)}
             {/each}
+          {:else}
+            <tr><td {colspan} class="empty">Không có subnet nào khớp bộ lọc</td></tr>
           {/each}
-        {/if}
-      </tbody>
-    </table>
-  </div>
-{:else}
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          {#if canBulk}<th class="sel" aria-label="Chọn"></th>{/if}
-          <th>Subnet</th>
-          <th>VLAN</th>
-          <th>Zone</th>
-          <th>Master Subnet</th>
-          <th>Device</th>
-          <th>Trạng thái</th>
-          <th>Đã dùng</th>
-          <th>Mục đích / ghi chú</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#if loading}
-          <tr><td {colspan} class="empty">Đang tải…</td></tr>
-        {:else if lines.length === 0}
-          <tr><td {colspan} class="empty">Không có subnet nào khớp bộ lọc</td></tr>
         {:else}
-          {#each lines as line (line.gap ? `gap:${line.parent.id}:${line.gap.start}` : line.r.id)}
+          {#each lines as line, i (line.gap ? `gap:${line.parent.id}:${line.gap.start}` : line.r.id)}
             {#if line.gap}
               <!-- Khoảng IP trống giữa các subnet con: liệt kê sẵn các subnet con thêm được, bấm để thêm. -->
               <tr class="gap-row">
                 {#if canBulk}<td></td>{/if}
-                <td style:padding-left="{12 + line.depth * 22}px" colspan={colspan - (canBulk ? 1 : 0)}>
+                <td class="subnet" style:padding-left="{12 + line.depth * 22}px" colspan={colspan - (canBulk ? 1 : 0)}>
+                  {#if branches[i]}<span class="tree {branches[i]}" aria-hidden="true"></span>{/if}
                   <div class="cidr">
                     <span class="twisty-space"></span>
                     <span class="mono gap-text">{line.gap.first} – {line.gap.last}</span>
@@ -498,35 +534,10 @@
                 </td>
               </tr>
             {:else}
-              {@const { r, depth, open, dim } = line}
-              <tr class:root={depth === 0} class:dim class:picked={selected.has(r.id)}>
-                {@render selCell(r)}
-                <td style:padding-left="{12 + depth * 22}px">
-                  <div class="cidr">
-                    {#if r.childCount > 0}
-                      <button
-                        class="twisty"
-                        aria-expanded={open}
-                        aria-label="{open ? 'Thu gọn' : 'Mở'} {r.cidr}"
-                        disabled={filtering}
-                        onclick={() => toggle(r.id)}>{open ? '▾' : '▸'}</button
-                      >
-                    {:else}
-                      <span class="twisty-space"></span>
-                    {/if}
-                    {@render cidrCell(r)}
-                  </div>
-                </td>
-                <td><VlanTag {r} /></td>
-                <td>{r.zone ?? ''}</td>
-                <td class="mono">{masterOf(r)}</td>
-                <td>{deviceText(r)}</td>
-                <td>{@render statusCell(r)}</td>
-                <td>{@render usageCell(r)}</td>
-                {@render noteCell(r)}
-              </tr>
-              {@render gridRow(r, 34 + depth * 22)}
+              {@render rangeRow(line.r, line.depth, line.open, line.dim, switchesOf(line.r), branches[i])}
             {/if}
+          {:else}
+            <tr><td {colspan} class="empty">Không có subnet nào khớp bộ lọc</td></tr>
           {/each}
         {/if}
       </tbody>
@@ -540,6 +551,57 @@
 {/if}
 
 <style>
+  .actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-left: auto;
+  }
+
+  .meta {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    margin: -4px 0 10px;
+    font-size: 13px;
+  }
+
+  .tick {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    cursor: pointer;
+  }
+
+  .tick input {
+    min-height: 0;
+  }
+
+  /* mục thêm trong menu ⋯ (snippet render ở trang này nên style ở đây) */
+  .menu-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .menu-item:hover {
+    background: var(--surface-2);
+  }
+
+  .menu-item .muted {
+    font-size: 12px;
+  }
+
   .cidr-link {
     border: none;
     background: none;
@@ -557,6 +619,58 @@
 
   tr.root .cidr-link {
     font-weight: 700;
+  }
+
+  .gapchip {
+    min-height: 20px;
+    padding: 0 8px;
+    border: 1px dashed var(--ok);
+    border-radius: 999px;
+    background: none;
+    color: var(--ok);
+    font-size: 11px;
+    font-family: system-ui, sans-serif;
+    white-space: nowrap;
+  }
+
+  .gapchip:hover,
+  .gapchip.on {
+    background: color-mix(in srgb, var(--ok) 12%, transparent);
+  }
+
+  /* Cây subnet kiểu lệnh tree của Linux (1 cấp): kẻ dọc từ giữa nút ▸ của range mẹ, ├─ / └─ vào CIDR con. */
+  td.subnet {
+    position: relative;
+  }
+
+  .tree {
+    position: absolute;
+    left: 22px;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+  }
+
+  .tree::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-left: 2px solid var(--tree-line);
+  }
+
+  .tree.last::before {
+    bottom: 50%;
+  }
+
+  .tree::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 26px;
+    border-top: 2px solid var(--tree-line);
   }
 
   tr.gap-row td {
@@ -586,8 +700,27 @@
     text-decoration: none;
   }
 
+  .vz {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    white-space: nowrap;
+  }
+
+  /* ghi chú dài: một dòng, rê chuột xem đủ */
+  td.note {
+    max-width: 26em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   tr.picked td {
     background: var(--accent-soft);
+  }
+
+  tr.viewing td {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
   }
 
   th.sel,
@@ -601,34 +734,12 @@
     cursor: pointer;
   }
 
-  .ipbtn {
-    min-height: 22px;
-    padding: 0 6px;
-    margin-left: 6px;
-    font-size: 11px;
-    font-family: system-ui, sans-serif;
-  }
-
-  .ipbtn.on {
-    background: var(--accent-soft);
-    color: var(--accent);
-    border-color: var(--accent);
-  }
-
-  tr.grid-row:hover {
-    background: none;
-  }
-
   .ok {
     color: var(--ok);
   }
 
   tr.root td {
     font-weight: 500;
-  }
-
-  tr.root .cidr .mono {
-    font-weight: 700;
   }
 
   tr.dim td {
@@ -703,14 +814,15 @@
     gap: 6px;
   }
 
+  .ukind {
+    width: 2.4em;
+    text-align: right;
+  }
+
   /* độ rộng cố định để thanh và số thẳng cột giữa các dòng */
   .pct {
     width: 3.2em;
     text-align: right;
-  }
-
-  .ratio {
-    width: 5.5em;
   }
 
   .bar {
@@ -738,5 +850,4 @@
   .small {
     font-size: 12px;
   }
-
 </style>

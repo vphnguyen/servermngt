@@ -96,24 +96,24 @@ func TestVLANs(t *testing.T) {
 	dbtest.Seed(t, d)
 	z1 := int64(1)
 
-	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 200}); !isRule(err) {
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 200}); !isRule(err) {
 		t.Errorf("không Public, không zone phải lỗi: %v", err)
 	}
-	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 100, Public: true}); !isRule(err) {
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 100, Public: true}); !isRule(err) {
 		t.Errorf("trùng số: %v", err)
 	}
-	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 5000, Public: true}); !isRule(err) {
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 5000, Public: true}); !isRule(err) {
 		t.Errorf("số ngoài 1–4094: %v", err)
 	}
 	// Public: zone tùy chọn nhưng không được là zone DMZ (Z1 là DMZ).
-	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 200, Public: true, ZoneID: &z1}); !isRule(err) {
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 200, Public: true, ZoneID: &z1}); !isRule(err) {
 		t.Errorf("Public + zone DMZ phải bị chặn: %v", err)
 	}
 	web, err := domain.CreateZone(ctx, d, op, domain.ZoneSave{Name: "Web"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 200, Public: true, ZoneID: &web})
+	id, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 200, Public: true, ZoneID: &web})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,12 +124,12 @@ func TestVLANs(t *testing.T) {
 	if err := domain.UpdateZone(ctx, d, op, web, domain.ZoneSave{Name: "Web", DMZ: true}); !isRule(err) {
 		t.Errorf("zone có VLAN Public đổi sang DMZ phải bị chặn: %v", err)
 	}
-	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{No: 201, Public: true}); err != nil {
+	if _, err := domain.CreateVLAN(ctx, d, op, domain.VLANSave{Title: "t", No: 201, Public: true}); err != nil {
 		t.Errorf("Public không zone vẫn được: %v", err)
 	}
 
 	// VLAN 100 (Z1) → Public: subnet 1, 4 mất zone.
-	if err := domain.UpdateVLAN(ctx, d, op, 1, domain.VLANSave{No: 100, Public: true}); err != nil {
+	if err := domain.UpdateVLAN(ctx, d, op, 1, domain.VLANSave{Title: "t", No: 100, Public: true}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, d, `SELECT count(*) FROM ip_ranges WHERE vlan_id = 1 AND zone_id IS NULL`); n != 2 {
@@ -139,7 +139,7 @@ func TestVLANs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(vs) != 4 || vs[0].Name != "vlan-100 | Public" || vs[0].Subnets != 2 || vs[0].Used != 2 {
+	if len(vs) != 4 || vs[0].Name != "100(t) | Public" || vs[0].Subnets != 2 || vs[0].Used != 2 {
 		t.Errorf("danh sách: %+v", vs)
 	}
 	if err := domain.DeleteVLAN(ctx, d, op, 1); !isRule(err) {
@@ -151,7 +151,7 @@ func TestVLANs(t *testing.T) {
 	if n := count(t, d, `SELECT count(*) FROM history WHERE object_type = 'vlan'`); n != 4 {
 		t.Errorf("lịch sử VLAN = %d", n)
 	}
-	for in, want := range map[string]int{"200": 200, "vlan-200": 200, "VLAN 205": 205, "vlan-200(public)": 200, "DMZ-Zone-4 (vlan-104)": 104, "vlan-204 | Public": 204, "vlan-7 | Web": 7} {
+	for in, want := range map[string]int{"200": 200, "vlan-200": 200, "VLAN 205": 205, "vlan-200(public)": 200, "DMZ-Zone-4 (vlan-104)": 104, "vlan-204 | Public": 204, "vlan-7 | Web": 7, "204(App-Web)": 204, "204(vlan-999 mgmt) | Public": 204, " 12 (x)": 12} {
 		if n, ok := domain.ParseVLANNo(in); !ok || n != want {
 			t.Errorf("ParseVLANNo(%q) = %d %v", in, n, ok)
 		}

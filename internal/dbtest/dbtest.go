@@ -71,7 +71,7 @@ INSERT INTO switch_ports(id, member_id, port_no, unusable) VALUES (5, 2, 0, 0), 
 
 INSERT INTO zones(id, name, is_dmz) VALUES (1, 'Z1', 1);
 -- VLAN 100 thuộc Z1, VLAN 900 Public; range 3 là dữ liệu cũ chưa có VLAN.
-INSERT INTO vlans(id, vlan_no, is_public, zone_id) VALUES (1, 100, 0, 1), (2, 900, 1, NULL);
+INSERT INTO vlans(id, vlan_no, name, is_public, zone_id) VALUES (1, 100, 'App-100', 0, 1), (2, 900, 'Pub-900', 1, NULL);
 INSERT INTO ip_ranges(id, cidr, kind, zone_id, vlan_id, link, cluster_id, gateway, status) VALUES
   (1, '10.0.0.0/24', 'Data', 1, 1, 'Cluster', 1, '10.0.0.1', 'Đang dùng'),
   (2, '10.9.0.0/29', 'Mgmt', NULL, 2, 'Cluster', 2, '10.9.0.1', 'Đang dùng'),
