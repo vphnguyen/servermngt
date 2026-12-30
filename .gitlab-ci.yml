@@ -13,6 +13,11 @@
 #   master     -> <short sha> và latest
 #   git tag    -> <short sha> và <tên tag>
 #   nhánh khác / merge request -> chỉ chạy test; build tay được (nút "play") -> <short sha>
+#
+# Deploy (job deploy, bấm tay trên master / git tag): helm upgrade --install image <short sha> lên K8s.
+# Chart không nằm trong repo này: đặt biến HELM_CHART (đường dẫn hoặc oci://...; chart OCI trên Harbor
+# đăng nhập bằng cùng tài khoản Harbor ở trên). Tùy chọn: KUBE_CONFIG (biến kiểu File; trống thì dùng
+# service account của runner), HELM_RELEASE, KUBE_NAMESPACE, HELM_CHART_VERSION, HELM_EXTRA_ARGS.
 
 default:
   tags:
@@ -21,6 +26,7 @@ default:
 stages:
   - test
   - build
+  - deploy
 
 variables:
   HARBOR_REGISTRY: harbor.hni-internal-cluster.cloud.fcam.vn
@@ -30,6 +36,17 @@ variables:
   CGO_ENABLED: "0"
   npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  HELM_RELEASE: servermngt
+  KUBE_NAMESPACE: servermngt
+
+# Tên host Harbor + tài khoản (biến group có thể lưu dạng base64), dùng chung cho build-image và deploy.
+.harbor-auth: &harbor-auth
+  - REGISTRY=$(echo "${FLI_HARBOR_REGISTRY_URL:-$HARBOR_REGISTRY}" | sed -E -e 's#^[a-zA-Z]+://##' -e 's#/.*$##')
+  # Giải mã base64; nếu không giải mã được ra chữ in được thì dùng nguyên giá trị.
+  - |
+    unb64() { if d=$(printf '%s' "$1" | base64 -d 2>/dev/null) && [ -n "$d" ] && ! printf '%s' "$d" | LC_ALL=C grep -q '[^ -~]'; then printf '%s' "$d"; else printf '%s' "$1"; fi; }
+    REG_USER=$(unb64 "$FLI_HARBOR_REGISTRY_USER")
+    REG_PASS=$(unb64 "$FLI_REGISTRY_PASSWORD")
 
 # một pipeline cho mỗi nhánh / merge request / tag (không chạy trùng nhánh + MR)
 workflow:
@@ -137,12 +154,7 @@ build-image:
       when: manual
       allow_failure: true
   script:
-    - REGISTRY=$(echo "${FLI_HARBOR_REGISTRY_URL:-$HARBOR_REGISTRY}" | sed -E -e 's#^[a-zA-Z]+://##' -e 's#/.*$##')
-    # Biến group có thể lưu dạng base64 -> giải mã; nếu không giải mã được ra chữ in được thì dùng nguyên giá trị.
-    - |
-      unb64() { if d=$(printf '%s' "$1" | base64 -d 2>/dev/null) && [ -n "$d" ] && ! printf '%s' "$d" | LC_ALL=C grep -q '[^ -~]'; then printf '%s' "$d"; else printf '%s' "$1"; fi; }
-      REG_USER=$(unb64 "$FLI_HARBOR_REGISTRY_USER")
-      REG_PASS=$(unb64 "$FLI_REGISTRY_PASSWORD")
+    - *harbor-auth
     - |
       echo "Harbor: $REGISTRY, user: $REG_USER, image: $REGISTRY/$IMAGE_PATH"
       if [ -z "$REGISTRY" ] || [ -z "$REG_USER" ] || [ -z "$REG_PASS" ]; then
@@ -163,3 +175,44 @@ build-image:
       --label "org.opencontainers.image.source=$CI_PROJECT_URL"
       $EXTRA_DEST
       $KANIKO_EXTRA_ARGS
+
+# --------------------------------------------------------------------------------------------------------------- deploy
+
+# Bấm tay sau khi build-image xong (master / git tag). Một lần deploy một lúc (resource_group).
+# --atomic: lỗi thì tự rollback về bản trước. App chạy 1 replica, strategy Recreate (SQLite trên PVC).
+deploy:
+  stage: deploy
+  image:
+    name: alpine/helm:3.15.4
+    entrypoint: [""]
+  needs: [build-image]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+    - if: $CI_COMMIT_TAG
+      when: manual
+  environment:
+    name: production
+  resource_group: production
+  script:
+    - |
+      if [ -z "$HELM_CHART" ]; then echo "LỖI: chưa đặt biến HELM_CHART (đường dẫn chart hoặc oci://...)"; exit 1; fi
+    - if [ -n "$KUBE_CONFIG" ]; then export KUBECONFIG="$KUBE_CONFIG"; fi
+    - *harbor-auth
+    - |
+      case "$HELM_CHART" in
+        oci://*)
+          CHART_HOST=$(echo "$HELM_CHART" | sed -E -e 's#^oci://##' -e 's#/.*$##')
+          printf '%s' "$REG_PASS" | helm registry login "$CHART_HOST" --username "$REG_USER" --password-stdin ;;
+      esac
+    - if [ -n "$HELM_CHART_VERSION" ]; then CHART_VERSION="--version $HELM_CHART_VERSION"; else CHART_VERSION=""; fi
+    - echo "Deploy $REGISTRY/$IMAGE_PATH:$CI_COMMIT_SHORT_SHA -> release $HELM_RELEASE, namespace $KUBE_NAMESPACE, chart $HELM_CHART"
+    - >
+      helm upgrade --install "$HELM_RELEASE" "$HELM_CHART"
+      $CHART_VERSION
+      --namespace "$KUBE_NAMESPACE" --create-namespace
+      --set image.repository="$REGISTRY/$IMAGE_PATH"
+      --set image.tag="$CI_COMMIT_SHORT_SHA"
+      --atomic --wait --timeout 3m
+      $HELM_EXTRA_ARGS
+    - helm status "$HELM_RELEASE" --namespace "$KUBE_NAMESPACE"

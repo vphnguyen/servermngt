@@ -28,6 +28,7 @@
 <section class="card">
   <h2>Tên hệ thống</h2>
   <p class="muted small">Hiện ở thanh trên cùng, trang đăng nhập và tiêu đề tab trình duyệt. Áp dụng cho mọi người dùng.</p>
+  {#if app.version}<p class="small">Version đang chạy: <strong>{app.version}</strong></p>{/if}
   <form class="row" onsubmit={(e) => (e.preventDefault(), save(name))}>
     <input bind:value={name} maxlength="40" aria-label="Tên hệ thống" placeholder={DEFAULT_APP_NAME} />
     <button class="primary" type="submit" disabled={busy || name.trim() === app.name}>{busy ? 'Đang lưu…' : 'Lưu'}</button>

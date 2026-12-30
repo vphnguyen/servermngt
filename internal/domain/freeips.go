@@ -153,6 +153,7 @@ func createIP(ctx context.Context, tx *sql.Tx, actor audit.Actor, rangeID int64,
 	if err != nil {
 		return 0, ruleErr("Subnet %s lỗi dữ liệu: %v", cidr, err)
 	}
+	r.Anycast = link == "Anycast"
 	a, ok := ParseIPv4(s.Address)
 	if !ok {
 		return 0, ruleErr("Địa chỉ IP không hợp lệ: %q", strings.TrimSpace(s.Address))

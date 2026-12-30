@@ -7,7 +7,8 @@
   /**
    * Lưới ô IP của một subnet: trống / đã dùng / cảnh báo / giữ chỗ / IP không gắn server.
    * Rê chuột xem chi tiết; bấm IP của server để mở server.
-   * `canEdit` (Vận hành): bấm ô trống để thêm IP không gắn server, bấm IP không gắn server để sửa / xóa.
+   * `canEdit` (Vận hành): bấm ô trống để thêm IP không gắn server hoặc đặt gateway, bấm IP không gắn server để sửa / xóa,
+   * bấm ô gateway để bỏ gateway. Ô gateway sọc xanh dương, network / broadcast sọc đỏ; Anycast không giữ chỗ.
    */
   let { rangeId, canEdit = false } = $props();
 
@@ -30,7 +31,7 @@
 
   function open(c) {
     notice = '';
-    panel = { ip: c.ip ?? null, address: c.address, key: c.address };
+    panel = { ip: c.ip ?? null, address: c.address, gateway: !c.ip && c.reason === 'gateway', key: c.address || '+' };
   }
 
   async function done(msg) {
@@ -47,7 +48,8 @@
     offline: cells.filter((c) => c.state === 'offline').length,
     warn: cells.filter((c) => c.state === 'warn').length,
     free: cells.filter((c) => c.state === 'free').length,
-    reserved: cells.filter((c) => c.state === 'reserved').length,
+    gateway: cells.filter((c) => c.state === 'reserved' && c.reason === 'gateway').length,
+    edge: cells.filter((c) => c.state === 'reserved' && c.reason !== 'gateway').length,
   });
   const firstFree = $derived(cells.find((c) => c.state === 'free')?.address);
 
@@ -71,6 +73,9 @@
       {data.ips.length} IP đã cấp:
     </p>
     <div class="list">
+      {#each data.gateways as g (g)}
+        <button class="chip mono gw-chip" disabled={!editable} title="Gateway {g}" onclick={() => open({ address: g, reason: 'gateway' })}>GW {g}</button>
+      {/each}
       {#each data.ips as ip (ip.address)}
         {#if ip.serverId != null}
           <a class="chip mono" class:warn={ip.warning} href="#/server/{ip.serverId}" title={ip.serial}>{ip.address}</a>
@@ -93,33 +98,46 @@
       {#if counts.dhcp}<span><i class="c dhcp"></i> DHCP {counts.dhcp}</span>{/if}
       {#if counts.offline}<span><i class="c offline"></i> Offline {counts.offline}</span>{/if}
       <span><i class="c free"></i> Trống {counts.free}</span>
-      <span><i class="c reserved"></i> Giữ chỗ {counts.reserved}</span>
+      {#if counts.gateway}<span><i class="c reserved gateway"></i> Gateway {counts.gateway}</span>{/if}
+      {#if counts.edge}<span><i class="c reserved network"></i> Network / Broadcast {counts.edge}</span>{/if}
+      {#if data.anycast}<span class="badge" title="Anycast không giữ chỗ network, gateway, broadcast">Anycast: dùng mọi địa chỉ</span>{/if}
       {#if !data.assignable}<span class="badge">{data.freeIps ? 'Chỉ nhận IP không gắn server' : 'Subnet không cấp IP'}</span>{/if}
       {#if firstFree && data.assignable}<span class="muted">IP trống đầu tiên: <b class="mono">{firstFree}</b></span>{/if}
-      {#if editable}<span class="muted">Bấm ô trống để thêm IP không gắn server</span>{/if}
+      {#if editable}
+        <span class="muted">Bấm ô trống để thêm IP không gắn server{data.anycast ? '' : ' hoặc gateway'}</span>
+        <button class="add" onclick={() => open({ address: '' })}>+ Thêm IP</button>
+      {/if}
       {#if notice}<span class="ok" role="status">{notice}</span>{/if}
     </div>
     <div class="cells" class:big={cells.length > 256}>
       {#each cells as c (c.address)}
         {#if c.ip && c.ip.serverId != null}
           <a class="cell {c.state}" href="#/server/{c.ip.serverId}" title={title(c)} aria-label={title(c)}>{c.label}</a>
-        {:else if editable && (c.ip || c.state === 'free')}
+        {:else if editable && (c.ip || c.state === 'free' || c.reason === 'gateway')}
           <button
-            class="cell {c.state}"
+            class="cell {c.state} {c.reason ?? ''}"
             class:sel={panel?.key === c.address}
             title={title(c)}
             aria-label={title(c)}
             onclick={() => open(c)}>{c.label}</button
           >
         {:else}
-          <span class="cell {c.state}" title={title(c)}>{c.label}</span>
+          <span class="cell {c.state} {c.reason ?? ''}" title={title(c)}>{c.label}</span>
         {/if}
       {/each}
     </div>
   {/if}
   {#if panel}
     {#key panel.key}
-      <IpPanel {rangeId} ip={panel.ip} address={panel.address} onDone={done} onCancel={() => (panel = null)} />
+      <IpPanel
+        {rangeId}
+        ip={panel.ip}
+        address={panel.address}
+        gateway={panel.gateway}
+        anycast={data?.anycast}
+        onDone={done}
+        onCancel={() => (panel = null)}
+      />
     {/key}
   {/if}
 </div>
@@ -192,9 +210,25 @@
     border: 1px solid var(--border);
   }
 
+  /* Giữ chỗ: gateway sọc xanh dương, network / broadcast sọc đỏ. */
+  .ipgrid {
+    --gw-stripe: #3b82f6;
+  }
+
   .reserved {
     background: repeating-linear-gradient(135deg, var(--surface-2) 0 3px, var(--border) 3px 5px);
     color: var(--text-muted);
+  }
+
+  .reserved.gateway {
+    background: repeating-linear-gradient(135deg, var(--surface-2) 0 3px, var(--gw-stripe) 3px 5px);
+    color: var(--text);
+  }
+
+  .reserved.network,
+  .reserved.broadcast {
+    background: repeating-linear-gradient(135deg, var(--surface-2) 0 3px, var(--danger) 3px 5px);
+    color: var(--text);
   }
 
   button.cell {
@@ -261,6 +295,12 @@
     color: var(--accent);
     text-decoration: none;
     font-size: 12px;
+  }
+
+  .gw-chip {
+    border: 1px solid var(--gw-stripe);
+    background: var(--surface-2);
+    color: var(--text);
   }
 
   .chip.warn {

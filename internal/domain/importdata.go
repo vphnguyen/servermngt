@@ -1091,14 +1091,44 @@ func (im *importer) ranges(rows []ImportRange) error {
 		if in.Gateway == ClearMark {
 			next.gateway = ""
 		} else if in.Gateway != "" {
-			a, ok := ParseIPv4(in.Gateway)
-			switch {
-			case !ok:
+			// Nhiều gateway: cách nhau bởi dấu phẩy. Gateway không được là network / broadcast (trừ Anycast).
+			gws, err := ParseGateways(in.Gateway)
+			if err != nil {
 				r.Errors = append(r.Errors, fmt.Sprintf("Gateway không hợp lệ: %q", in.Gateway))
-			case !it.prefix.Contains(a):
-				r.Errors = append(r.Errors, fmt.Sprintf("Gateway %s nằm ngoài %s", a, it.prefix))
-			default:
-				next.gateway = a.String()
+			} else {
+				pr := IPRange{Prefix: it.prefix, Anycast: next.link == "Anycast"}
+				ok := true
+				for _, a := range gws {
+					switch {
+					case !it.prefix.Contains(a):
+						r.Errors = append(r.Errors, fmt.Sprintf("Gateway %s nằm ngoài %s", a, it.prefix))
+						ok = false
+					case !pr.Anycast && (a == pr.Network() || a == pr.Broadcast()):
+						r.Errors = append(r.Errors, fmt.Sprintf("Gateway %s là địa chỉ network/broadcast của %s", a, it.prefix))
+						ok = false
+					}
+				}
+				if ok {
+					next.gateway = FormatGateways(gws)
+				}
+			}
+		}
+		// Anycast (không giữ chỗ) và Master Subnet không cấp IP nên không có gateway: chặn gateway mới / đổi gateway.
+		// Gateway cũ đang lưu (dữ liệu cũ, hoặc đổi Gắn với giữ nguyên gateway) được giữ nhưng bỏ qua.
+		if (next.link == "Anycast" || next.link == "Parent") && next.gateway != "" {
+			old := ""
+			if cur != nil {
+				old = cur.gateway
+				if gws, err := ParseGateways(old); err == nil {
+					old = FormatGateways(gws) // dữ liệu cũ có thể chưa chuẩn hóa ("a,b")
+				}
+			}
+			if next.gateway != old {
+				kind := "Subnet Anycast"
+				if next.link == "Parent" {
+					kind = "Master Subnet"
+				}
+				r.Errors = append(r.Errors, fmt.Sprintf("%s không có gateway: bỏ trống Gateway", kind))
 			}
 		}
 
@@ -1227,13 +1257,12 @@ func (im *importer) ranges(rows []ImportRange) error {
 			if next.link != cur.link || next.cluster != cur.cluster {
 				r.Errors = append(r.Errors, fmt.Sprintf("Range đang có %d IP: không đổi Gắn với %s → %s", cur.used, cur.linkText(), next.linkText()))
 			}
-			if next.gateway != "" && next.gateway != cur.gateway {
-				var n int
-				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM ips WHERE range_id = ? AND address = ?`, cur.id, next.gateway).Scan(&n); err != nil {
-					return err
-				}
-				if n > 0 {
-					r.Errors = append(r.Errors, fmt.Sprintf("Gateway %s đang được cấp cho server", next.gateway))
+			if next.gateway != "" && next.gateway != cur.gateway && next.link != "Anycast" {
+				gws, _ := ParseGateways(next.gateway)
+				for _, g := range gws {
+					if holder := addrHolder(ctx, tx, g.String()); holder != "" {
+						r.Errors = append(r.Errors, fmt.Sprintf("Gateway %s đang được cấp %s", g, holder))
+					}
 				}
 			}
 		}

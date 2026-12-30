@@ -4,7 +4,7 @@
   import Modal from '../Modal.svelte';
   import SaveResult from './SaveResult.svelte';
   import { createRow, LINK_ANYCAST, LINK_PARENT, LINK_UNLINKED, RANGE_STATUSES } from './rangeForm.js';
-  import { freeBlocksByPrefix } from '../ranges.js';
+  import { firstHosts, freeBlocksByPrefix } from '../ranges.js';
 
   /**
    * Thêm một subnet. Kiểm tra giống import Excel (CIDR, Master Subnet, gateway, Anycast không có zone…).
@@ -30,7 +30,13 @@
 
   onMount(async () => {
     try {
-      const [c, z, v] = await Promise.all([api('/api/clusters'), api('/api/zones'), api('/api/vlans')]);
+      const [c, z, v, g] = await Promise.all([
+        api('/api/clusters'),
+        api('/api/zones'),
+        api('/api/vlans'),
+        api('/api/settings/gateway-default').catch(() => ({ count: 0 })),
+      ]);
+      gwCount = g.count;
       clusters = c;
       zones = z.map((x) => x.name);
       vlans = v;
@@ -44,6 +50,15 @@
   const vlan = $derived(vlans.find((v) => String(v.no) === form.vlan) ?? null);
   // Zone: theo VLAN; chỉ Master Subnet không có VLAN mới chọn zone tự do.
   const zoneText = $derived(anycast ? 'Anycast không có zone' : vlan ? (vlan.zone ?? (vlan.public || vlan.local ? `(${vlan.public ? 'Public' : 'Local'}: không thuộc zone)` : '')) : parent ? '' : form.kind === 'Mgmt' ? '(MGMT: không bắt buộc)' : 'Theo VLAN');
+  // Gateway mặc định: n IP đầu sau network (Settings → Chung), tự điền theo CIDR đến khi người dùng sửa ô Gateway.
+  // Anycast (không giữ chỗ) và Master Subnet không có gateway.
+  let gwCount = $state(0);
+  let gwTouched = $state(false);
+  $effect(() => {
+    const gw = anycast || parent ? '' : firstHosts(form.cidr, gwCount).join(', ');
+    if (!untrack(() => gwTouched)) form.gateway = gw;
+  });
+
   // Anycast bỏ VLAN đã chọn.
   $effect(() => {
     if (anycast && form.vlan) form.vlan = '';
@@ -150,7 +165,16 @@
       </select>
       {#if !vlans.length}<span class="muted small">Chưa có VLAN: tạo ở tab VLAN trước</span>{/if}
     </label>
-    <label>Gateway <input bind:value={form.gateway} placeholder="Để trống nếu chưa có" class="mono" /></label>
+    <label
+      >Gateway <input
+        bind:value={form.gateway}
+        oninput={() => (gwTouched = true)}
+        disabled={anycast}
+        placeholder={anycast ? 'Anycast không có gateway' : 'Nhiều gateway cách nhau dấu phẩy'}
+        title="Nhiều gateway cách nhau dấu phẩy. Mặc định n IP đầu (Settings → Chung)"
+        class="mono"
+      /></label
+    >
     <label>
       Trạng thái
       <select bind:value={form.status}>

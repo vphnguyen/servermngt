@@ -293,17 +293,21 @@ func splitRange(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, re
 	base := toU32(r.prefix.Addr())
 	parts := make([]IPRange, n)
 	for i := range parts {
-		parts[i] = IPRange{Prefix: netip.PrefixFrom(fromU32(base+uint32(i)*size), req.Bits)}
+		parts[i] = IPRange{Prefix: netip.PrefixFrom(fromU32(base+uint32(i)*size), req.Bits), Anycast: r.link == "Anycast"}
 	}
 	partOf := func(a netip.Addr) int { return int((toU32(a) - base) / size) }
 
 	// Gateway cũ thuộc subnet mới nào thì làm gateway của subnet đó; không được là network/broadcast mới.
-	if gw, ok := ParseIPv4(r.gateway); ok && r.prefix.Contains(gw) {
+	gws, _ := ParseGateways(r.gateway)
+	for _, gw := range gws {
+		if !r.prefix.Contains(gw) {
+			continue
+		}
 		k := partOf(gw)
-		if gw == parts[k].Network() || gw == parts[k].Broadcast() {
+		if !parts[k].Anycast && (gw == parts[k].Network() || gw == parts[k].Broadcast()) {
 			res.Blocks = append(res.Blocks, fmt.Sprintf("Gateway %s sẽ thành địa chỉ network/broadcast của %s", gw, parts[k].Prefix))
 		} else {
-			parts[k].Gateway = gw
+			parts[k].Gateways = append(parts[k].Gateways, gw)
 		}
 	}
 	ips, err := ipsOfRanges(ctx, tx, []int64{id})
@@ -350,8 +354,8 @@ func splitRange(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, re
 			purpose = sql.NullString{String: fmt.Sprintf("%s-%d", req.Prefix, i+1), Valid: true}
 		}
 		var gw any
-		if p.Gateway.IsValid() {
-			gw = p.Gateway.String()
+		if len(p.Gateways) > 0 {
+			gw = FormatGateways(p.Gateways)
 		}
 		rs, err := tx.ExecContext(ctx, `
 INSERT INTO ip_ranges(cidr, parent_id, kind, zone_id, vlan_id, link, cluster_id, gateway, status, purpose, ticket, note, created_on)
@@ -420,10 +424,10 @@ func resizeRange(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, r
 	}
 	np := netip.PrefixFrom(r.prefix.Addr(), req.Bits).Masked()
 	res.Subnets = []string{np.String()}
-	nr := IPRange{Prefix: np}
-	if gw, ok := ParseIPv4(r.gateway); ok {
-		nr.Gateway = gw
-		if !np.Contains(gw) || gw == nr.Network() || gw == nr.Broadcast() {
+	nr := IPRange{Prefix: np, Anycast: r.link == "Anycast"}
+	nr.Gateways, _ = ParseGateways(r.gateway)
+	for _, gw := range nr.Gateways {
+		if !np.Contains(gw) || (!nr.Anycast && (gw == nr.Network() || gw == nr.Broadcast())) {
 			res.Blocks = append(res.Blocks, fmt.Sprintf("Gateway %s nằm ngoài %s hoặc thành network/broadcast", gw, np))
 		}
 	}

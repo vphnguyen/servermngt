@@ -164,7 +164,28 @@
   const exactQ = (v) => encodeURIComponent(`"${v}"`);
   const rangeHref = (ip) => `#/range?tab=${ip.kind === 'Mgmt' ? 'Mgmt' : 'Data'}&q=${exactQ(ip.cidr)}`;
   const switchHref = (p) => `#/switch?q=${exactQ(p.switch)}`;
+
+  // Menu ⋯ ở đầu trang: Chuyển / Khôi phục, Đổi serial, Xóa (thao tác ít dùng, tránh bấm nhầm Xóa).
+  let menuOpen = $state(false);
+  let menuRoot;
+  function menuAct(fn) {
+    menuOpen = false;
+    fn();
+  }
+  function onWindowClick(e) {
+    if (menuOpen && menuRoot && !menuRoot.contains(e.target)) menuOpen = false;
+  }
+  function onWindowKey(e) {
+    if (e.key === 'Escape') menuOpen = false;
+  }
+
+  // Lịch sử: mặc định 5 dòng gần nhất.
+  const HISTORY_SHOWN = 5;
+  let historyAll = $state(false);
+  const history = $derived(srv ? (historyAll ? srv.history : srv.history.slice(0, HISTORY_SHOWN)) : []);
 </script>
+
+<svelte:window onclick={onWindowClick} onkeydown={onWindowKey} />
 
 <a class="back" href="#/server">← Danh sách server</a>
 
@@ -182,16 +203,29 @@
     {#if canOperate(user)}
       <div class="head-actions">
         {#if !srv.retired}<button class="primary" aria-pressed={editing} onclick={() => (editing ? (editing = false) : startEdit())}>{editing ? 'Đóng sửa' : 'Sửa'}</button>{/if}
-        {#if srv.retired}
-          <button class="primary" onclick={() => (placing = 'restore')}>Khôi phục…</button>
-        {:else}
-          <button onclick={() => (placing = 'move')} title="Chuyển sang vị trí khác: xóa toàn bộ IP và gỡ mọi dây">Chuyển server…</button>
-        {/if}
-        <button aria-pressed={headPanel === 'serial'} onclick={openSerial}>Đổi serial…</button>
-        {#if isAdmin}
-          <button class="danger" aria-pressed={headPanel === 'delete'} onclick={() => (headPanel = headPanel === 'delete' ? null : 'delete')}
-            title="Xóa hẳn server khai báo nhầm. Server không còn dùng thì nên Thu hồi">Xóa server…</button>
-        {/if}
+        {#if srv.retired}<button class="primary" onclick={() => (placing = 'restore')}>Khôi phục…</button>{/if}
+        <!-- Thao tác ít dùng gom vào menu ⋯; Xóa ở cuối, chữ đỏ. -->
+        <div class="menu" bind:this={menuRoot}>
+          <button aria-haspopup="true" aria-expanded={menuOpen} aria-label="Thao tác khác" title="Thao tác khác" onclick={() => (menuOpen = !menuOpen)}>⋯</button>
+          {#if menuOpen}
+            <div class="menu-panel" role="menu">
+              {#if !srv.retired}
+                <button role="menuitem" onclick={() => menuAct(() => (placing = 'move'))}>
+                  <b>Chuyển server…</b><span class="muted">sang vị trí khác: xóa toàn bộ IP, gỡ mọi dây</span>
+                </button>
+              {/if}
+              <button role="menuitem" onclick={() => menuAct(openSerial)}>
+                <b>Đổi serial…</b><span class="muted">thay serial tạm bằng serial thật</span>
+              </button>
+              {#if isAdmin}
+                <hr />
+                <button role="menuitem" class="danger-item" onclick={() => menuAct(() => (headPanel = 'delete'))}>
+                  <b>Xóa server…</b><span class="muted">chỉ cho server khai báo nhầm; không dùng nữa thì Thu hồi</span>
+                </button>
+              {/if}
+            </div>
+          {/if}
+        </div>
       </div>
     {/if}
   </div>
@@ -241,26 +275,22 @@
   {/if}
 
   <div class="overview">
-    <dl class="info">
-      <div>
-        <dt>Trạng thái</dt>
-        <dd>
-          {#if srv.retired}<span class="status off">Thu hồi</span>{:else}<span class="status on">Đang chạy</span>{/if}
-        </dd>
-      </div>
-      <div>
-        <dt>Network</dt>
-        <dd><NetDot result={pingResult} hasDataIp={srv.ips.some((x) => x.kind !== 'Mgmt')} withText /></dd>
-      </div>
-      <div><dt>Vị trí</dt><dd class="mono">{loc(srv) || '—'}</dd></div>
-      <div><dt>Model</dt><dd>{srv.model} · {srv.uHeight}U</dd></div>
-      <div><dt>Nhóm</dt><dd>{srv.group ?? '—'}</dd></div>
-      <div><dt>Function</dt><dd>{srv.function ?? '—'}</dd></div>
-      <div>
-        <dt>Công suất</dt>
-        <dd>{srv.powerW != null ? formatPower(srv.powerW) : 'Model chưa có thông số'}</dd>
-      </div>
-      <div class="wide"><dt>Ghi chú</dt><dd class="pre">{srv.note ?? '—'}</dd></div>
+    <!-- Tổng quan: mỗi dòng một nhãn → giá trị (ghi chú chỉ ở khung bên phải, không lặp lại). -->
+    <dl class="summary card">
+      <dt>Trạng thái</dt>
+      <dd>
+        {#if srv.retired}<span class="status off">Thu hồi</span>{:else}<span class="status on">Đang chạy</span>{/if}
+        <NetDot result={pingResult} hasDataIp={srv.ips.some((x) => x.kind !== 'Mgmt')} withText />
+      </dd>
+      <dt>Vị trí</dt>
+      <dd class="mono big">{loc(srv) || '—'}</dd>
+      <dt>Model</dt>
+      <dd>
+        <b>{srv.model}</b> · {srv.uHeight}U ·
+        {srv.powerW != null ? formatPower(srv.powerW) : 'chưa có thông số công suất'}
+      </dd>
+      <dt>Function · Nhóm</dt>
+      <dd>{srv.function ?? '—'} · {srv.group ?? '—'}</dd>
     </dl>
     <div class="note-box">
       <div class="note-head">
@@ -285,7 +315,7 @@
 
   <section class="card">
     <h2>
-      IP <span class="muted">{srv.ipCount} IP</span>
+      Địa chỉ IP <span class="muted">{srv.ipCount} IP</span>
       {#if canEdit && !assigning}
         <button class="primary right" onclick={() => (assigning = true)} disabled={busy}>Gán IP</button>
       {/if}
@@ -332,12 +362,12 @@
     <table>
       <thead>
         <tr>
-          <th>Port</th>
-          <th>Loại</th>
-          <th>Tốc độ</th>
+          <th>Port server</th>
           <th>Switch</th>
           <th>Port switch</th>
           <th>Cụm</th>
+          <th>Loại</th>
+          <th>Tốc độ</th>
           {#if canEdit}<th></th>{/if}
         </tr>
       </thead>
@@ -345,8 +375,6 @@
         {#each srv.ports as p (p.modelPortId)}
           <tr>
             <td class="mono"><strong>{p.name}</strong></td>
-            <td>{p.kind}</td>
-            <td>{p.speed}</td>
             {#if p.switchPort}
               <td class="mono"><a href={switchHref(p)} title="Mở switch {p.switch} ở tab Switch">{p.switch}</a></td>
               <td class="mono">{p.switchPort}</td>
@@ -354,6 +382,8 @@
             {:else}
               <td colspan="3" class="muted">Chưa cắm dây</td>
             {/if}
+            <td>{p.kind}</td>
+            <td>{p.speed}</td>
             {#if canEdit}
               <td class="act">
                 {#if p.switchPort}
@@ -377,7 +407,12 @@
   </section>
 
   <section class="card">
-    <h2>Lịch sử thay đổi</h2>
+    <h2>
+      Lịch sử thay đổi <span class="muted">{srv.history.length} thao tác</span>
+      {#if srv.history.length > HISTORY_SHOWN}
+        <button class="right" onclick={() => (historyAll = !historyAll)}>{historyAll ? `Chỉ ${HISTORY_SHOWN} gần nhất` : `Xem tất cả (${srv.history.length})`}</button>
+      {/if}
+    </h2>
     {#if srv.history.length === 0}
       <div class="empty-small muted">Chưa có thay đổi nào</div>
     {:else}
@@ -392,7 +427,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each srv.history as h (h.id)}
+          {#each history as h (h.id)}
             <tr>
               <td>{formatTime(h.at)}</td>
               <td>{h.actor}</td>
@@ -474,11 +509,6 @@
     flex-wrap: wrap;
   }
 
-  .subtitle {
-    color: var(--text-muted);
-    margin-top: 2px;
-  }
-
   .overview {
     display: grid;
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
@@ -487,9 +517,34 @@
     align-items: stretch;
   }
 
-  .overview .info {
-    margin: 0;
+  /* Tổng quan: nhãn │ giá trị, chữ đủ lớn để đọc nhanh */
+  .summary {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 10px 20px;
     align-content: start;
+    margin: 0;
+    padding: 14px 16px;
+  }
+
+  .summary dt {
+    font-size: 13px;
+    padding-top: 2px;
+  }
+
+  .summary dd {
+    margin: 0;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    font-size: 15px;
+    font-weight: 400;
+  }
+
+  .summary dd.big {
+    font-size: 16px;
+    font-weight: 600;
   }
 
   .note-box {
@@ -531,15 +586,6 @@
     margin-right: auto;
   }
 
-  dd.pre {
-    white-space: pre-wrap;
-  }
-
-  .note-actions {
-    display: flex;
-    gap: 8px;
-  }
-
   .status {
     display: inline-flex;
     align-items: center;
@@ -566,21 +612,6 @@
   .status.off {
     color: var(--danger);
     background: var(--danger-soft);
-  }
-
-  .info {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 10px 24px;
-    margin: 16px 0;
-  }
-
-  .info div {
-    min-width: 0;
-  }
-
-  .info .wide {
-    grid-column: 1 / -1;
   }
 
   dt {
@@ -623,6 +654,66 @@
 
   th {
     position: static;
+  }
+
+  .menu {
+    position: relative;
+  }
+
+  .menu-panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 20;
+    width: 300px;
+    padding: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  }
+
+  .menu-panel button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    text-align: left;
+    font: inherit;
+  }
+
+  .menu-panel button:hover {
+    background: var(--surface-2);
+  }
+
+  .menu-panel .muted {
+    font-size: 12px;
+  }
+
+  .menu-panel .danger-item b {
+    color: var(--danger);
+  }
+
+  .menu-panel hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 4px 0;
+  }
+
+  /* link trong bảng: màu chủ đạo, không gạch chân (giống các trang khác) */
+  .card a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+
+  .card a:hover {
+    text-decoration: underline;
   }
 
   td.act {

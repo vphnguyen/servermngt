@@ -4,32 +4,62 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
-// IPRange là một range IPv4 cùng gateway (giữ chỗ). Thuần tính toán, không đụng DB.
+// IPRange là một range IPv4 cùng các gateway (giữ chỗ). Thuần tính toán, không đụng DB.
 type IPRange struct {
-	Prefix  netip.Prefix
-	Gateway netip.Addr // zero value nếu range không có gateway
+	Prefix   netip.Prefix
+	Gateways []netip.Addr // rỗng nếu range không có gateway; một range có thể có nhiều gateway
+	// Anycast: không giữ chỗ network / gateway / broadcast — mọi địa chỉ trong range đều dùng được
+	// (gateway lưu trong DB, nếu có, bị bỏ qua). Người gọi đặt theo link của range.
+	Anycast bool
 }
 
-// ParseRange đọc CIDR và gateway. Giai đoạn 1 chỉ hỗ trợ IPv4.
+// ParseRange đọc CIDR và danh sách gateway (xem ParseGateways). Giai đoạn 1 chỉ hỗ trợ IPv4.
 func ParseRange(cidr, gateway string) (IPRange, error) {
 	p, err := netip.ParsePrefix(strings.TrimSpace(cidr))
 	if err != nil || !p.Addr().Is4() {
 		return IPRange{}, fmt.Errorf("CIDR không hợp lệ (chỉ hỗ trợ IPv4): %q", cidr)
 	}
-	r := IPRange{Prefix: p.Masked()}
-	if g := strings.TrimSpace(gateway); g != "" {
-		a, err := netip.ParseAddr(g)
-		if err != nil || !a.Is4() {
-			return IPRange{}, fmt.Errorf("gateway không hợp lệ: %q", gateway)
-		}
-		r.Gateway = a
+	gws, err := ParseGateways(gateway)
+	if err != nil {
+		return IPRange{}, err
 	}
-	return r, nil
+	return IPRange{Prefix: p.Masked(), Gateways: gws}, nil
 }
+
+// ParseGateways đọc danh sách gateway cách nhau bởi dấu phẩy, chấm phẩy hoặc khoảng trắng.
+// Bỏ trùng, xếp tăng dần. Chuỗi rỗng → không có gateway.
+func ParseGateways(s string) ([]netip.Addr, error) {
+	var out []netip.Addr
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || unicode.IsSpace(r) }) {
+		a, ok := ParseIPv4(f)
+		if !ok {
+			return nil, fmt.Errorf("gateway không hợp lệ: %q", f)
+		}
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	slices.SortFunc(out, func(a, b netip.Addr) int { return a.Compare(b) })
+	return out, nil
+}
+
+// FormatGateways là dạng lưu trong DB và hiển thị: "10.0.0.1, 10.0.0.2". Rỗng khi không có.
+func FormatGateways(gws []netip.Addr) string {
+	parts := make([]string, len(gws))
+	for i, a := range gws {
+		parts[i] = a.String()
+	}
+	return strings.Join(parts, ", ")
+}
+
+// IsGateway cho biết a là một gateway của range.
+func (r IPRange) IsGateway(a netip.Addr) bool { return !r.Anycast && slices.Contains(r.Gateways, a) }
 
 // ParseIPv4 chuẩn hóa một địa chỉ IPv4 nhập tay.
 func ParseIPv4(s string) (netip.Addr, bool) {
@@ -64,16 +94,24 @@ func (r IPRange) Broadcast() netip.Addr {
 // Contains cho biết a nằm trong range.
 func (r IPRange) Contains(a netip.Addr) bool { return r.Prefix.Contains(a) }
 
-// Reserved: network, gateway, broadcast được giữ chỗ, không cấp (quy tắc 2).
+// Reserved: network, các gateway, broadcast được giữ chỗ, không cấp (quy tắc 2). Anycast không giữ chỗ.
 func (r IPRange) Reserved(a netip.Addr) bool {
-	return a == r.Network() || a == r.Broadcast() || (r.Gateway.IsValid() && a == r.Gateway)
+	if r.Anycast {
+		return false
+	}
+	return a == r.Network() || a == r.Broadcast() || r.IsGateway(a)
 }
 
 // UsableCount là số địa chỉ có thể cấp (chưa trừ địa chỉ đã dùng).
 func (r IPRange) UsableCount() int {
+	if r.Anycast {
+		return int(r.size())
+	}
 	reserved := map[netip.Addr]bool{r.Network(): true, r.Broadcast(): true}
-	if r.Gateway.IsValid() && r.Contains(r.Gateway) {
-		reserved[r.Gateway] = true
+	for _, g := range r.Gateways {
+		if r.Contains(g) {
+			reserved[g] = true
+		}
 	}
 	n := int64(r.size()) - int64(len(reserved))
 	if n < 0 {

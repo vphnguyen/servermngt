@@ -85,6 +85,7 @@ func ListRanges(ctx context.Context, q Querier) ([]RangeRow, error) {
 			// CIDR/gateway lỗi từ dữ liệu cũ: vẫn hiện, không tính số liệu.
 			continue
 		}
+		pr.Anycast = r.Link == "Anycast"
 		prefixes[r.ID] = pr.Prefix
 		r.Size = int(pr.size())
 		r.Usable = pr.UsableCount()

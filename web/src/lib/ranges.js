@@ -139,18 +139,48 @@ export function cidrSpan(cidr) {
   return { first: intToIp(start), last: intToIp(start + size - 1), size };
 }
 
+/**
+ * Địa chỉ giữ chỗ của subnet (từ /api/ranges/{id}/ips): Map địa chỉ → 'network' | 'gateway' | 'broadcast'.
+ * Subnet có thể có nhiều gateway (`gateways`). Anycast không giữ chỗ gì.
+ */
+export function reservedAddrs(data) {
+  const m = new Map();
+  if (data.anycast) return m;
+  m.set(data.network, 'network');
+  for (const g of data.gateways ?? []) m.set(g, 'gateway');
+  m.set(data.broadcast, 'broadcast');
+  return m;
+}
+
+/**
+ * n địa chỉ đầu sau network của CIDR (gợi ý gateway khi tạo subnet), không lấn broadcast.
+ * CIDR sai hoặc subnet quá nhỏ → ít hơn n (có thể rỗng).
+ */
+export function firstHosts(cidr, n) {
+  const m = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(String(cidr ?? '').trim());
+  if (!m || n <= 0) return [];
+  const bits = Number(m[2]);
+  if (bits > 32 || m[1].split('.').some((o) => Number(o) > 255)) return [];
+  const size = 2 ** (32 - bits);
+  const net = ipToInt(m[1]) - (ipToInt(m[1]) % size);
+  const out = [];
+  for (let k = 1; k < size - 1 && out.length < n; k++) out.push(intToIp(net + k));
+  return out;
+}
+
 /** Trạng thái ô của IP không gắn server theo status. */
 const FREE_IP_STATE = { Used: 'used', Reserved: 'held', DHCP: 'dhcp', Offline: 'offline' };
 
 /**
  * Ô của lưới IP từ dữ liệu /api/ranges/{id}/ips.
- * state: reserved (network / gateway / broadcast) | used | warn (IP bị gắn cờ) | free,
+ * state: reserved (network / gateway / broadcast; Anycast không có) | used | warn (IP bị gắn cờ) | free,
  * hoặc với IP không gắn server: held (Reserved) | dhcp | offline (Used vẫn là used).
  * label: octet cuối; range lớn hơn /24 thì "octet3.octet4".
  * @returns {{ address: string, label: string, state: string, reason?: string, ip?: object }[]}
  */
 export function ipCells(data) {
   const used = new Map(data.ips.map((ip) => [ip.address, ip]));
+  const held = reservedAddrs(data);
   const start = ipToInt(data.network);
   const end = ipToInt(data.broadcast);
   const wide = end - start + 1 > 256;
@@ -160,11 +190,8 @@ export function ipCells(data) {
     const parts = address.split('.');
     const label = wide ? `${parts[2]}.${parts[3]}` : parts[3];
     const ip = used.get(address);
-    let state = 'free';
-    let reason;
-    if (address === data.network) [state, reason] = ['reserved', 'network'];
-    else if (address === data.broadcast) [state, reason] = ['reserved', 'broadcast'];
-    else if (address === data.gateway) [state, reason] = ['reserved', 'gateway'];
+    const reason = held.get(address);
+    let state = reason ? 'reserved' : 'free';
     if (ip) state = ip.warning ? 'warn' : ip.serverId == null ? (FREE_IP_STATE[ip.status] ?? 'used') : 'used';
     out.push({ address, label, state, reason, ip });
   }
@@ -177,8 +204,7 @@ export function ipCells(data) {
  */
 export function ipSummary(data) {
   const total = ipToInt(data.broadcast) - ipToInt(data.network) + 1;
-  const held = new Set([data.network, data.broadcast]);
-  if (data.gateway) held.add(data.gateway);
+  const held = reservedAddrs(data);
   let used = 0;
   let reserved = held.size;
   for (const ip of data.ips) {
@@ -197,10 +223,9 @@ export function ipSummary(data) {
 export function ipListRows(data) {
   const marks = new Map();
   const put = (address, row) => marks.set(ipToInt(address), { kind: 'ip', address, ...row });
-  put(data.network, { reason: 'network' });
-  if (data.gateway) put(data.gateway, { reason: 'gateway' });
-  for (const ip of data.ips) put(ip.address, { ip, reason: marks.get(ipToInt(ip.address))?.reason });
-  put(data.broadcast, { reason: 'broadcast' });
+  const held = reservedAddrs(data);
+  for (const [address, reason] of held) put(address, { reason });
+  for (const ip of data.ips) put(ip.address, { ip, reason: held.get(ip.address) });
   const keys = [...marks.keys()].sort((a, b) => a - b);
   const out = [];
   let cur = ipToInt(data.network);

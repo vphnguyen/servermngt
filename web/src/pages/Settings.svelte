@@ -11,6 +11,7 @@
   import Racks from '../lib/settings/Racks.svelte';
   import PalettePicker from '../lib/settings/PalettePicker.svelte';
   import AppName from '../lib/settings/AppName.svelte';
+  import GatewayDefault from '../lib/settings/GatewayDefault.svelte';
   import PingSettings from '../lib/settings/Ping.svelte';
   import MultiSelect from '../lib/MultiSelect.svelte';
 
@@ -235,7 +236,7 @@
         </label>
       </section>
       <PalettePicker />
-      {#if isAdmin}<AppName />{/if}
+      {#if isAdmin}<AppName /><GatewayDefault />{/if}
     {:else if section === 'ping'}
       <PingSettings {isAdmin} canRun={canOperate(user)} />
     {:else if section === 'issues'}

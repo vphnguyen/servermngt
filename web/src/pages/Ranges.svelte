@@ -36,7 +36,7 @@
   const selected = new SvelteSet();
   const canBulk = $derived(canEdit);
   const selectedRanges = $derived(rows.filter((r) => selected.has(r.id)));
-  const colspan = $derived(6 + (canBulk ? 1 : 0));
+  const colspan = $derived(7 + (canBulk ? 1 : 0));
 
   function toggleOne(id) {
     if (selected.has(id)) selected.delete(id);
@@ -458,12 +458,12 @@
         {#if grouped && r.parentId != null}<span class="muted small mono" title="Master Subnet">⊂ {masterOf(r)}</span>{/if}
       </div>
     </td>
+    <td class="nowrap mono">{splitVlan(r).name}</td>
     <td>
-      <!-- Zone · VLAN: nhãn (Public / DMZ / Anycast…) trước, rồi zone, rồi số VLAN. -->
+      <!-- Zone: nhãn (Public / DMZ / Anycast…) trước, rồi tên zone. -->
       <div class="vz">
         {#if splitVlan(r).tag}<VlanTag tag={splitVlan(r).tag} />{/if}
         {#if r.zone}<span>{r.zone}</span>{/if}
-        {#if splitVlan(r).name}<span class="mono">{splitVlan(r).name}</span>{/if}
       </div>
     </td>
     <td>{@render deviceCell(r, sws)}</td>
@@ -493,7 +493,8 @@
               Subnet
             </div>
           </th>
-          <th>Zone · VLAN</th>
+          <th>VLAN</th>
+          <th>Zone</th>
           <th>{kind === 'Mgmt' ? 'Switch MGMT' : 'Device'}</th>
           <th>Trạng thái</th>
           <th>Đã dùng</th>
@@ -699,6 +700,10 @@
   .sw a {
     color: var(--accent);
     text-decoration: none;
+  }
+
+  td.nowrap {
+    white-space: nowrap;
   }
 
   .vz {

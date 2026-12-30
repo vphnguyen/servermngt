@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blocksOfSize, buildRangeTree, cidrSpan, childGaps, childPreset, coverBlocks, flattenTree, freeBlocksByPrefix, spaceMap, ipCells, ipListRows, ipSummary, largestBlock } from './ranges.js';
+import { blocksOfSize, buildRangeTree, cidrSpan, childGaps, childPreset, coverBlocks, flattenTree, freeBlocksByPrefix, spaceMap, ipCells, ipListRows, ipSummary, largestBlock, firstHosts, reservedAddrs } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -47,7 +47,7 @@ describe('ipCells', () => {
     const cells = ipCells({
       network: '10.0.0.0',
       broadcast: '10.0.0.7',
-      gateway: '10.0.0.1',
+      gateways: ['10.0.0.1'],
       ips: [
         { address: '10.0.0.2', serial: 'A' },
         { address: '10.0.0.3', serial: 'B', warning: 'Rút dây' },
@@ -61,7 +61,7 @@ describe('ipCells', () => {
   });
 
   it('range lớn hơn /24 ghi 2 octet cuối', () => {
-    const cells = ipCells({ network: '10.0.0.0', broadcast: '10.0.1.255', gateway: '', ips: [] });
+    const cells = ipCells({ network: '10.0.0.0', broadcast: '10.0.1.255', gateways: [], ips: [] });
     expect(cells.length).toBe(512);
     expect(cells[300].label).toBe('1.44');
     expect(cells[300].address).toBe('10.0.1.44');
@@ -116,7 +116,7 @@ describe('thống kê và danh sách IP của subnet', () => {
   const data = {
     network: '10.0.0.0',
     broadcast: '10.0.0.15',
-    gateway: '10.0.0.1',
+    gateways: ['10.0.0.1'],
     ips: [
       { address: '10.0.0.5', serverId: 1, serial: 'A' },
       { address: '10.0.0.6', serverId: null, status: 'Reserved' },
@@ -219,5 +219,25 @@ describe('spaceMap', () => {
     expect(m.cells[3]).toMatchObject({ state: 'child', kid: 0 });
     expect(m.cells[9]).toMatchObject({ state: 'partial', kid: 1 });
     expect(m.cells[1]).toMatchObject({ state: 'free', block: '10.1.0.0/23' }); // 10.1.0.0–10.1.1.255 trống cả khối
+  });
+});
+
+describe('nhiều gateway, Anycast, gateway mặc định', () => {
+  it('mọi gateway đều giữ chỗ', () => {
+    const cells = ipCells({ network: '10.0.0.0', broadcast: '10.0.0.7', gateways: ['10.0.0.1', '10.0.0.2', '10.0.0.3'], ips: [] });
+    expect(cells.map((c) => c.reason ?? '')).toEqual(['network', 'gateway', 'gateway', 'gateway', '', '', '', 'broadcast']);
+  });
+  it('Anycast không giữ chỗ network / gateway / broadcast', () => {
+    const data = { network: '10.0.0.0', broadcast: '10.0.0.7', gateways: [], anycast: true, ips: [{ address: '10.0.0.0', serverId: null, status: 'Used' }] };
+    expect(reservedAddrs(data).size).toBe(0);
+    expect(ipCells(data).map((c) => c.state)).toEqual(['used', 'free', 'free', 'free', 'free', 'free', 'free', 'free']);
+    expect(ipSummary(data)).toEqual({ total: 8, used: 1, reserved: 0, free: 7 });
+  });
+  it('firstHosts: n địa chỉ đầu sau network', () => {
+    expect(firstHosts('10.1.2.0/24', 3)).toEqual(['10.1.2.1', '10.1.2.2', '10.1.2.3']);
+    expect(firstHosts('10.1.2.5/24', 1)).toEqual(['10.1.2.1']);
+    expect(firstHosts('10.1.2.0/30', 3)).toEqual(['10.1.2.1', '10.1.2.2']);
+    expect(firstHosts('10.1.2.0/24', 0)).toEqual([]);
+    expect(firstHosts('10.1.2/24', 3)).toEqual([]);
   });
 });
