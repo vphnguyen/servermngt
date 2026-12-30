@@ -51,7 +51,7 @@ scripts/               dev.ps1, test.ps1, build.ps1 (chạy trên Windows, khôn
 - Server: khóa = serial (bắt buộc, có thể là serial tạm `TMP-...`); nhóm; function (`function_name`, migration 0016); ghi chú; model. (Không có cột tên — đã bỏ ở migration 0003.)
 - ERD: `docs/erd.md` (Mermaid) + `docs/diagrams/servermngt/erd-servermngt.drawio`; đổi schema thì cập nhật cả hai (skill `/erd` ở `.claude/skills/erd`).
 - Model server (bảng `server_models`, `server_model_ports`): port data (số lượng, tốc độ), 1 port mgmt, số U, số PSU, W/PSU, hệ số tải.
-- VLAN: số + tên người dùng đặt (bắt buộc), luôn hiển thị `<số>(<tên>)`, ví dụ `204(App-Web)`.
+- VLAN: số + tên người dùng đặt (bắt buộc), lưu/xuất `<số>(<tên>)`, giao diện hiện nhãn Public/Local/Anycast trước `<số> ( <tên> )` trong cột VLAN, ví dụ `[Public] 204 ( App-Web )`; nhãn DMZ chỉ ở cột Zone.
 - Range: CIDR, dải mẹ (cây 1 cấp: dải con không có con), loại Data/Mgmt, zone, gắn với cụm switch | chưa gắn | Anycast | dải mẹ.
 - IP chỉ có 2 loại: Data (gồm public) và Mgmt, lấy theo loại range.
 

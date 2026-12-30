@@ -60,7 +60,7 @@
         <dl class="info">
           <dt>Loại</dt><dd>{r.kind}</dd>
           <dt>VLAN</dt><dd>{#if vlanText(r)}<VlanTag {r} />{:else}—{/if}</dd>
-          <dt>Zone</dt><dd>{r.zone ?? '—'}</dd>
+          <dt>Zone</dt><dd><span style:display="inline-flex" style:gap="6px" style:align-items="center">{#if r.zoneDmz}<VlanTag tag="DMZ" />{/if}{r.zone ?? '—'}</span></dd>
           <dt>Master Subnet</dt><dd class="mono">{master || '—'}</dd>
           <dt>Device</dt><dd>{deviceText(r)}</dd>
           <dt>Gateway</dt><dd class="mono">{r.gateway ?? '—'}</dd>

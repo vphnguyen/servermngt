@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LINK_DEFAULTS, colorName, itemColorVars, linkColor, normColor } from './colors.js';
-import { linkText, memberKey, wirePaths } from './wires.js';
+import { memberKey, wirePaths } from './wires.js';
 
 const link = (o) => ({ switchId: 1, memberNo: 0, switch: 'LEAF-01', kind: 'Data', color: null, ports: ['port0 → et-0/0/0'], ...o });
 
@@ -58,9 +58,4 @@ describe('wirePaths', () => {
     expect(missing[0].switchId).toBe(9);
   });
 
-  it('mô tả dây', () => {
-    expect(linkText(link({ ports: ['port0 → et-0/0/0', 'port1 → et-0/0/1'] }))).toBe(
-      'LEAF-01 · Data ×2: port0 → et-0/0/0, port1 → et-0/0/1',
-    );
-  });
 });

@@ -77,17 +77,11 @@ func DeleteServer(ctx context.Context, d *db.DB, actor audit.Actor, id int64) er
 	if err != nil {
 		return err
 	}
-	cables, err := queryStrings(ctx, tx, `
-SELECT mp.name || ' → ' || sw.name || ' ' || sm.member_no || '/0/' || p.port_no
-  FROM connections c
-  JOIN server_model_ports mp ON mp.id = c.model_port_id
-  JOIN switch_ports p ON p.id = c.switch_port_id
-  JOIN switch_members sm ON sm.id = p.member_id
-  JOIN switches sw ON sw.id = sm.switch_id
- WHERE c.server_id = ? ORDER BY mp.name`, id)
+	cableRows, err := serverCables(ctx, tx, id, []string{"Data", "Mgmt"})
 	if err != nil {
 		return err
 	}
+	cables := cableLabels(cableRows)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM ips WHERE server_id = ?`, id); err != nil {
 		return err
 	}

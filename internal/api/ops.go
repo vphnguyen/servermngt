@@ -30,8 +30,11 @@ func (a *API) registerOps(mux *http.ServeMux) {
 	mux.Handle("GET /api/ranges/{id}/ips", a.require(auth.RoleViewer, a.rangeIPs))
 
 	mux.Handle("GET /api/issues", a.require(auth.RoleViewer, a.issues))
+	mux.Handle("GET /api/issues/mine", a.require(auth.RoleViewer, a.myIssues))
+	mux.Handle("GET /api/users/names", a.require(auth.RoleOperator, a.userNames))
 	mux.Handle("POST /api/issues", a.require(auth.RoleOperator, a.createIssue))
 	mux.Handle("PUT /api/issues/{id}", a.require(auth.RoleOperator, a.resolveIssue))
+	mux.Handle("PUT /api/issues/{id}/edit", a.require(auth.RoleOperator, a.updateIssue))
 }
 
 func (a *API) createIssue(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +152,27 @@ func (a *API) rangeIPs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// myIssues: mục chưa xử lý giao cho người đang đăng nhập (popup ở Tổng quan).
+func (a *API) myIssues(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFrom(r.Context())
+	rows, err := domain.ListMyIssues(r.Context(), a.DB.R, u.ID)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+// userNames: id + tên người dùng để chọn người được giao mục cần chuẩn hóa (Vận hành).
+func (a *API) userNames(w http.ResponseWriter, r *http.Request) {
+	rows, err := domain.ListUserNames(r.Context(), a.DB.R)
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
 func (a *API) issues(w http.ResponseWriter, r *http.Request) {
 	rows, err := domain.ListIssues(r.Context(), a.DB.R)
 	if err != nil {
@@ -156,6 +180,24 @@ func (a *API) issues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rows)
+}
+
+// updateIssue sửa nội dung + người được giao của một mục (Vận hành; Xem không giao được việc).
+func (a *API) updateIssue(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var body domain.IssueCreate
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	it, err := domain.UpdateIssue(r.Context(), a.DB, actorOf(r), id, body)
+	if err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, it)
 }
 
 func (a *API) resolveIssue(w http.ResponseWriter, r *http.Request) {

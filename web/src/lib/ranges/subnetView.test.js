@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deviceText, groupMgmt, splitVlan, vlanText } from './subnetView.js';
+import { deviceText, groupMgmt, splitVlan, vlanLabel, vlanText } from './subnetView.js';
 
 describe('cột VLAN / Device', () => {
   it('VLAN theo tên server; Anycast không VLAN ghi Anycast', () => {
@@ -47,5 +47,14 @@ describe('splitVlan', () => {
     expect(splitVlan({ vlan: '202(App Web) | Public' })).toEqual({ name: '202(App Web)', tag: 'Public' });
     expect(splitVlan({ vlan: '7(Web)' })).toEqual({ name: '7(Web)', tag: '' });
     expect(splitVlan({ vlan: null, link: 'Anycast' })).toEqual({ name: '', tag: 'Anycast' });
+  });
+});
+
+describe('vlanLabel', () => {
+  it('cách ra số ( tên )', () => {
+    expect(vlanLabel('204(NVR-PLAYBACK)')).toBe('204 ( NVR-PLAYBACK )');
+    expect(vlanLabel('7')).toBe('7');
+    expect(vlanLabel('')).toBe('');
+    expect(vlanLabel(null)).toBe('');
   });
 });

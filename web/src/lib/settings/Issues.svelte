@@ -33,11 +33,30 @@
     items
       .filter((i) => show === 'all' || (show === 'open') === !i.resolvedAt)
       .filter((i) => kind.length === 0 || kind.includes(i.kind))
-      .filter((i) => matches(i, query, ['kind', 'target', 'detail', 'todo'])),
+      .filter((i) => matches({ ...i, assignee: assigneeLabel(i) }, query, ['kind', 'target', 'detail', 'todo', 'assignee'])),
   );
 
   // Thêm tay một mục cần xử lý.
-  const EMPTY = { kind: '', target: '', detail: '', todo: '' };
+  // Ô "Giao cho": '' = chưa giao, ALL = mọi người, còn lại = id người dùng.
+  const ALL = 'all';
+  const EMPTY = { id: 0, kind: '', target: '', detail: '', todo: '', assignee: '' };
+  // Người được giao (Vận hành trở lên mới tải được danh sách; Xem không giao việc được).
+  let users = $state([]);
+  const assigneeOf = (it) => (it.assignAll ? ALL : it.assigneeId ? String(it.assigneeId) : '');
+  const assigneeLabel = (it) => (it.assignAll ? 'Mọi người' : (it.assignee ?? ''));
+  // Thêm mới (it = null) hoặc sửa một mục có sẵn.
+  async function startAdd(it = null) {
+    adding = it
+      ? { id: it.id, kind: it.kind, target: it.target, detail: it.detail, todo: it.todo ?? '', assignee: assigneeOf(it) }
+      : { ...EMPTY };
+    if (users.length === 0) {
+      try {
+        users = await api('/api/users/names');
+      } catch (err) {
+        error = err.message;
+      }
+    }
+  }
   let adding = $state(null);
   let saving = $state(false);
 
@@ -46,9 +65,12 @@
     saving = true;
     error = '';
     try {
-      await api('/api/issues', { method: 'POST', body: adding });
+      const { id, assignee, ...rest } = adding;
+      const body = { ...rest, assignAll: assignee === ALL, assigneeId: assignee && assignee !== ALL ? Number(assignee) : null };
+      if (id) await api(`/api/issues/${id}/edit`, { method: 'PUT', body });
+      else await api('/api/issues', { method: 'POST', body });
+      if (!adding.id) show = 'open';
       adding = null;
-      show = 'open';
       await load();
     } catch (err) {
       error = err.message;
@@ -88,17 +110,26 @@
   </select>
   <span class="count">{shown.length} mục</span>
   {#if canEdit && !adding}
-    <button class="primary" onclick={() => (adding = { ...EMPTY })}>+ Thêm mục</button>
+    <button class="primary" onclick={() => startAdd()}>+ Thêm mục</button>
   {/if}
 </div>
 
 {#if adding}
   <form class="add" onsubmit={addIssue}>
+    <strong class="wide">{adding.id ? `Sửa mục: ${adding.target}` : 'Thêm mục cần chuẩn hóa'}</strong>
     <label>Loại <input list="issue-kinds" bind:value={adding.kind} placeholder="Server, Subnet, Dây…" required /></label>
     <datalist id="issue-kinds">{#each kinds as k (k)}<option value={k}></option>{/each}</datalist>
     <label>Đối tượng <input bind:value={adding.target} placeholder="Serial, CIDR, tên switch…" required /></label>
     <label class="wide">Nội dung <input bind:value={adding.detail} placeholder="Sai / thiếu gì" required /></label>
-    <label class="wide">Cần làm <input bind:value={adding.todo} placeholder="Không bắt buộc" /></label>
+    <label>Cần làm <input bind:value={adding.todo} placeholder="Không bắt buộc" /></label>
+    <label title="Người được giao thấy popup danh sách việc khi vào Tổng quan">
+      Giao cho
+      <select bind:value={adding.assignee}>
+        <option value="">(Chưa giao)</option>
+        <option value={ALL}>(Mọi người)</option>
+        {#each users as u (u.id)}<option value={String(u.id)}>{u.username}</option>{/each}
+      </select>
+    </label>
     <div class="buttons">
       <button type="submit" class="primary" disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu'}</button>
       <button type="button" onclick={() => (adding = null)} disabled={saving}>Hủy</button>
@@ -116,15 +147,16 @@
         <th>Đối tượng</th>
         <th>Nội dung</th>
         <th>Cần làm</th>
+        <th>Giao cho</th>
         <th>Trạng thái</th>
         {#if canEdit}<th></th>{/if}
       </tr>
     </thead>
     <tbody>
       {#if loading}
-        <tr><td colspan="6" class="empty">Đang tải…</td></tr>
+        <tr><td colspan="7" class="empty">Đang tải…</td></tr>
       {:else if shown.length === 0}
-        <tr><td colspan="6" class="empty">{show === 'open' ? 'Không còn mục nào cần xử lý 🎉' : 'Không có mục nào khớp'}</td></tr>
+        <tr><td colspan="7" class="empty">{show === 'open' ? 'Không còn mục nào cần xử lý 🎉' : 'Không có mục nào khớp'}</td></tr>
       {:else}
         {#each shown as it (it.id)}
           <tr class:done={it.resolvedAt}>
@@ -132,6 +164,7 @@
             <td class="mono wrap">{it.target}</td>
             <td class="wrap">{it.detail}</td>
             <td class="wrap">{it.todo ?? ''}</td>
+            <td>{assigneeLabel(it)}</td>
             <td>
               {#if it.resolvedAt}
                 <span class="ok">Đã xử lý</span>
@@ -140,6 +173,7 @@
             </td>
             {#if canEdit}
               <td class="actions">
+                <button disabled={busy === it.id || adding != null} onclick={() => startAdd(it)}>Sửa</button>
                 {#if it.resolvedAt}
                   <button disabled={busy === it.id} onclick={() => setResolved(it, false)}>Mở lại</button>
                 {:else}
@@ -177,6 +211,11 @@
 
   .actions {
     text-align: right;
+    white-space: nowrap;
+  }
+
+  .actions button + button {
+    margin-left: 6px;
   }
 
   .add {

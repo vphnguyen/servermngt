@@ -20,13 +20,13 @@
     validSize,
     usedUnits,
   } from '../lib/racks.js';
-  import { loc as locText, settings } from '../lib/settings.svelte.js';
+  import { cable, loc as locText, settings } from '../lib/settings.svelte.js';
   import PlaceFilter from '../lib/PlaceFilter.svelte';
   import { focusRoom, loadLocations, selectedRooms } from '../lib/location.svelte.js';
   import { canOperate, formatPower } from '../lib/text.js';
   import PlaceDialog from '../lib/PlaceDialog.svelte';
   import { itemColorVars } from '../lib/colors.js';
-  import { linkText, memberKey, wirePaths } from '../lib/wires.js';
+  import { memberKey, wirePaths } from '../lib/wires.js';
 
   /** @type {{ user: object, mode: 'grid' | 'wide', focusId: number | null }} */
   let { user, mode, focusId = null } = $props();
@@ -164,6 +164,9 @@
 
   const serverCount = (r) => r.items.filter((it) => it.type === 'server').length;
 
+  // Nhãn từng dây của một nhóm dây (định dạng dây theo Settings).
+  const linkCables = (it, l) => (l.cables ?? []).map((c) => cable(it, { ...c, switch: l.switch }));
+
   function itemTitle(it) {
     const lines = [
       it.type === 'server' ? `Server ${it.label}` : `Switch ${it.label}`,
@@ -175,7 +178,7 @@
     if (it.type === 'server') {
       lines.push(`IP: ${it.ip || '—'}`, `IP MGMT: ${it.ipMgmt || '—'}`);
       lines.push(it.powerW != null ? formatPower(it.powerW) : 'Chưa có thông số công suất');
-      if (it.links?.length) lines.push('Dây:', ...it.links.map((l) => `  ${linkText(l)}`));
+      if (it.links?.length) lines.push('Dây:', ...it.links.flatMap((l) => linkCables(it, l).map((c) => `  ${c}`)));
     }
     return lines.join('\n');
   }
@@ -198,6 +201,7 @@
     const { wires, missing } = wirePaths(rel(el.getBoundingClientRect()), it.links, targets);
     hover = {
       id: it.id,
+      item: it,
       wires,
       missing,
       w: wireWrap.scrollWidth,
@@ -458,7 +462,7 @@
     {#if hover.missing.length}
       <div class="wire-note" role="status">
         Dây tới switch không hiện trong vị trí đang chọn:
-        {#each hover.missing as l, i (i)}<div>{linkText(l)}</div>{/each}
+        {#each hover.missing.flatMap((l) => linkCables(hover.item, l)) as c, i (i)}<div class="mono">{c}</div>{/each}
       </div>
     {/if}
   {/if}

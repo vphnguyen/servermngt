@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -340,5 +341,55 @@ func TestHistoryDeleteAdminOnlyAndIssueCreate(t *testing.T) {
 	}
 	if code, body := do(t, admin, "POST", srv.URL+"/api/history/delete?type=issue", "application/json", `{"all":true}`); code != http.StatusOK || !strings.Contains(body, `"deleted":1`) {
 		t.Fatalf("Quản trị xóa lịch sử theo bộ lọc: %d %s", code, body)
+	}
+}
+
+// Giao mục cần chuẩn hóa: Vận hành lấy danh sách tên người dùng (Xem thì không), giao cho "xem";
+// "xem" thấy mục ở /api/issues/mine, "vh" thì không.
+func TestIssueAssignAndMine(t *testing.T) {
+	srv := newServer(t)
+	op := login(t, srv.URL, "vh")
+	viewer := login(t, srv.URL, "xem")
+	if code, _ := do(t, viewer, "GET", srv.URL+"/api/users/names", "", ""); code != http.StatusForbidden {
+		t.Errorf("Xem lấy danh sách người dùng: %d, muốn 403", code)
+	}
+	code, body := do(t, op, "GET", srv.URL+"/api/users/names", "", "")
+	var names []struct {
+		ID       int64  `json:"id"`
+		Username string `json:"username"`
+	}
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &names) != nil {
+		t.Fatalf("Vận hành lấy danh sách người dùng: %d %s", code, body)
+	}
+	var xem int64
+	for _, n := range names {
+		if n.Username == "xem" {
+			xem = n.ID
+		}
+	}
+	if strings.Contains(body, "password") || strings.Contains(body, "role") || xem == 0 {
+		t.Fatalf("danh sách người dùng chỉ có id + tên: %s", body)
+	}
+	if code, body := do(t, op, "POST", srv.URL+"/api/issues", "application/json", fmt.Sprintf(`{"kind":"Server","target":"SN-B","detail":"Sai","assigneeId":%d}`, xem)); code != http.StatusCreated || !strings.Contains(body, `"assignee":"xem"`) {
+		t.Fatalf("giao mục cho xem: %d %s", code, body)
+	}
+	if code, body := do(t, viewer, "GET", srv.URL+"/api/issues/mine", "", ""); code != http.StatusOK || !strings.Contains(body, "SN-B") {
+		t.Errorf("xem thấy mục của mình: %d %s", code, body)
+	}
+	if code, body := do(t, op, "GET", srv.URL+"/api/issues/mine", "", ""); code != http.StatusOK || strings.TrimSpace(body) != "[]" {
+		t.Errorf("vh không có mục: %d %s", code, body)
+	}
+	// Xem không giao / sửa / thêm được; Vận hành sửa giao cho mọi người → vh cũng thấy.
+	if code, _ := do(t, viewer, "PUT", srv.URL+"/api/issues/1/edit", "application/json", `{"kind":"Server","target":"SN-B","detail":"Sai","assignAll":true}`); code != http.StatusForbidden {
+		t.Errorf("Xem sửa / giao mục: %d, muốn 403", code)
+	}
+	if code, _ := do(t, viewer, "POST", srv.URL+"/api/issues", "application/json", `{"kind":"Server","target":"SN-C","detail":"Sai"}`); code != http.StatusForbidden {
+		t.Errorf("Xem thêm mục: %d, muốn 403", code)
+	}
+	if code, body := do(t, op, "PUT", srv.URL+"/api/issues/1/edit", "application/json", `{"kind":"Server","target":"SN-B","detail":"Sai","assignAll":true}`); code != http.StatusOK || !strings.Contains(body, `"assignAll":true`) {
+		t.Fatalf("Vận hành giao mọi người: %d %s", code, body)
+	}
+	if code, body := do(t, op, "GET", srv.URL+"/api/issues/mine", "", ""); code != http.StatusOK || !strings.Contains(body, "SN-B") {
+		t.Errorf("mọi người: vh cũng thấy: %d %s", code, body)
 	}
 }

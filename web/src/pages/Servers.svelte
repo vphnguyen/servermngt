@@ -13,7 +13,7 @@
   } from '../lib/columns.js';
   import { SvelteSet } from 'svelte/reactivity';
   import { canOperate, formatPower, matches, naturalCompare } from '../lib/text.js';
-  import { loc } from '../lib/settings.svelte.js';
+  import { cable, switchHover, loc } from '../lib/settings.svelte.js';
   import NetDot from '../lib/NetDot.svelte';
   import { netState } from '../lib/netstate.js';
   import { pingOf, watchPing } from '../lib/ping.svelte.js';
@@ -78,11 +78,6 @@
 
   function validSort(s) {
     return s && COL_BY_ID.get(s.id)?.sort && (s.dir === 'asc' || s.dir === 'desc') ? s : null;
-  }
-
-  /** Vị trí switch của port đã cắm (theo cài đặt tọa độ rút gọn / kèm Building), chưa có vị trí thì tên switch. Tên switch hiện ở tooltip. */
-  function switchLoc(p) {
-    return loc({ location: p.switchLocation, locationShort: p.switchLocationShort, buildingName: p.switchBuildingName }) || p.switch;
   }
 
   /** Port đầu tiên đã cắm dây: "tên switch + port", để sắp xếp. */
@@ -227,8 +222,7 @@
   }
 
   // Xuất CSV: các server đang hiện (theo bộ lọc + thứ tự sắp xếp), đủ cột kể cả cột đang ẩn.
-  const portText = (ports) =>
-    ports.map((p) => (p.switchPort ? `${p.name} → ${p.switch} ${p.switchPort}` : `${p.name} (chưa cắm)`)).join(' | ');
+  const portText = (s, ports) => ports.map((p) => (p.switchPort ? cable(s, p) : `${p.name} (chưa cắm)`)).join(' | ');
   const CSV_COLUMNS = [
     { label: 'STT', value: (s) => indexOf.get(s.id) + 1 },
     { label: 'Serial', value: (s) => s.serial },
@@ -244,13 +238,14 @@
     { label: 'Rack', value: (s) => s.rack },
     { label: 'U bắt đầu', value: (s) => s.uStart },
     { label: 'Số U', value: (s) => s.uHeight },
-    { label: 'Port data', value: (s) => portText(s.dataPorts) },
-    { label: 'Port MGMT', value: (s) => portText(s.mgmtPorts) },
+    { label: 'Port data', value: (s) => portText(s, s.dataPorts) },
+    { label: 'Port MGMT', value: (s) => portText(s, s.mgmtPorts) },
     { label: 'IP', value: (s) => s.dataIPs.map((i) => i.address).join(' ') },
     { label: 'IP MGMT', value: (s) => s.mgmtIPs.map((i) => i.address).join(' ') },
     { label: 'IP cảnh báo', value: (s) => s.ips.filter((i) => i.warning).map((i) => i.address).join(' ') },
     { label: 'Công suất (W)', value: (s) => (s.powerW == null ? '' : Math.round(s.powerW)) },
     { label: 'Ghi chú', value: (s) => s.note },
+    { label: 'Dây lỗi', value: (s) => s.ports.filter((p) => p.faulty).map((p) => cable(s, p)).join(' | ') },
   ];
 
   function exportCsv(sep) {
@@ -258,13 +253,8 @@
   }
 
   // Xuất Excel đúng như bảng đang hiện: chỉ cột đang tick, đúng thứ tự cột, đúng thứ tự dòng và dòng nhóm rack.
-  const portLines = (ports, showName) =>
-    ports
-      .map((p) => {
-        const target = p.switchPort ? `${switchLoc(p)} ${p.switchPort}` : '—';
-        return showName ? `${p.name} — ${target}` : target;
-      })
-      .join('\n');
+  const portLines = (s, ports) =>
+    ports.map((p) => (p.switchPort ? `${cable(s, p)}${p.faulty ? ' (dây lỗi)' : ''}` : `${p.name} — chưa cắm`)).join('\n');
   const ipLines = (list) => list.map((ip) => (ip.warning ? `${ip.address} ⚠` : ip.address)).join('\n');
   const XLSX_CELL = {
     stt: (s) => indexOf.get(s.id) + 1,
@@ -274,8 +264,8 @@
     location: (s) => (s.retired ? 'Thu hồi' : loc(s)),
     serial: (s) => (s.serialIsTemp ? `${s.serial} (tạm)` : s.serial),
     model: (s) => s.model,
-    dataPorts: (s) => portLines(s.dataPorts, true),
-    mgmtPorts: (s) => portLines(s.mgmtPorts, false),
+    dataPorts: (s) => portLines(s, s.dataPorts),
+    mgmtPorts: (s) => portLines(s, s.mgmtPorts),
     ip: (s) => ipLines(s.dataIPs),
     ipMgmt: (s) => ipLines(s.mgmtIPs),
     power: (s) => (s.powerW != null ? formatPower(s.powerW) : 'chưa có'),
@@ -459,15 +449,13 @@
   {/each}
 {/snippet}
 
-{#snippet portList(list, showName)}
+{#snippet portList(s, list)}
   {#each list as p (p.modelPortId)}
-    <div class="port-line">
-      {#if showName}<span class="pname">{p.name}</span><span class="sep">—</span>{/if}
+    <div class="port-line" class:faulty={p.faulty} title={p.switchPort ? switchHover(p) : undefined}>
       {#if p.switchPort}
-        <span class="sub" title={p.switch}>{switchLoc(p)}</span>
-        <span class="mono">{p.switchPort}</span>
+        <span class="mono">{cable(s, p)}</span>
       {:else}
-        <span class="muted" title="Chưa cắm dây">—</span>
+        <span class="pname">{p.name}</span><span class="sep">—</span><span class="muted" title="Chưa cắm dây">chưa cắm</span>
       {/if}
     </div>
   {/each}
@@ -497,9 +485,9 @@
   {:else if col.id === 'model'}
     <td>{s.model}</td>
   {:else if col.id === 'dataPorts'}
-    <td class="ports">{@render portList(s.dataPorts, true)}</td>
+    <td class="ports">{@render portList(s, s.dataPorts)}</td>
   {:else if col.id === 'mgmtPorts'}
-    <td class="ports">{@render portList(s.mgmtPorts, false)}</td>
+    <td class="ports">{@render portList(s, s.mgmtPorts)}</td>
   {:else if col.id === 'ip'}
     <td>{@render ipList(s.dataIPs)}</td>
   {:else if col.id === 'ipMgmt'}
@@ -822,20 +810,17 @@
     width: 1%;
   }
 
-  .sub {
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-
-  .sub[title] {
-    cursor: help;
-    font-family: ui-monospace, Consolas, monospace;
-  }
-
   .ip {
     display: flex;
     align-items: center;
     gap: 4px;
     line-height: 1.5;
+  }
+
+  /* Dây bị đánh dấu lỗi (trang chi tiết server): chữ đỏ */
+  .port-line.faulty,
+  .port-line.faulty .mono {
+    color: var(--danger);
+    font-weight: 600;
   }
 </style>

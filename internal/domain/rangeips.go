@@ -115,24 +115,77 @@ type Issue struct {
 	Todo       *string `json:"todo"`
 	ResolvedAt *string `json:"resolvedAt"` // UTC 'YYYY-MM-DD HH:MM:SS'
 	ResolvedBy *string `json:"resolvedBy"`
+	AssigneeID *int64  `json:"assigneeId"` // người được giao (nil = chưa giao)
+	Assignee   *string `json:"assignee"`   // username người được giao
+	AssignAll  bool    `json:"assignAll"`  // giao cho mọi người
+}
+
+// AssigneeText: "" chưa giao, AssignAllText mọi người, hoặc username.
+func (it Issue) AssigneeText() string {
+	if it.AssignAll {
+		return AssignAllText
+	}
+	return deref(it.Assignee)
+}
+
+const issueCols = `i.id, i.kind, i.target, i.detail, i.todo, i.resolved_at, i.resolved_by, i.assignee_id, u.username, i.assign_all`
+
+func scanIssues(rows *sql.Rows) ([]Issue, error) {
+	defer rows.Close()
+	out := []Issue{}
+	for rows.Next() {
+		var it Issue
+		if err := rows.Scan(&it.ID, &it.Kind, &it.Target, &it.Detail, &it.Todo, &it.ResolvedAt, &it.ResolvedBy, &it.AssigneeID, &it.Assignee, &it.AssignAll); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 // ListIssues trả về mọi mục, chưa xử lý trước.
 func ListIssues(ctx context.Context, q Querier) ([]Issue, error) {
 	rows, err := q.QueryContext(ctx, `
-SELECT id, kind, target, detail, todo, resolved_at, resolved_by FROM pending_issues
- ORDER BY resolved_at IS NOT NULL, kind, id`)
+SELECT `+issueCols+` FROM pending_issues i LEFT JOIN users u ON u.id = i.assignee_id
+ ORDER BY i.resolved_at IS NOT NULL, i.kind, i.id`)
+	if err != nil {
+		return nil, err
+	}
+	return scanIssues(rows)
+}
+
+// ListMyIssues trả về mục chưa xử lý giao cho một người dùng hoặc cho mọi người (popup ở Tổng quan).
+func ListMyIssues(ctx context.Context, q Querier, userID int64) ([]Issue, error) {
+	rows, err := q.QueryContext(ctx, `
+SELECT `+issueCols+` FROM pending_issues i LEFT JOIN users u ON u.id = i.assignee_id
+ WHERE (i.assignee_id = ? OR i.assign_all = 1) AND i.resolved_at IS NULL
+ ORDER BY i.kind, i.id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return scanIssues(rows)
+}
+
+// UserName là một người dùng để chọn người được giao (không có role, mật khẩu).
+type UserName struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
+// ListUserNames trả về id + tên mọi người dùng, theo tên.
+func ListUserNames(ctx context.Context, q Querier) ([]UserName, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, username FROM users ORDER BY username COLLATE NOCASE`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []Issue{}
+	out := []UserName{}
 	for rows.Next() {
-		var it Issue
-		if err := rows.Scan(&it.ID, &it.Kind, &it.Target, &it.Detail, &it.Todo, &it.ResolvedAt, &it.ResolvedBy); err != nil {
+		var u UserName
+		if err := rows.Scan(&u.ID, &u.Username); err != nil {
 			return nil, err
 		}
-		out = append(out, it)
+		out = append(out, u)
 	}
 	return out, rows.Err()
 }
@@ -142,57 +195,161 @@ func CountOpenIssues(ctx context.Context, q Querier) (int, error) {
 	return queryInt(ctx, q, `SELECT count(*) FROM pending_issues WHERE resolved_at IS NULL`)
 }
 
-// IssueCreate là dữ liệu thêm tay một mục cần xử lý.
+// IssueCreate là dữ liệu thêm / sửa một mục cần xử lý.
 type IssueCreate struct {
 	Kind   string `json:"kind"`
 	Target string `json:"target"`
 	Detail string `json:"detail"`
 	Todo   string `json:"todo"`
+	// Giao cho: AssignAll = mọi người; không thì AssigneeID (nil = chưa giao).
+	AssigneeID *int64 `json:"assigneeId"`
+	AssignAll  bool   `json:"assignAll"`
 }
 
-// CreateIssue thêm tay một mục cần xử lý (Vận hành). Ghi lịch sử.
-func CreateIssue(ctx context.Context, d *db.DB, actor audit.Actor, in IssueCreate) (Issue, error) {
+// normalize cắt khoảng trắng và kiểm các ô bắt buộc / độ dài.
+func (in *IssueCreate) normalize() error {
 	in.Kind, in.Target = strings.TrimSpace(in.Kind), strings.TrimSpace(in.Target)
 	in.Detail, in.Todo = strings.TrimSpace(in.Detail), strings.TrimSpace(in.Todo)
 	switch {
 	case in.Kind == "":
-		return Issue{}, ruleErr("Nhập loại (ví dụ: Server, Subnet, Dây…)")
+		return ruleErr("Nhập loại (ví dụ: Server, Subnet, Dây…)")
 	case in.Target == "":
-		return Issue{}, ruleErr("Nhập đối tượng (serial, CIDR, tên switch…)")
+		return ruleErr("Nhập đối tượng (serial, CIDR, tên switch…)")
 	case in.Detail == "":
-		return Issue{}, ruleErr("Nhập nội dung cần xử lý")
+		return ruleErr("Nhập nội dung cần xử lý")
 	}
 	for _, f := range []string{in.Kind, in.Target, in.Detail, in.Todo} {
 		if len([]rune(f)) > 1000 {
-			return Issue{}, ruleErr("Mỗi ô tối đa 1000 ký tự")
+			return ruleErr("Mỗi ô tối đa 1000 ký tự")
 		}
+	}
+	if in.AssignAll {
+		in.AssigneeID = nil
+	}
+	return nil
+}
+
+// AssignAllText là chữ hiện / ghi lịch sử khi mục giao cho mọi người.
+const AssignAllText = "Mọi người"
+
+// assigneeText trả về tên người được giao ("" = chưa giao, AssignAllText = mọi người); kiểm người dùng còn tồn tại.
+func assigneeText(ctx context.Context, tx *sql.Tx, in IssueCreate) (string, error) {
+	if in.AssignAll {
+		return AssignAllText, nil
+	}
+	if in.AssigneeID == nil {
+		return "", nil
+	}
+	var name string
+	err := tx.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, *in.AssigneeID).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ruleErr("Người được giao không còn tồn tại")
+	}
+	return name, err
+}
+
+func issueValues(in IssueCreate, assignee string) map[string]any {
+	return map[string]any{"loại": in.Kind, "mục": in.Target, "nội dung": in.Detail, "cần làm": in.Todo, "giao cho": assignee}
+}
+
+func getIssue(ctx context.Context, q Querier, id int64) (Issue, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+issueCols+` FROM pending_issues i LEFT JOIN users u ON u.id = i.assignee_id WHERE i.id = ?`, id)
+	if err != nil {
+		return Issue{}, err
+	}
+	out, err := scanIssues(rows)
+	if err != nil {
+		return Issue{}, err
+	}
+	if len(out) == 0 {
+		return Issue{}, ErrNotFound
+	}
+	return out[0], nil
+}
+
+// CreateIssue thêm tay một mục cần xử lý (Vận hành). Ghi lịch sử.
+func CreateIssue(ctx context.Context, d *db.DB, actor audit.Actor, in IssueCreate) (Issue, error) {
+	if err := in.normalize(); err != nil {
+		return Issue{}, err
 	}
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
 		return Issue{}, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `INSERT INTO pending_issues(kind, target, detail, todo) VALUES (?, ?, ?, ?)`,
-		in.Kind, in.Target, in.Detail, nullStr(in.Todo))
+	id, err := createIssueTx(ctx, tx, actor, in, "Thêm mục cần chuẩn hóa")
 	if err != nil {
-		return Issue{}, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return Issue{}, err
-	}
-	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "issue", ObjectID: &id, Action: "Thêm mục cần chuẩn hóa",
-		New: map[string]any{"loại": in.Kind, "mục": in.Target, "nội dung": in.Detail, "cần làm": in.Todo}}); err != nil {
 		return Issue{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Issue{}, err
 	}
-	it := Issue{ID: id, Kind: in.Kind, Target: in.Target, Detail: in.Detail}
-	if in.Todo != "" {
-		it.Todo = &in.Todo
+	return getIssue(ctx, d.R, id)
+}
+
+// createIssueTx thêm một mục (đã normalize) trong transaction đang mở, ghi lịch sử với action cho trước.
+func createIssueTx(ctx context.Context, tx *sql.Tx, actor audit.Actor, in IssueCreate, action string) (int64, error) {
+	assignee, err := assigneeText(ctx, tx, in)
+	if err != nil {
+		return 0, err
 	}
-	return it, nil
+	res, err := tx.ExecContext(ctx, `INSERT INTO pending_issues(kind, target, detail, todo, assignee_id, assign_all) VALUES (?, ?, ?, ?, ?, ?)`,
+		in.Kind, in.Target, in.Detail, nullStr(in.Todo), in.AssigneeID, in.AssignAll)
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "issue", ObjectID: &id, Action: action,
+		New: issueValues(in, assignee)}); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// UpdateIssue sửa một mục: loại, đối tượng, nội dung, cần làm, người được giao (Vận hành). Ghi lịch sử cũ → mới.
+func UpdateIssue(ctx context.Context, d *db.DB, actor audit.Actor, id int64, in IssueCreate) (Issue, error) {
+	if err := in.normalize(); err != nil {
+		return Issue{}, err
+	}
+	tx, err := d.W.BeginTx(ctx, nil)
+	if err != nil {
+		return Issue{}, err
+	}
+	defer tx.Rollback()
+	cur, err := getIssue(ctx, tx, id)
+	if err != nil {
+		return Issue{}, err
+	}
+	assignee, err := assigneeText(ctx, tx, in)
+	if err != nil {
+		return Issue{}, err
+	}
+	oldIn := IssueCreate{Kind: cur.Kind, Target: cur.Target, Detail: cur.Detail, Todo: deref(cur.Todo)}
+	oldV, newV := issueValues(oldIn, cur.AssigneeText()), issueValues(in, assignee)
+	for k, v := range oldV {
+		if newV[k] == v {
+			delete(oldV, k)
+			delete(newV, k)
+		}
+	}
+	if len(newV) == 0 {
+		return cur, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE pending_issues SET kind = ?, target = ?, detail = ?, todo = ?, assignee_id = ?, assign_all = ? WHERE id = ?`,
+		in.Kind, in.Target, in.Detail, nullStr(in.Todo), in.AssigneeID, in.AssignAll, id); err != nil {
+		return Issue{}, err
+	}
+	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "issue", ObjectID: &id, Action: "Sửa mục cần chuẩn hóa",
+		Old: oldV, New: newV}); err != nil {
+		return Issue{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Issue{}, err
+	}
+	return getIssue(ctx, d.R, id)
 }
 
 // ResolveIssue đánh dấu đã xử lý / mở lại một mục (Vận hành). Ghi lịch sử.
@@ -202,9 +359,17 @@ func ResolveIssue(ctx context.Context, d *db.DB, actor audit.Actor, id int64, re
 		return err
 	}
 	defer tx.Rollback()
+	if err := resolveIssueTx(ctx, tx, actor, id, resolved); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// resolveIssueTx: như ResolveIssue nhưng trong transaction đang mở. Đã đúng trạng thái thì không làm gì.
+func resolveIssueTx(ctx context.Context, tx *sql.Tx, actor audit.Actor, id int64, resolved bool) error {
 	var target string
 	var at sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT target, resolved_at FROM pending_issues WHERE id = ?`, id).Scan(&target, &at)
+	err := tx.QueryRowContext(ctx, `SELECT target, resolved_at FROM pending_issues WHERE id = ?`, id).Scan(&target, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -223,8 +388,5 @@ func ResolveIssue(ctx context.Context, d *db.DB, actor audit.Actor, id int64, re
 	if _, err := tx.ExecContext(ctx, `UPDATE pending_issues SET resolved_at = ?, resolved_by = ? WHERE id = ?`, when, by, id); err != nil {
 		return err
 	}
-	if err := audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "issue", ObjectID: &id, Action: action, New: map[string]any{"mục": target}}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return audit.Record(ctx, tx, audit.Entry{Actor: actor, ObjectType: "issue", ObjectID: &id, Action: action, New: map[string]any{"mục": target}})
 }

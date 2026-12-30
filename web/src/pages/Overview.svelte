@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { formatChange, formatPower, formatTime } from '../lib/text.js';
+  import IssuesPopup from '../lib/IssuesPopup.svelte';
 
   let { user } = $props();
   const isAdmin = $derived(user?.role === 'Quản trị');
@@ -50,6 +51,8 @@
     return { tone: 'ok', text: `Backup gần nhất ${when}` + (b.config.scheduleEnabled ? '' : ' · lịch tự động đang tắt') };
   }
 </script>
+
+<IssuesPopup {user} />
 
 {#if error}
   <div class="error-box" role="alert">{error}</div>

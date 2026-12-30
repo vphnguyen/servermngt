@@ -201,7 +201,11 @@ SELECT p.unusable, m.member_no, p.port_no, sw.name, s.serial
 		return err
 	}
 
-	newV := map[string]any{"port": portName, "switch": switchName, "port switch": display}
+	label, err := cableLabel(ctx, tx, serverID, req.ModelPortID)
+	if err != nil {
+		return err
+	}
+	newV := map[string]any{"dây": label}
 	if len(cleared) > 0 {
 		newV["IP hết cảnh báo"] = cleared
 	}
@@ -247,6 +251,10 @@ SELECT c.id, tp.name, tp.speed, sw.name, m.member_no, p.port_no
 		return err
 	}
 
+	label, err := cableLabel(ctx, tx, serverID, modelPortID)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM connections WHERE id = ?`, connID); err != nil {
 		return err
 	}
@@ -262,7 +270,7 @@ SELECT c.id, tp.name, tp.speed, sw.name, m.member_no, p.port_no
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Actor: actor, ObjectType: "server", ObjectID: &serverID,
 		Action: "Rút dây",
-		Old:    map[string]any{"port": portName, "switch": switchName, "port switch": DisplayPort(member, portNo, speed)},
+		Old:    map[string]any{"dây": label},
 		New:    newV,
 	}); err != nil {
 		return err

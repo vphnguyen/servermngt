@@ -102,6 +102,28 @@ func (a *API) connect(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// cableFault đánh dấu / bỏ đánh dấu dây lỗi; đánh dấu thì tự tạo mục cần chuẩn hóa.
+func (a *API) cableFault(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	portID, ok := pathID(w, r, "portId")
+	if !ok {
+		return
+	}
+	var req domain.CableFaultRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	issueID, err := domain.SetCableFault(r.Context(), a.DB, actorOf(r), id, portID, req)
+	if err != nil {
+		a.domainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"issueId": issueID})
+}
+
 func (a *API) disconnect(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {

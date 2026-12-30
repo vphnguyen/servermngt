@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blocksOfSize, buildRangeTree, cidrSpan, childGaps, childPreset, coverBlocks, flattenTree, freeBlocksByPrefix, spaceMap, ipCells, ipListRows, ipSummary, largestBlock, firstHosts, reservedAddrs } from './ranges.js';
+import { blocksOfSize, buildRangeTree, cidrSpan, childGaps, childPreset, coverBlocks, flattenTree, freeBlocksByPrefix, spaceMap, ipCells, ipListRows, ipSummary, largestBlock, firstHosts, reservedAddrs, spaceLevels } from './ranges.js';
 
 const rows = () => [
   { id: 1, cidr: '10.0.0.0/23', parentId: null, zone: null },
@@ -239,5 +239,21 @@ describe('nhiều gateway, Anycast, gateway mặc định', () => {
     expect(firstHosts('10.1.2.0/30', 3)).toEqual(['10.1.2.1', '10.1.2.2']);
     expect(firstHosts('10.1.2.0/24', 0)).toEqual([]);
     expect(firstHosts('10.1.2/24', 3)).toEqual([]);
+  });
+});
+
+describe('spaceLevels', () => {
+  it('/24 chia /25 … /29, trạng thái từng khối', () => {
+    const lv = spaceLevels('10.0.0.0/24', [{ cidr: '10.0.0.64/26' }, { cidr: '10.0.0.0/30' }]);
+    expect(lv.map((l) => [l.bits, l.segs.length])).toEqual([[25, 2], [26, 4], [27, 8], [28, 16], [29, 32]]);
+    expect(lv[0].segs.map((s) => s.state)).toEqual(['partial', 'free']);
+    expect(lv[1].segs.map((s) => s.state)).toEqual(['partial', 'child', 'free', 'free']);
+    expect(lv[1].segs[1]).toMatchObject({ cidr: '10.0.0.64/26', label: '.64', kid: 1 });
+    expect(lv[2].segs[2]).toMatchObject({ cidr: '10.0.0.64/27', state: 'used', kid: 1 });
+    expect(lv[4].segs[0]).toMatchObject({ cidr: '10.0.0.0/29', state: 'partial' });
+  });
+  it('/16: nhãn theo octet thứ 3; /31 chỉ chia tới /32', () => {
+    expect(spaceLevels('10.1.0.0/16', [])[0].segs.map((s) => s.label)).toEqual(['.0.0', '.128.0']);
+    expect(spaceLevels('10.0.0.0/31', []).map((l) => l.bits)).toEqual([32]);
   });
 });

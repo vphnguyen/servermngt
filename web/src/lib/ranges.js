@@ -335,3 +335,42 @@ export function spaceMap(parentCidr, children) {
   }
   return { unit, unitBits: 32 - Math.log2(unit), kids, cells };
 }
+
+/**
+ * Các hàng chia khối của Space map: subnet mẹ /P chia thành /P+1 … /P+depth (subnet mẹ /24 → /25 … /29).
+ * Mỗi khối: 'child' (đúng bằng một subnet con), 'used' (nằm trọn trong một subnet con lớn hơn),
+ * 'partial' (có subnet con nhỏ hơn bên trong), 'free' (trống). `kid`: chỉ số subnet con (theo địa chỉ) khi child/used.
+ * @returns {{ bits: number, segs: { cidr: string, label: string, state: 'child'|'used'|'partial'|'free', kid: number|null }[] }[]}
+ */
+export function spaceLevels(parentCidr, children, depth = 5) {
+  const pBits = Number(String(parentCidr).split('/')[1]);
+  if (!Number.isInteger(pBits) || pBits >= 32) return [];
+  const ps = cidrStart(parentCidr);
+  const kids = [...children].sort((a, b) => cidrStart(a.cidr) - cidrStart(b.cidr));
+  const spans = kids.map((k) => [cidrStart(k.cidr), cidrEnd(k.cidr)]);
+  const out = [];
+  for (let bits = pBits + 1; bits <= Math.min(32, pBits + depth); bits++) {
+    const size = 2 ** (32 - bits);
+    const n = 2 ** (bits - pBits);
+    const segs = [];
+    for (let i = 0; i < n; i++) {
+      const a = ps + i * size;
+      const b = a + size - 1;
+      let state = 'free';
+      let kid = null;
+      for (let k = 0; k < spans.length; k++) {
+        const [s, e] = spans[k];
+        if (e < a || s > b) continue;
+        if (s <= a && e >= b) {
+          kid = k;
+          state = s === a && e === b ? 'child' : 'used';
+        } else state = 'partial';
+        break;
+      }
+      const label = size < 256 ? `.${a & 255}` : size < 65536 ? `.${(a >>> 8) & 255}.0` : `.${(a >>> 16) & 255}.0.0`;
+      segs.push({ cidr: `${intToIp(a)}/${bits}`, label, state, kid });
+    }
+    out.push({ bits, segs });
+  }
+  return out;
+}

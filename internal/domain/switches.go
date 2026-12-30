@@ -90,6 +90,15 @@ type SwitchPort struct {
 	ServerID       *int64  `json:"serverId"`
 	Server         string  `json:"server"`     // serial (kèm tên nếu có)
 	ServerPort     string  `json:"serverPort"` // port0, mgmt...
+
+	// Tọa độ hai đầu dây (khi đã cắm), để web dựng nhãn dây theo Settings.
+	ServerRoom          string `json:"serverRoom,omitempty"`
+	ServerBuildingName  string `json:"serverBuildingName,omitempty"`
+	ServerLocation      string `json:"serverLocation,omitempty"`
+	ServerLocationShort string `json:"serverLocationShort,omitempty"`
+	SwitchLocation      string `json:"switchLocation,omitempty"`
+	SwitchLocationShort string `json:"switchLocationShort,omitempty"`
+	SwitchBuildingName  string `json:"switchBuildingName,omitempty"`
 }
 
 // ListSwitchPorts trả về mọi port của switch theo thứ tự member, số port.
@@ -101,12 +110,21 @@ func ListSwitchPorts(ctx context.Context, q Querier, switchID int64) ([]SwitchPo
 	}
 	rows, err := q.QueryContext(ctx, `
 SELECT p.id, m.member_no, p.port_no, p.unusable, p.unusable_reason,
-       s.id, s.serial, tp.name, tp.speed
+       s.id, s.serial, tp.name, tp.speed,
+       coalesce(sb.name, ''), coalesce(srm.code, ''), coalesce(srk.code, ''), coalesce(s.u_start, 0), coalesce(smo.u_height, 1),
+       coalesce(wb.name, ''), coalesce(wrm.code, ''), coalesce(wrk.code, ''), coalesce(m.u_start, 0), coalesce(m.u_height, 1)
   FROM switch_ports p
   JOIN switch_members m ON m.id = p.member_id
   LEFT JOIN connections c ON c.switch_port_id = p.id
   LEFT JOIN servers s ON s.id = c.server_id
+  LEFT JOIN server_models smo ON smo.id = s.model_id
   LEFT JOIN server_model_ports tp ON tp.id = c.model_port_id
+  LEFT JOIN racks srk ON srk.id = s.rack_id
+  LEFT JOIN rooms srm ON srm.id = srk.room_id
+  LEFT JOIN buildings sb ON sb.id = srm.building_id
+  LEFT JOIN racks wrk ON wrk.id = m.rack_id
+  LEFT JOIN rooms wrm ON wrm.id = wrk.room_id
+  LEFT JOIN buildings wb ON wb.id = wrm.building_id
  WHERE m.switch_id = ?
  ORDER BY m.member_no, p.port_no`, switchID)
 	if err != nil {
@@ -119,15 +137,29 @@ SELECT p.id, m.member_no, p.port_no, p.unusable, p.unusable_reason,
 		var (
 			p                SwitchPort
 			serial, tpn, spd sql.NullString
+			sb, sroom, srk   string
+			wb, wroom, wrk   string
+			su, sh, wu, wh   int
 		)
 		if err := rows.Scan(&p.ID, &p.Member, &p.PortNo, &p.Unusable, &p.UnusableReason,
-			&p.ServerID, &serial, &tpn, &spd); err != nil {
+			&p.ServerID, &serial, &tpn, &spd,
+			&sb, &sroom, &srk, &su, &sh, &wb, &wroom, &wrk, &wu, &wh); err != nil {
 			return nil, err
 		}
 		p.Name = DisplayPort(p.Member, p.PortNo, spd.String)
 		if p.ServerID != nil {
 			p.Server = serial.String
 			p.ServerPort = tpn.String
+			if srk != "" && sroom != "" {
+				p.ServerRoom, p.ServerBuildingName = sroom, sb
+				p.ServerLocation = FormatLocation(sroom, srk, su, sh)
+				p.ServerLocationShort = FormatLocationShort(sroom, srk, su, sh)
+			}
+			if wrk != "" && wroom != "" {
+				p.SwitchBuildingName = wb
+				p.SwitchLocation = FormatLocation(wroom, wrk, wu, wh)
+				p.SwitchLocationShort = FormatLocationShort(wroom, wrk, wu, wh)
+			}
 		}
 		out = append(out, p)
 	}

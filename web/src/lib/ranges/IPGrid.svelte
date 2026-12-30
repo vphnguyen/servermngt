@@ -216,18 +216,18 @@
   }
 
   .reserved {
-    background: repeating-linear-gradient(135deg, var(--surface-2) 0 3px, var(--border) 3px 5px);
+    background: repeating-linear-gradient(135deg, var(--surface-2) 0 3px, color-mix(in srgb, var(--border) 55%, var(--surface-2)) 3px 5px);
     color: var(--text-muted);
   }
 
   .reserved.gateway {
-    background: repeating-linear-gradient(135deg, var(--surface-2) 0 3px, var(--gw-stripe) 3px 5px);
+    background: repeating-linear-gradient(135deg, var(--surface-2) 0 3px, color-mix(in srgb, var(--gw-stripe) 28%, var(--surface-2)) 3px 5px);
     color: var(--text);
   }
 
   .reserved.network,
   .reserved.broadcast {
-    background: repeating-linear-gradient(135deg, var(--surface-2) 0 3px, var(--danger) 3px 5px);
+    background: repeating-linear-gradient(135deg, var(--surface-2) 0 3px, color-mix(in srgb, var(--danger) 28%, var(--surface-2)) 3px 5px);
     color: var(--text);
   }
 

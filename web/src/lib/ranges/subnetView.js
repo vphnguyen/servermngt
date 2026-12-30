@@ -50,6 +50,12 @@ export function groupMgmt(ranges, switches, rooms, compare) {
   return [...groups.values()].sort((a, b) => (a.key === '~' ? 1 : b.key === '~' ? -1 : compare(a.key, b.key)));
 }
 
+/** Tên VLAN hiển thị: "204(NVR-PLAYBACK)" → "204 ( NVR-PLAYBACK )"; không có tên thì giữ nguyên. */
+export function vlanLabel(name) {
+  const m = /^(\d+)\((.*)\)$/.exec(name ?? '');
+  return m ? `${m[1]} ( ${m[2]} )` : (name ?? '');
+}
+
 /** Tách tên VLAN "202(Tên) | Public" thành { name: '202(Tên)', tag: 'Public' }; Anycast không VLAN → { name: '', tag: 'Anycast' }. */
 export function splitVlan(r) {
   if (!r.vlan) return { name: '', tag: r.link === 'Anycast' ? 'Anycast' : '' };

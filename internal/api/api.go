@@ -85,6 +85,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/servers/{id}/ip-options", a.require(auth.RoleViewer, a.ipOptions))
 	mux.Handle("POST /api/servers/{id}/connections", a.require(auth.RoleOperator, a.connect))
 	mux.Handle("DELETE /api/servers/{id}/connections/{portId}", a.require(auth.RoleOperator, a.disconnect))
+	mux.Handle("PUT /api/servers/{id}/connections/{portId}/fault", a.require(auth.RoleOperator, a.cableFault))
 	mux.Handle("POST /api/servers/{id}/ips", a.require(auth.RoleOperator, a.assignIPs))
 	mux.Handle("DELETE /api/servers/{id}/ips/{ipId}", a.require(auth.RoleOperator, a.releaseIP))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

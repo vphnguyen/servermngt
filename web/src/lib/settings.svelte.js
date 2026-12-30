@@ -1,5 +1,5 @@
 import { loadPref, savePref } from './columns.js';
-import { formatLoc } from './locfmt.js';
+import { formatCable, formatLoc } from './locfmt.js';
 
 const KEY = 'servermngt.settings';
 
@@ -43,4 +43,22 @@ export function setWithBuilding(on) {
 /** Tọa độ của server / switch / thiết bị theo cài đặt hiện tại. */
 export function loc(obj) {
   return formatLoc(obj, { short: settings.shortLocation, withBuilding: settings.withBuilding });
+}
+
+/** Một dây của server theo cài đặt hiện tại: "(B.Hall): F1.U3_6.port0 <---> F1.U40.et-0/0/2"; "" khi chưa cắm. */
+/** Tọa độ switch ở đầu kia dây của port p, theo Settings ("" khi switch chưa có vị trí). */
+export function switchLoc(p) {
+  return loc({ location: p?.switchLocation, locationShort: p?.switchLocationShort, buildingName: p?.switchBuildingName });
+}
+
+/** Chữ hover của một dây: "Switch LEAF-01 · L03_01.F1.U40" (+ ghi chú lỗi nếu có). */
+export function switchHover(p) {
+  const where = switchLoc(p);
+  const s = `Switch ${p.switch}${where ? ` · ${where}` : ' · chưa có vị trí'}`;
+  return p.faulty ? `${s}
+Dây lỗi${p.faultNote ? ': ' + p.faultNote : ''}` : s;
+}
+
+export function cable(srv, p) {
+  return formatCable(srv, p, { short: settings.shortLocation, withBuilding: settings.withBuilding });
 }

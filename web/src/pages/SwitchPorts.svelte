@@ -1,7 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { api } from '../lib/api.js';
-  import { loc } from '../lib/settings.svelte.js';
+  import { cable, loc } from '../lib/settings.svelte.js';
   import { clusterMates, portRows } from '../lib/switches.js';
 
   /**
@@ -67,8 +67,16 @@
   });
   const membersOf = (ports) => [...new Set(ports.map((p) => p.member))].sort((a, b) => a - b);
 
+  // Dây đang cắm vào lỗ p của switch s (định dạng dây theo Settings).
+  const cableOf = (s, p) =>
+    cable(
+      { serial: p.server, room: p.serverRoom, buildingName: p.serverBuildingName, location: p.serverLocation, locationShort: p.serverLocationShort },
+      { ...p, name: p.serverPort, switch: s.name, switchPort: p.name },
+    );
+
   function title(s, p) {
-    if (p.serverId) return `${s.name} ${p.name} — ${p.server} (${p.serverPort})`;
+    if (p.serverId) return `${s.name} ${p.name} — server ${p.server}
+${cableOf(s, p)}`;
     if (p.unusable) return `${s.name} ${p.name} — không dùng${p.unusableReason ? `: ${p.unusableReason}` : ''}`;
     return `${s.name} ${p.name} — trống`;
   }
@@ -134,7 +142,7 @@
     <div class="card picked">
       <b class="mono">{picked.sw.name} {picked.port.name}</b>
       {#if picked.port.serverId}
-        — đang cắm <a class="mono" href="#/server/{picked.port.serverId}">{picked.port.server}</a> ({picked.port.serverPort}).
+        — đang cắm <a class="mono" href="#/server/{picked.port.serverId}">{picked.port.server}</a>: <span class="mono">{cableOf(picked.sw, picked.port)}</span>.
         <span class="muted">Lỗ đang có dây không đặt "Không dùng" được.</span>
       {:else if picked.port.unusable}
         — không dùng{#if picked.port.unusableReason}: {picked.port.unusableReason}{/if}

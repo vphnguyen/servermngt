@@ -485,16 +485,11 @@ type cableRow struct {
 	switchName  string
 	member, num int
 	speed       string
+	label       string // FormatCable
 }
 
 func serverCables(ctx context.Context, tx *sql.Tx, serverID int64, kinds []string) ([]cableRow, error) {
-	rows, err := tx.QueryContext(ctx, `
-SELECT c.id, tp.name, tp.kind, tp.speed, sw.name, m.member_no, p.port_no
-  FROM connections c
-  JOIN server_model_ports tp ON tp.id = c.model_port_id
-  JOIN switch_ports p ON p.id = c.switch_port_id
-  JOIN switch_members m ON m.id = p.member_id
-  JOIN switches sw ON sw.id = m.switch_id
+	rows, err := tx.QueryContext(ctx, cableSelect+`
  WHERE c.server_id = ?
  ORDER BY tp.kind = 'Mgmt', length(tp.name), tp.name`, serverID)
 	if err != nil {
@@ -507,8 +502,8 @@ SELECT c.id, tp.name, tp.kind, tp.speed, sw.name, m.member_no, p.port_no
 	}
 	var out []cableRow
 	for rows.Next() {
-		var c cableRow
-		if err := rows.Scan(&c.id, &c.port, &c.kind, &c.speed, &c.switchName, &c.member, &c.num); err != nil {
+		c, err := scanCable(rows)
+		if err != nil {
 			return nil, err
 		}
 		if want[c.kind] {
@@ -521,7 +516,7 @@ SELECT c.id, tp.name, tp.kind, tp.speed, sw.name, m.member_no, p.port_no
 func cableLabels(cables []cableRow) []string {
 	out := make([]string, 0, len(cables))
 	for _, c := range cables {
-		out = append(out, fmt.Sprintf("%s → %s %s", c.port, c.switchName, DisplayPort(c.member, c.num, c.speed)))
+		out = append(out, c.label)
 	}
 	return out
 }
@@ -596,7 +591,6 @@ type SwitchBulkRequest struct {
 	SetModel   bool    `json:"setModel"`
 	ModelID    int64   `json:"modelId"`
 }
-
 
 func (r *SwitchBulkRequest) validate() error {
 	ids, err := cleanIDs(r.IDs)

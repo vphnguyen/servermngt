@@ -20,7 +20,7 @@
   import VlanTag from '../lib/ranges/VlanTag.svelte';
   import GapBlocks from '../lib/ranges/GapBlocks.svelte';
   import FindSubnetDialog from '../lib/ranges/FindSubnetDialog.svelte';
-  import { deviceText, groupMgmt, splitVlan, vlanText } from '../lib/ranges/subnetView.js';
+  import { deviceText, groupMgmt, vlanText } from '../lib/ranges/subnetView.js';
   import { loadLocations, place } from '../lib/location.svelte.js';
   import { loc as locText } from '../lib/settings.svelte.js';
 
@@ -458,14 +458,9 @@
         {#if grouped && r.parentId != null}<span class="muted small mono" title="Master Subnet">⊂ {masterOf(r)}</span>{/if}
       </div>
     </td>
-    <td class="nowrap mono">{splitVlan(r).name}</td>
-    <td>
-      <!-- Zone: nhãn (Public / DMZ / Anycast…) trước, rồi tên zone. -->
-      <div class="vz">
-        {#if splitVlan(r).tag}<VlanTag tag={splitVlan(r).tag} />{/if}
-        {#if r.zone}<span>{r.zone}</span>{/if}
-      </div>
-    </td>
+    <!-- VLAN: nhãn (Public / Local / Anycast…) rồi "204 ( Tên )"; Anycast không VLAN chỉ có nhãn. DMZ ở cột Zone. -->
+    <td class="nowrap">{#if vlanText(r)}<VlanTag {r} />{/if}</td>
+    <td><span class="vz">{#if r.zoneDmz}<VlanTag tag="DMZ" />{/if}{#if r.zone}<span>{r.zone}</span>{/if}</span></td>
     <td>{@render deviceCell(r, sws)}</td>
     <td>{@render statusCell(r)}</td>
     <td>{@render usageCell(r)}</td>
@@ -707,8 +702,8 @@
   }
 
   .vz {
-    display: flex;
-    gap: 8px;
+    display: inline-flex;
+    gap: 6px;
     align-items: center;
     white-space: nowrap;
   }

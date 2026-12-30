@@ -19,6 +19,8 @@ type RackItem struct {
 	UHeight int      `json:"uHeight"`
 	PowerW  *float64 `json:"powerW"` // chỉ server; nil = model chưa có thông số
 
+	Room          string `json:"room"`          // DC/Hall của rack, để dựng nhãn dây
+	BuildingName  string `json:"buildingName"`  // building của rack
 	Location      string `json:"location"`      // "L03_01.F12.U4_7"
 	LocationShort string `json:"locationShort"` // "L03_01.F12.U4(4)"
 	IP            string `json:"ip"`            // chỉ server: IP Data (gồm public) nhỏ nhất, "" nếu chưa có
@@ -31,12 +33,22 @@ type RackItem struct {
 
 // RackLink là một nhóm dây của server tới một member switch, cùng loại port và cùng màu port — vẽ thành 1 dây.
 type RackLink struct {
-	SwitchID int64    `json:"switchId"`
-	MemberNo int      `json:"memberNo"`
-	Switch   string   `json:"switch"` // tên switch
-	Kind     string   `json:"kind"`   // Data | Mgmt
-	Color    *string  `json:"color"`  // màu port trong model server; nil = mặc định theo loại
-	Ports    []string `json:"ports"`  // "port0 → xe-1/0/3"
+	SwitchID int64       `json:"switchId"`
+	MemberNo int         `json:"memberNo"`
+	Switch   string      `json:"switch"` // tên switch
+	Kind     string      `json:"kind"`   // Data | Mgmt
+	Color    *string     `json:"color"`  // màu port trong model server; nil = mặc định theo loại
+	Ports    []string    `json:"ports"`  // "port0 → xe-1/0/3"
+	Cables   []LinkCable `json:"cables"` // cùng thứ tự Ports; web dựng nhãn dây theo Settings
+}
+
+// LinkCable là một dây trong RackLink: port server và lỗ switch kèm tọa độ switch (member).
+type LinkCable struct {
+	Name                string `json:"name"`       // port server
+	SwitchPort          string `json:"switchPort"` // "et-0/0/2"
+	SwitchLocation      string `json:"switchLocation"`
+	SwitchLocationShort string `json:"switchLocationShort"`
+	SwitchBuildingName  string `json:"switchBuildingName"`
 }
 
 // RackView là một rack kèm vị trí, U đã dùng, công suất và các thiết bị.
@@ -47,7 +59,8 @@ type RackView struct {
 	Room         string     `json:"room"`
 	RoomKind     string     `json:"roomKind"` // DC | Hall
 	BuildingID   int64      `json:"buildingId"`
-	Building     string     `json:"building"`
+	Building     string     `json:"building"`     // tên kèm mô tả
+	BuildingName string     `json:"buildingName"` // tên building (không mô tả)
 	SiteID       int64      `json:"siteId"`
 	Site         string     `json:"site"`
 	VoltageV     float64    `json:"voltageV"`
@@ -77,7 +90,7 @@ func OverLimit(powerW, limitW float64) bool {
 
 const racksSQL = `
 SELECT r.id, r.code, r.u_count, r.power_limit_w,
-       rm.id, rm.code, rm.kind, b.id, ` + buildingLabelB + `, st.id, st.name, st.voltage_v
+       rm.id, rm.code, rm.kind, b.id, ` + buildingLabelB + `, b.name, st.id, st.name, st.voltage_v
   FROM racks r
   JOIN rooms rm ON rm.id = r.room_id
   JOIN buildings b ON b.id = rm.building_id
@@ -113,7 +126,7 @@ func ListRacks(ctx context.Context, q Querier) ([]RackView, error) {
 	for rows.Next() {
 		var r RackView
 		if err := rows.Scan(&r.ID, &r.Code, &r.UCount, &r.PowerLimitW,
-			&r.RoomID, &r.Room, &r.RoomKind, &r.BuildingID, &r.Building, &r.SiteID, &r.Site, &r.VoltageV); err != nil {
+			&r.RoomID, &r.Room, &r.RoomKind, &r.BuildingID, &r.Building, &r.BuildingName, &r.SiteID, &r.Site, &r.VoltageV); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -222,6 +235,8 @@ func addItem(r *RackView, it RackItem, uStart sql.NullInt64) {
 	if it.UHeight < 1 {
 		it.UHeight = 1
 	}
+	it.Room = r.Room
+	it.BuildingName = r.BuildingName
 	it.Location = FormatLocation(r.Room, r.Code, it.UStart, it.UHeight)
 	it.LocationShort = FormatLocationShort(r.Room, r.Code, it.UStart, it.UHeight)
 	r.Items = append(r.Items, it)
@@ -281,12 +296,16 @@ func attachLinks(ctx context.Context, q Querier, racks []RackView) error {
 		return nil
 	}
 	rows, err := q.QueryContext(ctx, `
-SELECT c.server_id, sw.id, sw.name, m.member_no, sp.port_no, p.name, p.kind, p.speed, p.color
+SELECT c.server_id, sw.id, sw.name, m.member_no, sp.port_no, p.name, p.kind, p.speed, p.color,
+       coalesce(wb.name, ''), coalesce(wrm.code, ''), coalesce(wrk.code, ''), coalesce(m.u_start, 0), coalesce(m.u_height, 1)
   FROM connections c
   JOIN server_model_ports p ON p.id = c.model_port_id
   JOIN switch_ports sp ON sp.id = c.switch_port_id
   JOIN switch_members m ON m.id = sp.member_id
   JOIN switches sw ON sw.id = m.switch_id
+  LEFT JOIN racks wrk ON wrk.id = m.rack_id
+  LEFT JOIN rooms wrm ON wrm.id = wrk.room_id
+  LEFT JOIN buildings wb ON wb.id = wrm.building_id
  ORDER BY c.server_id, sw.id, m.member_no, p.kind = 'Mgmt', length(p.name), p.name`)
 	if err != nil {
 		return err
@@ -306,8 +325,11 @@ SELECT c.server_id, sw.id, sw.name, m.member_no, sp.port_no, p.name, p.kind, p.s
 			kind, speed    string
 			member, portNo int
 			color          *string
+			wb, wroom, wrk string
+			wu, wh         int
 		)
-		if err := rows.Scan(&sid, &swID, &swName, &member, &portNo, &pName, &kind, &speed, &color); err != nil {
+		if err := rows.Scan(&sid, &swID, &swName, &member, &portNo, &pName, &kind, &speed, &color,
+			&wb, &wroom, &wrk, &wu, &wh); err != nil {
 			return err
 		}
 		if _, ok := byServer[sid]; !ok {
@@ -317,14 +339,22 @@ SELECT c.server_id, sw.id, sw.name, m.member_no, sp.port_no, p.name, p.kind, p.s
 		if color != nil {
 			k.color = *color
 		}
-		port := pName + " → " + SpeedPrefix(speed) + SwitchPortName(member, portNo)
+		swPort := SpeedPrefix(speed) + SwitchPortName(member, portNo)
+		port := pName + " → " + swPort
+		lc := LinkCable{Name: pName, SwitchPort: swPort}
+		if wrk != "" && wroom != "" {
+			lc.SwitchLocation = FormatLocation(wroom, wrk, wu, wh)
+			lc.SwitchLocationShort = FormatLocationShort(wroom, wrk, wu, wh)
+			lc.SwitchBuildingName = wb
+		}
 		if i, ok := idx[k]; ok {
 			links[sid][i].Ports = append(links[sid][i].Ports, port)
+			links[sid][i].Cables = append(links[sid][i].Cables, lc)
 			continue
 		}
 		idx[k] = len(links[sid])
 		links[sid] = append(links[sid], RackLink{
-			SwitchID: swID, MemberNo: member, Switch: swName, Kind: kind, Color: color, Ports: []string{port},
+			SwitchID: swID, MemberNo: member, Switch: swName, Kind: kind, Color: color, Ports: []string{port}, Cables: []LinkCable{lc},
 		})
 	}
 	if err := rows.Err(); err != nil {

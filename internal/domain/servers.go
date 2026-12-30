@@ -28,6 +28,11 @@ type PortConn struct {
 	SwitchLocation      string `json:"switchLocation"`
 	SwitchLocationShort string `json:"switchLocationShort"`
 	SwitchBuildingName  string `json:"switchBuildingName"` // ghép vào tọa độ khi bật "Tọa độ kèm Building"
+	// Dây lỗi (đánh dấu ở trang server): lúc nào, ai, ghi chú.
+	Faulty    bool    `json:"faulty"`
+	FaultAt   *string `json:"faultAt"`
+	FaultBy   *string `json:"faultBy"`
+	FaultNote *string `json:"faultNote"`
 }
 
 // ServerIP là một IP đã cấp cho server. Loại IP lấy theo loại range.
@@ -67,6 +72,7 @@ type ServerRow struct {
 	IPCount        int        `json:"ipCount"`
 	IPWarnings     int        `json:"ipWarnings"`
 	PowerW         *float64   `json:"powerW"` // nil = model chưa có thông số
+	CablesFaulty   int        `json:"cablesFaulty"`
 	Ports          []PortConn `json:"ports"`
 	IPs            []ServerIP `json:"ips"`
 }
@@ -202,7 +208,8 @@ func loadServers(ctx context.Context, q Querier, id any) ([]ServerRow, error) {
 
 const portsSQL = `
 SELECT s.id, tp.id, tp.name, tp.kind, tp.speed, tp.port_type,
-       sw.id, sw.name, cl.name, p.id, m.member_no, p.port_no, srm.code, srk.code, m.u_start, m.u_height, sbd.name
+       sw.id, sw.name, cl.name, p.id, m.member_no, p.port_no, srm.code, srk.code, m.u_start, m.u_height, sbd.name,
+       c.fault_at, c.fault_by, c.fault_note
   FROM servers s
   JOIN server_model_ports tp ON tp.model_id = s.model_id
   LEFT JOIN connections c ON c.server_id = s.id AND c.model_port_id = tp.id
@@ -233,7 +240,8 @@ func attachPorts(ctx context.Context, q Querier, id any, out []ServerRow, idx ma
 			swU, swH        sql.NullInt64
 		)
 		if err := rows.Scan(&sid, &p.ModelPortID, &p.Name, &p.Kind, &p.Speed, &p.PortType,
-			&p.SwitchID, &swName, &cluster, &p.SwitchPortID, &member, &portNo, &swRoom, &swRack, &swU, &swH, &swBuilding); err != nil {
+			&p.SwitchID, &swName, &cluster, &p.SwitchPortID, &member, &portNo, &swRoom, &swRack, &swU, &swH, &swBuilding,
+			&p.FaultAt, &p.FaultBy, &p.FaultNote); err != nil {
 			return err
 		}
 		i, ok := idx[sid]
@@ -250,6 +258,10 @@ func attachPorts(ctx context.Context, q Querier, id any, out []ServerRow, idx ma
 				p.SwitchBuildingName = swBuilding.String
 			}
 			out[i].PortsConnected++
+			if p.FaultAt != nil {
+				p.Faulty = true
+				out[i].CablesFaulty++
+			}
 		}
 		out[i].PortsTotal++
 		out[i].Ports = append(out[i].Ports, p)

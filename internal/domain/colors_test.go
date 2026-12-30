@@ -99,6 +99,9 @@ func TestModelColors(t *testing.T) {
 			t.Fatalf("dây sai: %+v", l)
 		}
 	}
+	if c := server.Links[0].Cables; len(c) != 1 || c[0].SwitchLocation == "" || !strings.HasPrefix(c[0].SwitchPort, "et-0/0/") {
+		t.Fatalf("dây ở rack phải có tọa độ switch: %+v", c)
+	}
 	if !strings.Contains(server.Links[0].Ports[0], "et-0/0/") {
 		t.Fatalf("tên lỗ switch sai: %v", server.Links[0].Ports)
 	}

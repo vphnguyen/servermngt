@@ -1,17 +1,22 @@
 <script>
-  import { splitVlan } from './subnetView.js';
+  import { splitVlan, vlanLabel } from './subnetView.js';
 
   /**
-   * Cột VLAN: "202(Tên)" + nhãn dạng badge có viền và màu (Public / Local / DMZ / Anycast / nhãn tự đặt).
-   * Truyền `r` (subnet: dùng r.vlan, r.link) hoặc `no` + `tag` (tab VLAN).
+   * Cột VLAN: nhãn dạng badge có viền và màu (Public / Local / Anycast / nhãn tự đặt) rồi "202 ( Tên )".
+   * Truyền `r` (subnet / IP: dùng r.vlan, r.link) hoặc `no` + `tag` (tab VLAN, ô Zone).
+   * Với `r`: nhãn DMZ không hiện (DMZ luôn nằm ở cột Zone).
    */
   let { r = null, no = null, tag = '' } = $props();
-  const v = $derived(r ? splitVlan(r) : { name: no != null ? String(no) : '', tag });
+  const v = $derived.by(() => {
+    if (!r) return { name: no != null ? String(no) : '', tag };
+    const s = splitVlan(r);
+    return s.tag.toUpperCase() === 'DMZ' ? { ...s, tag: '' } : s;
+  });
 </script>
 
 <span class="vlan">
-  {#if v.name}<span class="mono">{v.name}</span>{/if}
   {#if v.tag}<span class="vtag {v.tag.toLowerCase()}" class:custom={!['public', 'local', 'dmz', 'anycast'].includes(v.tag.toLowerCase())}>{v.tag}</span>{/if}
+  {#if v.name}<span class="mono">{vlanLabel(v.name)}</span>{/if}
 </span>
 
 <style>

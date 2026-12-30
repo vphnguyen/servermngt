@@ -65,8 +65,3 @@ export function wirePaths(server, links, targets) {
   return { wires, missing };
 }
 
-/** Mô tả một nhóm dây cho tooltip: "LEAF-01 · Data ×2: port0 → et-0/0/1, port1 → et-0/0/2". */
-export function linkText(link) {
-  const n = link.ports?.length ?? 0;
-  return `${link.switch} · ${link.kind}${n > 1 ? ` ×${n}` : ''}: ${(link.ports ?? []).join(', ')}`;
-}

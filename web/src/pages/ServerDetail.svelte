@@ -5,7 +5,7 @@
   import ConnectForm from '../lib/ConnectForm.svelte';
   import PlaceDialog from '../lib/PlaceDialog.svelte';
   import { canOperate, formatChange, formatPower, formatTime } from '../lib/text.js';
-  import { loc } from '../lib/settings.svelte.js';
+  import { cable, loc, switchHover } from '../lib/settings.svelte.js';
   import BulkPanel from '../lib/bulk/BulkPanel.svelte';
   import VlanTag from '../lib/ranges/VlanTag.svelte';
   import ServerEditFields from '../lib/bulk/ServerEditFields.svelte';
@@ -148,11 +148,38 @@
 
   function disconnect(p) {
     const ok = confirm(
-      `Rút dây ${p.name} khỏi ${p.switch} ${p.switchPort}?\n\n` +
+      `Rút dây ${cable(srv, p)}?\n\n` +
         'IP của server được giữ lại. Nếu server không còn cắm vào cụm của range, IP sẽ bị gắn cờ cảnh báo.',
     );
     if (!ok) return;
     run(() => api(`/api/servers/${id}/connections/${p.modelPortId}`, { method: 'DELETE' }), `Đã rút dây ${p.name}`);
+  }
+
+  // Đánh dấu dây lỗi: ghi chú + giao việc (mục cần chuẩn hóa tự tạo). Bỏ đánh dấu → mục đó đã xử lý.
+  const ALL = 'all';
+  let faulting = $state(null); // modelPortId đang mở form đánh dấu lỗi
+  let faultNote = $state('');
+  let faultAssignee = $state(''); // '' chưa giao | ALL mọi người | id
+  let users = $state([]);
+
+  function openFault(p) {
+    faulting = p.modelPortId;
+    faultNote = '';
+    faultAssignee = '';
+    connecting = null;
+    if (!users.length) api('/api/users/names').then((u) => (users = u)).catch(() => {});
+  }
+
+  async function saveFault(p) {
+    const body = { faulty: true, note: faultNote, assignAll: faultAssignee === ALL, assigneeId: faultAssignee && faultAssignee !== ALL ? Number(faultAssignee) : null };
+    await run(() => api(`/api/servers/${id}/connections/${p.modelPortId}/fault`, { method: 'PUT', body }),
+      `Đã đánh dấu dây ${p.name} lỗi, đã tạo việc cần chuẩn hóa`);
+    if (!actionError) faulting = null;
+  }
+
+  function clearFault(p) {
+    if (!confirm(`Bỏ đánh dấu lỗi dây ${p.name}? Việc cần chuẩn hóa của dây này sẽ được đánh dấu đã xử lý.`)) return;
+    run(() => api(`/api/servers/${id}/connections/${p.modelPortId}/fault`, { method: 'PUT', body: { faulty: false } }), `Đã bỏ đánh dấu lỗi dây ${p.name}`);
   }
 
   function release(ip) {
@@ -358,13 +385,16 @@
   </section>
 
   <section class="card">
-    <h2>Đấu nối <span class="muted">{srv.portsConnected}/{srv.portsTotal} port đã cắm</span></h2>
+    <h2>
+      Đấu nối <span class="muted">{srv.portsConnected}/{srv.portsTotal} port đã cắm</span>
+      {#if srv.cablesFaulty}<span class="badge danger">{srv.cablesFaulty} dây lỗi</span>{/if}
+    </h2>
     <table>
       <thead>
         <tr>
           <th>Port server</th>
+          <th>Dây</th>
           <th>Switch</th>
-          <th>Port switch</th>
           <th>Cụm</th>
           <th>Loại</th>
           <th>Tốc độ</th>
@@ -373,11 +403,18 @@
       </thead>
       <tbody>
         {#each srv.ports as p (p.modelPortId)}
-          <tr>
+          <tr class:faulty={p.faulty}>
             <td class="mono"><strong>{p.name}</strong></td>
             {#if p.switchPort}
-              <td class="mono"><a href={switchHref(p)} title="Mở switch {p.switch} ở tab Switch">{p.switch}</a></td>
-              <td class="mono">{p.switchPort}</td>
+              <td class="mono">
+                {cable(srv, p)}
+                {#if p.faulty}
+                  <span class="badge danger" title="Đánh dấu bởi {p.faultBy} lúc {formatTime(p.faultAt)}">Dây lỗi</span>
+                  {#if p.faultNote}<div class="small fault-note">{p.faultNote}</div>{/if}
+                {/if}
+              </td>
+              <td class="mono"><a href={switchHref(p)} title={`${switchHover(p)}
+Bấm để mở ở tab Switch`}>{p.switch}</a></td>
               <td>{p.cluster}</td>
             {:else}
               <td colspan="3" class="muted">Chưa cắm dây</td>
@@ -387,6 +424,11 @@
             {#if canEdit}
               <td class="act">
                 {#if p.switchPort}
+                  {#if p.faulty}
+                    <button onclick={() => clearFault(p)} disabled={busy}>Bỏ lỗi</button>
+                  {:else if faulting !== p.modelPortId}
+                    <button onclick={() => openFault(p)} disabled={busy}>Đánh dấu lỗi</button>
+                  {/if}
                   <button onclick={() => disconnect(p)} disabled={busy}>Rút dây</button>
                 {:else if connecting !== p.modelPortId}
                   <button onclick={() => (connecting = p.modelPortId)} disabled={busy}>Cắm dây</button>
@@ -394,6 +436,29 @@
               </td>
             {/if}
           </tr>
+          {#if faulting === p.modelPortId}
+            <tr class="form-row">
+              <td colspan="7">
+                <form class="fault-form" onsubmit={(e) => { e.preventDefault(); saveFault(p); }}>
+                  <strong>Đánh dấu dây {cable(srv, p)} là lỗi</strong>
+                  <label>Ghi chú <input bind:value={faultNote} maxlength="1000" placeholder="Ví dụ: đèn link chập chờn, đầu quang bẩn…" /></label>
+                  <label>
+                    Giao việc cho
+                    <select bind:value={faultAssignee}>
+                      <option value="">(Chưa giao)</option>
+                      <option value={ALL}>(Mọi người)</option>
+                      {#each users as u (u.id)}<option value={String(u.id)}>{u.username}</option>{/each}
+                    </select>
+                  </label>
+                  <div class="fault-actions">
+                    <button type="submit" class="primary" disabled={busy}>Đánh dấu lỗi</button>
+                    <button type="button" onclick={() => (faulting = null)} disabled={busy}>Hủy</button>
+                  </div>
+                  <span class="muted small">Tự tạo một mục ở Settings → Cần chuẩn hóa (loại "Dây lỗi"); bỏ đánh dấu thì mục đó được đánh dấu đã xử lý.</span>
+                </form>
+              </td>
+            </tr>
+          {/if}
           {#if connecting === p.modelPortId}
             <tr class="form-row">
               <td colspan="7">
@@ -788,5 +853,40 @@
 
   :global(.inline-form .error-box) {
     margin: 0;
+  }
+
+  /* Dây lỗi: chữ đỏ cả dòng */
+  tr.faulty td {
+    color: var(--danger);
+  }
+
+  .fault-note {
+    font-weight: 400;
+    white-space: normal;
+  }
+
+  .fault-form {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 8px 12px;
+    align-items: end;
+  }
+
+  .fault-form strong,
+  .fault-form .muted {
+    grid-column: 1 / -1;
+  }
+
+  .fault-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .fault-actions {
+    display: flex;
+    gap: 8px;
   }
 </style>
