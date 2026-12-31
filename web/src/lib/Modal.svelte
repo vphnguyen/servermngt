@@ -1,8 +1,8 @@
 <script>
   import { onMount } from 'svelte';
 
-  /** Hộp thoại dùng <dialog> của trình duyệt (Esc để đóng, khóa nền). */
-  let { title, onClose, wide = false, children, footer } = $props();
+  /** Hộp thoại dùng <dialog> của trình duyệt (Esc để đóng, khóa nền). `width`: chiều ngang (px), thay mặc định 560 / wide 1100. */
+  let { title, onClose, wide = false, width = 0, children, footer } = $props();
   let dlg;
 
   onMount(() => {
@@ -16,7 +16,7 @@
   }
 </script>
 
-<dialog bind:this={dlg} class:wide oncancel={onCancel} aria-labelledby="modal-title">
+<dialog bind:this={dlg} class:wide style={width ? `width: min(${width}px, calc(100vw - 32px))` : undefined} oncancel={onCancel} aria-labelledby="modal-title">
   <header>
     <h2 id="modal-title">{title}</h2>
     <button class="close" aria-label="Đóng" onclick={() => onClose?.()}>✕</button>

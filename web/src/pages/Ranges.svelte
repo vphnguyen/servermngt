@@ -36,7 +36,7 @@
   const selected = new SvelteSet();
   const canBulk = $derived(canEdit);
   const selectedRanges = $derived(rows.filter((r) => selected.has(r.id)));
-  const colspan = $derived(7 + (canBulk ? 1 : 0));
+  const colspan = $derived(8 + (canBulk ? 1 : 0));
 
   function toggleOne(id) {
     if (selected.has(id)) selected.delete(id);
@@ -127,6 +127,13 @@
     zone = [];
     zoneType = [];
     vlanNo = no;
+  }
+
+  // Từ cột VLAN của tab subnet: bấm VLAN → tab VLAN, mở và tô sáng VLAN đó.
+  let vlanFocus = $state(0);
+  function openVlan(no) {
+    selectTab('VLAN');
+    vlanFocus = no;
   }
 
   // Switch (để lọc subnet theo vị trí cụm và hiện switch MGMT).
@@ -242,6 +249,7 @@
 
   function selectTab(k) {
     kind = k;
+    vlanFocus = 0;
     selected.clear();
     viewingId = 0;
     zone = zone.filter((z) => rows.some((r) => r.kind === k && r.zone === z));
@@ -283,7 +291,7 @@
     return { n: r.used, total: r.usable, label: 'IP đã cấp', short: 'IP' };
   }
 
-  const noteText = (r) => [r.purpose, r.note, r.ticket && `Mã ticket ${r.ticket}`].filter(Boolean).join(' · ');
+  const noteText = (r) => [r.purpose, r.note].filter(Boolean).join(' · ');
 </script>
 
 <div class="tabs" role="tablist" aria-label="Loại subnet">
@@ -297,7 +305,7 @@
 {#if kind === 'Zone'}
   <Zones {canEdit} onFilter={showZone} ranges={rows} onOpen={openSubnet} />
 {:else if kind === 'VLAN'}
-  <Vlans {canEdit} onFilter={showVlan} ranges={rows} onOpen={openSubnet} />
+  <Vlans {canEdit} onFilter={showVlan} ranges={rows} onOpen={openSubnet} focus={vlanFocus} />
 {:else}
 <div class="toolbar">
   <input
@@ -459,11 +467,16 @@
       </div>
     </td>
     <!-- VLAN: nhãn (Public / Local / Anycast…) rồi "204 ( Tên )"; Anycast không VLAN chỉ có nhãn. DMZ ở cột Zone. -->
-    <td class="nowrap">{#if vlanText(r)}<VlanTag {r} />{/if}</td>
+    <!-- Bấm VLAN → tab VLAN, mở và tô sáng dòng VLAN đó. -->
+    <td class="nowrap">
+      {#if r.vlanNo}<button class="vlan-link" title="Xem VLAN {r.vlanNo} ở tab VLAN" onclick={() => openVlan(r.vlanNo)}><VlanTag {r} /></button
+        >{:else if vlanText(r)}<VlanTag {r} />{/if}
+    </td>
     <td><span class="vz">{#if r.zoneDmz}<VlanTag tag="DMZ" />{/if}{#if r.zone}<span>{r.zone}</span>{/if}</span></td>
     <td>{@render deviceCell(r, sws)}</td>
     <td>{@render statusCell(r)}</td>
     <td>{@render usageCell(r)}</td>
+    <td class="ticket mono" title={r.ticket || undefined}>{r.ticket ?? ''}</td>
     <td class="note" title={noteText(r) || undefined}>{noteText(r)}</td>
   </tr>
 {/snippet}
@@ -493,6 +506,7 @@
           <th>{kind === 'Mgmt' ? 'Switch MGMT' : 'Device'}</th>
           <th>Trạng thái</th>
           <th>Đã dùng</th>
+          <th>Mã ticket</th>
           <th>Mục đích / ghi chú</th>
         </tr>
       </thead>
@@ -614,6 +628,22 @@
     text-decoration: underline;
   }
 
+  .vlan-link {
+    border: none;
+    background: none;
+    padding: 2px 4px;
+    margin: -2px -4px;
+    min-height: 0;
+    border-radius: var(--radius);
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .vlan-link:hover {
+    background: var(--surface-2);
+    text-decoration: underline;
+  }
+
   tr.root .cidr-link {
     font-weight: 700;
   }
@@ -706,6 +736,14 @@
     gap: 6px;
     align-items: center;
     white-space: nowrap;
+  }
+
+  /* mã ticket: một dòng, dài thì cắt, rê chuột xem đủ */
+  td.ticket {
+    max-width: 12em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* ghi chú dài: một dòng, rê chuột xem đủ */

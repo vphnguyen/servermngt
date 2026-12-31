@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { api } from '../api.js';
   import { matches, naturalCompare } from '../text.js';
   import VlanTag from './VlanTag.svelte';
@@ -10,8 +10,22 @@
    * Subnet thuộc VLAN lấy zone theo VLAN. Thêm / sửa / xóa: Vận hành trở lên.
    * `onFilter(no)` mở danh sách subnet lọc theo VLAN.
    * ▸ mở rộng danh sách subnet của VLAN (`ranges`); bấm một subnet → `onOpen(r)` tìm subnet đó ở tab subnet.
+   * `focus`: số VLAN (bấm từ cột VLAN của tab subnet) → mở rộng, cuộn tới và tô sáng dòng đó.
    */
-  let { canEdit, onFilter, ranges = [], onOpen } = $props();
+  let { canEdit, onFilter, ranges = [], onOpen, focus = 0 } = $props();
+
+  let focusId = $state(0);
+  $effect(() => {
+    if (!focus || loading) return;
+    const v = vlans.find((x) => x.no === focus);
+    if (!v) return;
+    untrack(() => {
+      query = '';
+      focusId = v.id;
+      openIds = new Set([...openIds, v.id]);
+    });
+    tick().then(() => document.getElementById(`vlan-row-${v.id}`)?.scrollIntoView({ block: 'center' }));
+  });
 
   let openIds = $state(new Set());
   function toggleOpen(id) {
@@ -181,7 +195,7 @@
             {#if editing?.id === v.id}
               {@render form()}
             {:else}
-              <tr>
+              <tr id="vlan-row-{v.id}" class:focused={focusId === v.id}>
                 <td class="mono">
                   <button class="twisty" aria-expanded={openIds.has(v.id)} title="Xem danh sách subnet của VLAN" onclick={() => toggleOpen(v.id)}>{openIds.has(v.id) ? '▾' : '▸'}</button>
                   <!-- VLAN luôn hiện dạng <số>(<tên>) (quyết định 2026-12-29). -->
@@ -242,6 +256,10 @@
 
   .subs td {
     background: var(--surface-2);
+  }
+
+  tr.focused td {
+    background: var(--accent-soft);
   }
 
   .tick {

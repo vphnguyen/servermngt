@@ -100,7 +100,7 @@
   }
 </script>
 
-<Modal title="Thêm subnet" {onClose}>
+<Modal title="Thêm subnet" width={820} {onClose}>
   <div class="form">
     <label>
       CIDR
@@ -204,8 +204,8 @@
 <style>
   .form {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px 16px;
     margin: 8px 0 12px;
   }
 
@@ -219,6 +219,8 @@
 
   label select,
   label input {
+    width: 100%;
+    min-width: 0;
     color: var(--text);
   }
 
